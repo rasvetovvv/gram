@@ -34,6 +34,8 @@ import { UserAvatar } from "../user-avatar";
 import { NotificationSettings, PrivacySettings, StatusSettings } from "./settings-switches";
 import { AmbientEffect, CursorTrail, PROFILE_EFFECTS, PROFILE_TRAILS } from "./profile-effects";
 import { AVATAR_RINGS, CARD_FRAMES, CARD_PATTERNS, LEVEL_COLORS, NAME_PLATES, PROFILE_ICON_STYLES, PROFILE_LAYOUTS, PROFILE_TINTS, levelColor } from "@/lib/profile-looks";
+import { NAME_MARKS, NAME_MARKS_FREE, NAME_MARKS_PREMIUM } from "@/lib/name-marks";
+import { NameMark, NameMarks } from "../name-marks";
 import { Gift as GiftGlyph, Globe, MapPin } from "@/components/icons";
 import { profileTheme } from "@/lib/profile-color";
 
@@ -77,6 +79,7 @@ const schema = z.object({
   card_frame: z.string(),
   card_pattern: z.string(),
   name_plate: z.string(),
+  name_marks: z.array(z.string()),
   website_url: z.string().trim().max(500, "That link is too long"),
   birthday: z.string().max(10),
   github_url: z.string().trim().max(500, "That link is too long"),
@@ -234,6 +237,7 @@ export function ProfileEditSheet({
       card_frame: "none",
       card_pattern: "none",
       name_plate: "none",
+      name_marks: [],
       website_url: "",
       birthday: "",
       github_url: "",
@@ -289,6 +293,7 @@ export function ProfileEditSheet({
       card_frame: profile.card_frame ?? "none",
       card_pattern: profile.card_pattern ?? "none",
       name_plate: profile.name_plate ?? "none",
+      name_marks: profile.name_marks ?? [],
       website_url: profile.website_url ?? "",
       birthday: profile.birthday ?? "",
       github_url: profile.github_url ?? "",
@@ -328,6 +333,7 @@ export function ProfileEditSheet({
         card_frame: values.card_frame,
         card_pattern: values.card_pattern,
         name_plate: values.name_plate,
+        name_marks: values.name_marks,
         interests: values.interests
           .split(",")
           .map((item) => item.trim())
@@ -400,6 +406,7 @@ export function ProfileEditSheet({
   const frame = useWatch({ control: form.control, name: "card_frame" });
   const pattern = useWatch({ control: form.control, name: "card_pattern" });
   const plate = useWatch({ control: form.control, name: "name_plate" });
+  const marks = useWatch({ control: form.control, name: "name_marks" });
   const previewName = useWatch({ control: form.control, name: "display_name" });
   // What Premium unlocks on this sheet: a name colour, and twice the description.
   const premium = Boolean(me.data?.is_premium);
@@ -724,6 +731,13 @@ export function ProfileEditSheet({
                     premium={premium}
                     value={{ layout, icons, tint, level, ring, frame, pattern, plate }}
                     onChange={(field, slug) => form.setValue(field, slug, { shouldDirty: true })}
+                  />
+                  {/* Special check-marks after the name: picked by tapping, previewed on the name. */}
+                  <NameMarksPicker
+                    value={marks ?? []}
+                    premium={premium}
+                    name={previewName || profile?.display_name || "GRAM"}
+                    onChange={(next) => form.setValue("name_marks", next, { shouldDirty: true })}
                   />
                   {/* Name style: the lettering and the light of the name, previewed live on the
                       name itself so the choice is made by looking, not by reading labels. */}
@@ -1345,6 +1359,57 @@ function LayoutMini({ slug, from, to }: { slug: string; from: string; to: string
  * icon style, the shield in its colour, a small avatar inside the ring — and everything beyond
  * the default is Premium, keeping whatever was chosen before.
  */
+function NameMarksPicker({
+  value,
+  premium,
+  name,
+  onChange
+}: {
+  value: string[];
+  premium: boolean;
+  name: string;
+  onChange: (next: string[]) => void;
+}) {
+  const { t } = useLocale();
+  const limit = premium ? NAME_MARKS_PREMIUM : NAME_MARKS_FREE;
+  const toggle = (slug: string) =>
+    onChange(value.includes(slug) ? value.filter((item) => item !== slug) : value.length >= limit ? value : [...value, slug]);
+  return (
+    <section className="grid gap-2.5">
+      <div className="flex items-center justify-between">
+        <p className="m-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Special check-marks")}</p>
+        <span className="tabular text-[12px] font-bold text-[var(--muted)]">
+          {value.length}/{limit}
+        </span>
+      </div>
+      <div className="flex min-h-12 items-center justify-center gap-1.5 rounded-[16px] bg-white/[0.04] px-3 py-2">
+        <span className="truncate text-[16px] font-extrabold">{name}</span>
+        <NameMarks marks={value} size={20} />
+      </div>
+      <div className="grid grid-cols-7 gap-1.5">
+        {NAME_MARKS.map((mark) => {
+          const on = value.includes(mark.slug);
+          return (
+            <button
+              key={mark.slug}
+              type="button"
+              aria-pressed={on}
+              title={t(mark.label)}
+              aria-label={t(mark.label)}
+              disabled={!on && value.length >= limit}
+              onClick={() => toggle(mark.slug)}
+              className="name-mark-choice"
+            >
+              <NameMark slug={mark.slug} size={28} />
+            </button>
+          );
+        })}
+      </div>
+      {!premium ? <p className="m-0 text-[12px] text-[var(--muted)]">{t("Up to 7 check-marks with GRAM Premium")}</p> : null}
+    </section>
+  );
+}
+
 function ProfileLookPicker({
   color,
   avatarUrl,

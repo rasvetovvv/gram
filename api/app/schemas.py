@@ -53,6 +53,11 @@ AvatarRing = Literal["none", "spin", "rainbow", "gold", "neon", "double", "dashe
 CardFrame = Literal["none", "baguette", "vine", "frost", "circuit", "pixel", "neon"]
 CardPattern = Literal["none", "grid", "dots", "flow", "aurora"]
 NamePlate = Literal["none", "line", "plate", "engraved"]
+NameMark = Literal[
+    "moai", "skull", "clown", "frog", "fire", "diamond", "ghost", "alien", "robot", "cat",
+    "goat", "brain", "rocket", "game", "music", "coffee", "pizza", "heart", "star", "bolt",
+    "cap", "eyes", "nerd", "cool", "money", "sparkles", "hundred", "rainbow"
+]
 Username = Annotated[
     str,
     Field(
@@ -142,6 +147,8 @@ class UserCompact(ApiModel):
     # The gift the owner put in their name slot, drawn bare beside the name wherever they
     # appear. Filled from one batched lookup per list, like premium above.
     name_gift: GiftCompact | None = None
+    # Special check-marks the owner put after their name, drawn wherever the name is.
+    name_marks: list[str] = Field(default_factory=list)
 
 
 class ProfileBadge(ApiModel):
@@ -441,6 +448,7 @@ class ProfileUpdate(BaseModel):
     card_frame: CardFrame | None = None
     card_pattern: CardPattern | None = None
     name_plate: NamePlate | None = None
+    name_marks: Annotated[list[NameMark], Field(max_length=7)] | None = None
     streak_days: Annotated[int | None, Field(ge=0, le=100_000)] = None
 
     @field_validator("username")
@@ -990,6 +998,41 @@ class MessageGiftOffer(ApiModel):
     resolved_at: datetime | None = None
 
 
+MessageEffect = Literal["fire", "like", "heart", "party", "poop", "dislike"]
+
+
+class ChatPollOption(ApiModel):
+    text: str
+    votes: int = 0
+    # Whether I picked it (a poll) — a checklist names who ticked it instead.
+    mine: bool = False
+    done_by: UserCompact | None = None
+
+
+class ChatPollOut(ApiModel):
+    kind: Literal["poll", "checklist"]
+    question: str
+    multiple: bool = False
+    options: list[ChatPollOption]
+    voters: int = 0
+
+
+class ChatPollCreate(BaseModel):
+    kind: Literal["poll", "checklist"] = "poll"
+    question: Annotated[str, Field(min_length=1, max_length=255)]
+    options: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=100)]],
+        Field(min_length=1, max_length=12),
+    ]
+    multiple: bool = False
+    reply_to_id: uuid.UUID | None = None
+
+
+class ChatPollVoteIn(BaseModel):
+    # A poll: my whole answer (empty takes it back). A checklist: the items to tick or untick.
+    options: Annotated[list[int], Field(max_length=12)]
+
+
 class ChatMessage(ApiModel):
     id: uuid.UUID
     chat_id: uuid.UUID
@@ -1029,6 +1072,10 @@ class ChatMessage(ApiModel):
     voice_peaks: list[int] = Field(default_factory=list)
     # A sticker message: the gift design drawn big and animated, with no bubble around it.
     sticker: str | None = None
+    # A poll or a checklist, with the counts and my own answer.
+    poll: ChatPollOut | None = None
+    # A send effect that plays over the message when it first appears.
+    effect: str | None = None
     # Set on a forwarded copy, so the bubble can name where the text came from.
     forwarded_from: UserCompact | None = None
 
@@ -1040,6 +1087,7 @@ class MessageCreate(BaseModel):
     # bounding abuse. The DB column is TEXT, so this is the only limit that matters.
     content: Annotated[str, Field(min_length=1, max_length=16000)]
     reply_to_id: uuid.UUID | None = None
+    effect: MessageEffect | None = None
 
 
 class MessageEdit(BaseModel):

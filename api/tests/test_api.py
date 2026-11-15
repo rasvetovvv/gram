@@ -6400,3 +6400,85 @@ async def test_the_week_s_biggest_gifter_wins_the_crown(
     assert hidden["hidden"] is True
     assert hidden["me"] is None
     assert all(entry["user"]["username"] != "leon" for entry in hidden["entries"])
+
+
+async def test_special_check_marks_sit_beside_the_name(client: AsyncClient) -> None:
+    await login_demo(client)
+    me = (await client.get("/api/users/me")).json()
+    assert me["name_marks"] == []
+    # Each mark once, in the chosen order.
+    three = await client.patch(
+        "/api/users/me", json={"name_marks": ["moai", "skull", "moai", "frog"]}
+    )
+    assert three.status_code == 200, three.text
+    assert three.json()["name_marks"] == ["moai", "skull", "frog"]
+    # Visitors and every list that carries the name see them too.
+    assert (await client.get("/api/users/leon")).json()["name_marks"] == ["moai", "skull", "frog"]
+    forbes = (await client.get("/api/forbes")).json()["entries"]
+    leon = next(entry for entry in forbes if entry["user"]["username"] == "leon")
+    assert leon["user"]["name_marks"] == ["moai", "skull", "frog"]
+
+    assert (
+        await client.patch("/api/users/me", json={"name_marks": ["not-a-mark"]})
+    ).status_code == 422
+    five = await client.patch(
+        "/api/users/me", json={"name_marks": ["moai", "skull", "frog", "fire", "cat"]}
+    )
+    assert five.status_code == (200 if me["is_premium"] else 402)
+    # Trimming what is already worn never needs Premium.
+    trimmed = await client.patch("/api/users/me", json={"name_marks": ["frog"]})
+    assert trimmed.status_code == 200
+    assert trimmed.json()["name_marks"] == ["frog"]
+
+
+async def test_polls_and_checklists_in_a_chat(client: AsyncClient) -> None:
+    await login_demo(client)
+    chat = next(
+        item for item in (await client.get("/api/chats")).json() if item.get("kind") == "direct"
+    )
+    base = f"/api/chats/{chat['id']}"
+    assert (
+        await client.post(f"{base}/polls", json={"question": "Куда?", "options": ["Кино", "Кино"]})
+    ).status_code == 422
+    created = await client.post(
+        f"{base}/polls", json={"question": " Куда идём? ", "options": ["Кино", "Парк", " "]}
+    )
+    assert created.status_code == 201, created.text
+    poll = created.json()
+    assert poll["content"] == "📊 Куда идём?"
+    assert poll["poll"]["kind"] == "poll"
+    assert [option["text"] for option in poll["poll"]["options"]] == ["Кино", "Парк"]
+    vote = f"{base}/messages/{poll['id']}/vote"
+
+    first = (await client.post(vote, json={"options": [1]})).json()
+    assert [option["votes"] for option in first["options"]] == [0, 1]
+    assert first["options"][1]["mine"] is True
+    assert first["voters"] == 1
+    changed = (await client.post(vote, json={"options": [0]})).json()
+    assert [option["votes"] for option in changed["options"]] == [1, 0]
+    assert (await client.post(vote, json={"options": [0, 1]})).status_code == 422
+    assert (await client.post(vote, json={"options": [5]})).status_code == 422
+    taken_back = (await client.post(vote, json={"options": []})).json()
+    assert taken_back["voters"] == 0
+    thread = (await client.get(f"{base}/messages")).json()
+    assert thread[-1]["poll"]["question"] == "Куда идём?"
+
+    listed = await client.post(
+        f"{base}/polls",
+        json={"kind": "checklist", "question": "Купить", "options": ["Хлеб", "Молоко"]},
+    )
+    assert listed.status_code == 201, listed.text
+    tick = f"{base}/messages/{listed.json()['id']}/vote"
+    ticked = (await client.post(tick, json={"options": [0]})).json()
+    assert ticked["options"][0]["done_by"]["username"] == "leon"
+    assert ticked["options"][1]["done_by"] is None
+    unticked = (await client.post(tick, json={"options": [0]})).json()
+    assert unticked["options"][0]["done_by"] is None
+
+    # A send effect travels with the message; an unknown one is refused.
+    effect = await client.post(f"{base}/messages", json={"content": "Ура!", "effect": "party"})
+    assert effect.status_code == 201, effect.text
+    assert effect.json()["effect"] == "party"
+    assert (
+        await client.post(f"{base}/messages", json={"content": "x", "effect": "nope"})
+    ).status_code == 422

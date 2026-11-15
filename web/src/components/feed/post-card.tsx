@@ -35,6 +35,7 @@ import { GiftDetailTrigger, type RichGift } from "../gifts/gift-gallery";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
 import { AdminMark } from "../admin-mark";
 import { PremiumMark } from "../premium-mark";
+import { NameMarks } from "../name-marks";
 import { AnimatedCounter } from "../ui/animated-counter";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { useToast } from "../ui/toast";
@@ -394,6 +395,7 @@ export function PostCard({
                 <PremiumMark size={15} profileColor={post.author.profile_color} />
               </Link>
             ) : null}
+            {!channel ? <NameMarks marks={post.author.name_marks} size={15} /> : null}
             {!channel && post.author.name_gift ? (
               <GiftDetailTrigger
                 gift={post.author.name_gift as RichGift}

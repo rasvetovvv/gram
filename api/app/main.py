@@ -116,6 +116,8 @@ from app.models import (
     ChatFolder,
     ChatFolderItem,
     ChatMember,
+    ChatPoll,
+    ChatPollVote,
     Community,
     CommunityMember,
     ContentReport,
@@ -245,6 +247,10 @@ from app.schemas import (
     ChatLink,
     ChatMemberOut,
     ChatMessage,
+    ChatPollCreate,
+    ChatPollOption,
+    ChatPollOut,
+    ChatPollVoteIn,
     ChatStateUpdate,
     ChatSummary,
     CommunityCompact,
@@ -1033,6 +1039,7 @@ def compact_user(
         is_official=user.username.lower() == OFFICIAL_USERNAME,
         role_title=OFFICIAL_ROLE_TITLE if user.username.lower() == OFFICIAL_USERNAME else None,
         name_gift=name_gift,
+        name_marks=list(user.name_marks or []),
     )
 
 
@@ -1091,6 +1098,8 @@ def compact_story(story: ProfileStory, author: User) -> StoryCompact:
     )
 
 
+NAME_MARKS_FREE = 3
+NAME_MARKS_PREMIUM = 7
 STICKER_LIMIT_FREE = 3
 STICKER_LIMIT_PREMIUM = 8
 
@@ -1793,6 +1802,7 @@ def message_out(
     forwarded_from: UserCompact | None = None,
     story: StoryCompact | None = None,
     gift_offer: MessageGiftOffer | None = None,
+    poll: ChatPollOut | None = None,
 ) -> ChatMessage:
     mine = message.sender_id == current_user_id
     return ChatMessage(
@@ -1835,6 +1845,8 @@ def message_out(
             int(part) for part in (message.voice_peaks or "").split(",") if part.isdigit()
         ],
         sticker=message.sticker,
+        poll=poll,
+        effect=message.effect,
     )
 
 
@@ -3544,6 +3556,18 @@ async def update_current_profile(  # noqa: C901, PLR0912, PLR0915
         chosen = fields.get(field)
         if chosen and chosen not in {plain, getattr(me, field) or plain}:
             await _require_premium(session, me, f"{label} — возможность GRAM Premium")
+    # Special check-marks: three for everyone, seven with Premium. Each once, in the chosen
+    # order; a set already worn may be kept or trimmed without the subscription.
+    if "name_marks" in fields:
+        marks = list(dict.fromkeys(fields["name_marks"] or []))
+        fields["name_marks"] = marks
+        if len(marks) > NAME_MARKS_FREE and not set(marks) <= set(me.name_marks or []):
+            await _require_premium(
+                session,
+                me,
+                f"Больше {NAME_MARKS_FREE} особых галочек — возможность GRAM Premium "
+                f"(с ним до {NAME_MARKS_PREMIUM})",
+            )
     username = fields.pop("username", None)
     if username and username.lower() != me.username.lower():
         # Accounts, channels and collectible handles share one namespace.
@@ -7947,6 +7971,7 @@ async def read_messages(
     offers = await _message_gift_offers(
         session, [message.gift_offer_id for message, _ in ordered if message.gift_offer_id]
     )
+    polls = await _message_polls(session, [message.id for message, _ in ordered], me.id)
     peers_read_at = await _peers_read_at(session, chat_id, me.id)
     return [
         message_out(
@@ -7967,9 +7992,75 @@ async def read_messages(
             else None,
             story=stories.get(message.story_id) if message.story_id else None,
             gift_offer=offers.get(message.gift_offer_id) if message.gift_offer_id else None,
+            poll=polls.get(message.id),
         )
         for message, sender in ordered
     ]
+
+
+def _poll_out(
+    poll: ChatPoll, votes: list[ChatPollVote], me_id: uuid.UUID, users: dict[uuid.UUID, User]
+) -> ChatPollOut:
+    counts: dict[int, int] = {}
+    ticked_by: dict[int, uuid.UUID] = {}
+    for vote in sorted(votes, key=lambda item: item.created_at):
+        counts[vote.option] = counts.get(vote.option, 0) + 1
+        ticked_by.setdefault(vote.option, vote.user_id)
+    mine = {vote.option for vote in votes if vote.user_id == me_id}
+    checklist = poll.kind == "checklist"
+    return ChatPollOut(
+        kind="checklist" if checklist else "poll",
+        question=poll.question,
+        multiple=poll.multiple,
+        options=[
+            ChatPollOption(
+                text=text,
+                votes=counts.get(index, 0),
+                mine=index in mine,
+                done_by=compact_user(users[ticked_by[index]])
+                if checklist and ticked_by.get(index) in users
+                else None,
+            )
+            for index, text in enumerate(poll.options or [])
+        ],
+        voters=len({vote.user_id for vote in votes}),
+    )
+
+
+async def _message_polls(
+    session: AsyncSession, ids: list[uuid.UUID], me_id: uuid.UUID
+) -> dict[uuid.UUID, ChatPollOut]:
+    """Every poll and checklist on a page of messages, with counts, in three queries."""
+    if not ids:
+        return {}
+    polls = (await session.scalars(select(ChatPoll).where(ChatPoll.message_id.in_(ids)))).all()
+    if not polls:
+        return {}
+    votes = (
+        await session.scalars(
+            select(ChatPollVote).where(
+                ChatPollVote.message_id.in_([poll.message_id for poll in polls])
+            )
+        )
+    ).all()
+    by_message: dict[uuid.UUID, list[ChatPollVote]] = defaultdict(list)
+    for vote in votes:
+        by_message[vote.message_id].append(vote)
+    voter_ids = {vote.user_id for vote in votes}
+    users = (
+        {
+            user.id: user
+            for user in (
+                await session.scalars(select(User).where(User.id.in_(voter_ids)))
+            ).all()
+        }
+        if voter_ids
+        else {}
+    )
+    return {
+        poll.message_id: _poll_out(poll, by_message[poll.message_id], me_id, users)
+        for poll in polls
+    }
 
 
 async def _message_stories(
@@ -8101,6 +8192,8 @@ async def create_chat_message(  # noqa: C901, PLR0912, PLR0913
     dice_value: int | None = None,
     voice: tuple[int, str] | None = None,
     sticker: str | None = None,
+    poll: ChatPollCreate | None = None,
+    effect: str | None = None,
 ) -> ChatMessage:
     member = await require_chat_member(session, chat_id, me.id)
     if reply_to_id is not None:
@@ -8138,8 +8231,21 @@ async def create_chat_message(  # noqa: C901, PLR0912, PLR0913
         voice_duration_ms=voice[0] if voice else None,
         voice_peaks=voice[1] if voice else None,
         sticker=sticker,
+        effect=effect,
     )
     session.add(message)
+    if poll is not None:
+        # The message row first: the poll points at it.
+        await session.flush()
+        session.add(
+            ChatPoll(
+                message_id=message.id,
+                kind=poll.kind,
+                question=poll.question,
+                options=poll.options,
+                multiple=poll.multiple and poll.kind == "poll",
+            )
+        )
     # Writing into a chat is the clearest possible sign it is not deleted or unread.
     member.cleared_at = None
     member.marked_unread = False
@@ -8225,6 +8331,14 @@ async def create_chat_message(  # noqa: C901, PLR0912, PLR0913
         sender_name_gift=author_emblem.get(me.id),
         forwarded_from=forwarded,
         story=shared,
+        poll=ChatPollOut(
+            kind=poll.kind,
+            question=poll.question,
+            multiple=poll.multiple and poll.kind == "poll",
+            options=[ChatPollOption(text=text) for text in poll.options],
+        )
+        if poll is not None
+        else None,
     )
 
 
@@ -8403,12 +8517,116 @@ async def send_message(
     chat_id: uuid.UUID, payload: MessageCreate, session: SessionDep, me: CurrentUser
 ) -> ChatMessage:
     outgoing = await create_chat_message(
-        session, chat_id, me, payload.content, reply_to_id=payload.reply_to_id
+        session,
+        chat_id,
+        me,
+        payload.content,
+        reply_to_id=payload.reply_to_id,
+        effect=payload.effect,
     )
     await chat_connections.broadcast(
         chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
     )
     return outgoing
+
+
+@app.post(
+    "/api/chats/{chat_id}/polls",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def send_chat_poll(
+    chat_id: uuid.UUID, payload: ChatPollCreate, session: SessionDep, me: CurrentUser
+) -> ChatMessage:
+    """
+    A poll (one answer, or several when `multiple`) or a checklist that members tick off. The
+    message text is the question with a mark, so lists and notifications read naturally.
+    """
+    await require_chat_member(session, chat_id, me.id)
+    _refuse_in_secret_chat(await session.get(Chat, chat_id), "опросы и чек-листы")
+    question = payload.question.strip()
+    options = [option.strip() for option in payload.options if option.strip()]
+    need = 2 if payload.kind == "poll" else 1
+    if not question or len(options) < need or len(set(options)) != len(options):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Нужен вопрос и хотя бы два разных варианта"
+            if payload.kind == "poll"
+            else "Нужен заголовок и хотя бы один пункт, без повторов",
+        )
+    poll = payload.model_copy(update={"question": question, "options": options})
+    mark = "📊" if poll.kind == "poll" else "☑️"
+    outgoing = await create_chat_message(
+        session, chat_id, me, f"{mark} {question}", reply_to_id=poll.reply_to_id, poll=poll
+    )
+    await chat_connections.broadcast(
+        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    return outgoing
+
+
+@app.post(
+    "/api/chats/{chat_id}/messages/{message_id}/vote",
+    response_model=ChatPollOut,
+    tags=["chats"],
+)
+async def vote_in_chat_poll(
+    chat_id: uuid.UUID,
+    message_id: uuid.UUID,
+    payload: ChatPollVoteIn,
+    session: SessionDep,
+    me: CurrentUser,
+) -> ChatPollOut:
+    """
+    Answer a poll (my whole answer at once; an empty list takes it back), or tick and untick
+    checklist items — anyone in the chat may, as with a shared shopping list.
+    """
+    await require_chat_member(session, chat_id, me.id)
+    message = await session.get(Message, message_id)
+    poll = await session.get(ChatPoll, message_id)
+    if message is None or message.chat_id != chat_id or poll is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Опрос не найден")
+    picked = sorted(set(payload.options))
+    if any(not 0 <= option < len(poll.options or []) for option in picked):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Такого варианта нет"
+        )
+    if poll.kind == "poll":
+        if len(picked) > 1 and not poll.multiple:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="В этом опросе можно выбрать только один вариант",
+            )
+        await session.execute(
+            delete(ChatPollVote).where(
+                ChatPollVote.message_id == message_id, ChatPollVote.user_id == me.id
+            )
+        )
+        for option in picked:
+            session.add(ChatPollVote(message_id=message_id, user_id=me.id, option=option))
+    else:
+        ticked = {
+            vote.option: vote
+            for vote in (
+                await session.scalars(
+                    select(ChatPollVote).where(
+                        ChatPollVote.message_id == message_id, ChatPollVote.option.in_(picked)
+                    )
+                )
+            ).all()
+        }
+        for option in picked:
+            if option in ticked:
+                await session.delete(ticked[option])
+            else:
+                session.add(ChatPollVote(message_id=message_id, user_id=me.id, option=option))
+    await session.commit()
+    # Counts are shared but "mine" is not, so the frame only says which message to re-read.
+    await chat_connections.broadcast(
+        chat_id, {"type": "poll_voted", "message_id": str(message_id)}
+    )
+    return (await _message_polls(session, [message_id], me.id))[message_id]
 
 
 VOICE_MAX_MS = 10 * 60 * 1000

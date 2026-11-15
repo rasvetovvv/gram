@@ -12,6 +12,7 @@ import { AdminMark } from "../admin-mark";
 import { GiftDetailTrigger, type RichGift } from "../gifts/gift-gallery";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
 import { PremiumMark } from "../premium-mark";
+import { NameMarks } from "../name-marks";
 import { MessageStoryCard } from "../stories/message-story-card";
 import { useToast } from "../ui/toast";
 import { UserAvatar } from "../user-avatar";
@@ -24,6 +25,8 @@ import {
 import { DiceCube } from "./dice-cube";
 import { GiftActionCard, GiftOfferCard } from "./gift-action-cards";
 import { MessageFile, MessageMedia } from "./message-attachments";
+import { EffectChip } from "./message-effects";
+import { PollCard } from "./poll-card";
 import { RoundVideoMessage } from "./round-video";
 import { VoiceMessage } from "./voice";
 import { MessageText } from "./message-text";
@@ -204,6 +207,7 @@ function SenderLine({ author }: { author: User }) {
       {author.is_premium ? (
         <PremiumMark size={11} profileColor={author.profile_color} />
       ) : null}
+      <NameMarks marks={author.name_marks} size={12} />
       {author.name_gift ? (
         <GiftDetailTrigger
           gift={author.name_gift as RichGift}
@@ -519,7 +523,9 @@ function MessageBubbleRow({
               {message.story ? (
                 <MessageStoryCard story={message.story} mine={message.is_mine} />
               ) : null}
-              {message.gift ? (
+              {message.poll ? (
+                <PollCard message={message} chatId={chatId} mine={message.is_mine} />
+              ) : message.gift ? (
                 message.gift_claimable || message.gift_claimed_by ? (
                   <ClaimableGiftCard message={message} chatId={chatId} mine={message.is_mine} />
                 ) : (
@@ -540,6 +546,9 @@ function MessageBubbleRow({
                 }`}
               >
                 {message.pinned ? <Pin size={11} /> : null}
+                {message.effect ? (
+                  <EffectChip messageId={message.id} effect={message.effect} createdAt={message.created_at} />
+                ) : null}
                 {message.edited_at ? "edited · " : null}
                 {time}
                 {/* A clock while the server has not answered, one tick once it has, two once

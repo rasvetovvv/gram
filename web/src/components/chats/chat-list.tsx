@@ -10,6 +10,7 @@ import type { Chat, ChatFolder, Message } from "@/lib/types";
 import { nickStyle } from "@/lib/profile-color";
 import { UserAvatar } from "../user-avatar";
 import { PremiumMark } from "../premium-mark";
+import { NameMarks } from "../name-marks";
 import { AdminMark } from "../admin-mark";
 import { VerifiedMark } from "../verified-mark";
 import { useToast } from "../ui/toast";
@@ -280,6 +281,7 @@ export function ChatList({
                       {!chat.is_group && chat.participant?.is_premium ? (
                         <PremiumMark size={14} profileColor={chat.participant.profile_color} />
                       ) : null}
+                      {!chat.is_group ? <NameMarks marks={chat.participant?.name_marks} size={14} /> : null}
                     </span>
                     <span className="flex shrink-0 items-center gap-1 pl-1.5">
                       {chat.peer_blocked || chat.blocked_by_peer ? (

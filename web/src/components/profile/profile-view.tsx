@@ -48,6 +48,7 @@ import {
 } from "@/components/icons";
 import Image from "next/image";
 import Link from "next/link";
+import { NameMarks } from "../name-marks";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { API_URL, ApiError, api } from "@/lib/api";
@@ -351,7 +352,7 @@ export function ProfileView({ username }: { username: string }) {
           {/* Both marks are tappable here too: this header replaces the identity block on
               scroll, and a mark that explains itself in one place but not the other reads
               as broken rather than as a different affordance. */}
-          <div className="flex items-center gap-1.5"><strong className="truncate text-[15px] font-black leading-tight" style={nickStyle(profile, { gradient: true })}>{profile.display_name}</strong>{profile.is_admin ? <AdminMark size={14} /> : null}{profile.verified ? <VerifiedMarkExplained name={profile.display_name} label="Identity verified by GRAM" /> : null}{profile.is_premium ? <button type="button" onClick={() => openPremium()} className="inline-grid place-items-center border-0 bg-transparent p-0 transition-transform hover:scale-110 active:scale-95" aria-label="Open GRAM Premium"><PremiumMark size={14} profileColor={profile.profile_color} /></button> : null}</div>
+          <div className="flex items-center gap-1.5"><strong className="truncate text-[15px] font-black leading-tight" style={nickStyle(profile, { gradient: true })}>{profile.display_name}</strong>{profile.is_admin ? <AdminMark size={14} /> : null}{profile.verified ? <VerifiedMarkExplained name={profile.display_name} label="Identity verified by GRAM" /> : null}<NameMarks marks={profile.name_marks} size={15} />{profile.is_premium ? <button type="button" onClick={() => openPremium()} className="inline-grid place-items-center border-0 bg-transparent p-0 transition-transform hover:scale-110 active:scale-95" aria-label="Open GRAM Premium"><PremiumMark size={14} profileColor={profile.profile_color} /></button> : null}</div>
           <span className="block truncate text-xs text-[var(--dim)]">{compactNumber(profile.posts_count ?? posts.length)} posts</span>
         </div>
         <button onClick={() => setQrOpen(true)} className="icon-button" aria-label="Profile QR code"><QrCode size={18} /></button>
@@ -486,6 +487,7 @@ export function ProfileView({ username }: { username: string }) {
               </Link>
             ) : null}
             {profile.verified ? <VerifiedMarkExplained name={profile.display_name} label="Identity verified by GRAM" size={20} /> : null}
+            <NameMarks marks={profile.name_marks} size={20} />
             {profile.is_premium ? <button type="button" onClick={() => openPremium()} className="inline-grid place-items-center border-0 bg-transparent p-0 transition-transform hover:scale-110 active:scale-95" aria-label="Open GRAM Premium"><PremiumMark size={18} profileColor={profile.profile_color} /></button> : null}
             {identityGift ? <GiftDetailTrigger gift={identityGift} me={meQuery.data?.username} className="inline-grid size-7 place-items-center rounded-full border-0 bg-transparent p-0 transition-transform duration-150 hover:scale-[1.08] active:scale-95"><GiftImage {...giftArtProps(identityGift)} size={26} bare animate="hover" /></GiftDetailTrigger> : null}
             {(profile.streak_days ?? 0) > 0 ? <StreakBadge days={profile.streak_days ?? 0} isMe={isMe} /> : null}

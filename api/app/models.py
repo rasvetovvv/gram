@@ -115,6 +115,9 @@ class User(Base):
     card_frame: Mapped[str] = mapped_column(String(24), default="none")
     card_pattern: Mapped[str] = mapped_column(String(24), default="none")
     name_plate: Mapped[str] = mapped_column(String(24), default="none")
+    # Special check-marks after the name, meme and themed (🗿, 💀, 🐸 …): up to three, seven with
+    # Premium. A list of slugs; the glyphs and colours live with the client.
+    name_marks: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     badges: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Which of the badges this account has earned it chooses to wear. Kept apart from `badges`
     # because that column is what staff granted: a person picks from what they have, and the
@@ -268,6 +271,43 @@ class UserProfileDetails(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class ChatPoll(Base):
+    """
+    A poll or a checklist posted into a chat. The message carries it through the thread like any
+    other; this row holds its question, its options and whether several may be picked.
+    """
+
+    __tablename__ = "chat_polls"
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(12), default="poll")
+    question: Mapped[str] = mapped_column(String(255))
+    options: Mapped[list[str]] = mapped_column(JSON, default=list)
+    multiple: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ChatPollVote(Base):
+    """
+    One answer in a poll, or one ticked item in a checklist (one person per item there: whoever
+    ticked it is the one shown beside it).
+    """
+
+    __tablename__ = "chat_poll_votes"
+    __table_args__ = (
+        UniqueConstraint("message_id", "user_id", "option", name="uq_chat_poll_vote"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    option: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class ProfileSticker(Base):
@@ -898,6 +938,8 @@ class Message(Base):
     # A sticker: the gift design whose animated artwork is the whole message. A video circle
     # (media_kind "round") reuses `voice_duration_ms` for its length.
     sticker: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # A send effect (🔥, 🎉 …) that plays over the message when it first appears.
+    effect: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # A story shared into the chat points at the story itself, so the bubble shows what it is
     # now — expired, or deleted by its author — instead of a copy that outlives the original.
     story_id: Mapped[uuid.UUID | None] = mapped_column(

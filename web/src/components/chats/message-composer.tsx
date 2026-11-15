@@ -3,7 +3,9 @@
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
+  BarChart3,
   Bold,
+  CheckSquare,
   Code,
   Dices,
   FileText,
@@ -24,6 +26,8 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "../ui/toast";
 import { EmojiPicker } from "./emoji-picker";
+import { EffectPicker } from "./message-effects";
+import { PollComposer, type PollDraft } from "./poll-card";
 import { RoundRecorder, type RoundTake } from "./round-video";
 import { clock, useVoiceRecorder, type VoiceTake } from "./voice";
 
@@ -90,7 +94,8 @@ export type ComposerHandle = {
  * after a successful send.
  */
 export const MessageComposer = forwardRef<ComposerHandle, {
-  onSubmit: (text: string) => void;
+  /** Sends the text; `effect` is set when the sender picked a send effect for it. */
+  onSubmit: (text: string, effect?: string) => void;
   /** A picked file is held by the caller until it is sent, so its caption can be typed first. */
   onPickFile: (file: File) => void;
   attachment: ComposerAttachment | null;
@@ -120,12 +125,19 @@ export const MessageComposer = forwardRef<ComposerHandle, {
   onSticker?: (slug: string) => void;
   /** Sends a finished video circle; offered in the attachment menu when given. */
   onRound?: (take: RoundTake) => void;
+  /** Sends a poll or a checklist; both are offered in the attachment menu when this is given. */
+  onPoll?: (draft: PollDraft) => void;
 }>(function MessageComposer(
-  { onSubmit: submit, onPickFile, attachment, onClearAttachment, editing, pending, allowAttachments = true, onTyping, onGift, onDice, onVoice, onSticker, onRound },
+  { onSubmit: submit, onPickFile, attachment, onClearAttachment, editing, pending, allowAttachments = true, onTyping, onGift, onDice, onVoice, onSticker, onRound, onPoll },
   handle
 ) {
   const [value, onChange] = useState("");
   const [roundOpen, setRoundOpen] = useState(false);
+  const [pollKind, setPollKind] = useState<"poll" | "checklist" | null>(null);
+  // Holding the send button (or a right-click) offers send effects for a plain text message.
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heldForEffects = useRef(false);
   // The emoji panel is memoised, so it gets one stable sticker handler that reads the latest prop.
   const stickerHandler = useRef(onSticker);
   useEffect(() => {
@@ -457,6 +469,18 @@ export const MessageComposer = forwardRef<ComposerHandle, {
                       {t("Video message")}
                     </DropdownMenu.Item>
                   ) : null}
+                  {onPoll ? (
+                    <>
+                      <DropdownMenu.Item className="attach-row" onSelect={() => setPollKind("poll")}>
+                        <span className="attach-icon" style={{ background: "linear-gradient(160deg, #ffd25a, #f0a01f)" }}><BarChart3 size={17} weight="fill" /></span>
+                        {t("Poll")}
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Item className="attach-row" onSelect={() => setPollKind("checklist")}>
+                        <span className="attach-icon" style={{ background: "linear-gradient(160deg, #5ee08a, #1fae55)" }}><CheckSquare size={17} weight="fill" /></span>
+                        {t("Checklist")}
+                      </DropdownMenu.Item>
+                    </>
+                  ) : null}
                   {onGift ? (
                     <DropdownMenu.Item className="attach-row" onSelect={onGift}>
                       <span className="attach-icon" style={{ background: "linear-gradient(160deg, #ff7aa2, #e6386a)" }}><Gift size={17} weight="fill" /></span>
@@ -474,11 +498,54 @@ export const MessageComposer = forwardRef<ComposerHandle, {
             </DropdownMenu.Root>
           ) : null}
         </div>
-        {/* One round action: the microphone until there is something to send. */}
+        {/* One round action: the microphone until there is something to send. Held, it offers
+            send effects for a plain text message. */}
+        <div className="relative shrink-0">
+        {effectsOpen ? (
+          <EffectPicker
+            onPick={(slug) => {
+              setEffectsOpen(false);
+              if (filled) submit(value, slug);
+            }}
+            onClose={() => setEffectsOpen(false)}
+          />
+        ) : null}
         <button
           type={filled && !voice.recording ? "submit" : "button"}
           disabled={pending}
-          onClick={filled && !voice.recording ? undefined : () => void toggleVoice()}
+          onClick={
+            filled && !voice.recording
+              ? (event) => {
+                  // A hold that opened the effects is not also a tap that sends.
+                  if (heldForEffects.current) {
+                    event.preventDefault();
+                    heldForEffects.current = false;
+                  }
+                }
+              : () => void toggleVoice()
+          }
+          onContextMenu={
+            filled && !voice.recording && !editing && !attachment
+              ? (event) => {
+                  event.preventDefault();
+                  setEffectsOpen(true);
+                }
+              : undefined
+          }
+          onPointerDown={() => {
+            if (!filled || voice.recording || editing || attachment) return;
+            heldForEffects.current = false;
+            holdTimer.current = setTimeout(() => {
+              heldForEffects.current = true;
+              setEffectsOpen(true);
+            }, 450);
+          }}
+          onPointerUp={() => {
+            if (holdTimer.current) clearTimeout(holdTimer.current);
+          }}
+          onPointerLeave={() => {
+            if (holdTimer.current) clearTimeout(holdTimer.current);
+          }}
           data-recording={voice.recording ? "true" : "false"}
           className="voice-button inline-flex size-11 shrink-0 items-center justify-center rounded-full text-white transition hover:brightness-110 active:scale-95 disabled:opacity-50"
           style={{ background: "var(--chat-accent, var(--primary))" }}
@@ -492,8 +559,18 @@ export const MessageComposer = forwardRef<ComposerHandle, {
         >
           {filled || voice.recording ? <Send size={20} /> : <Mic size={22} />}
         </button>
+        </div>
       </div>
       {roundOpen && onRound ? <RoundRecorder onSend={onRound} onClose={() => setRoundOpen(false)} /> : null}
+      {onPoll ? (
+        <PollComposer
+          kind={pollKind}
+          onOpenChange={(open) => {
+            if (!open) setPollKind(null);
+          }}
+          onSend={onPoll}
+        />
+      ) : null}
     </form>
   );
 });

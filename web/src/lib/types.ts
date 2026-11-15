@@ -112,6 +112,8 @@ export type User = {
   card_frame?: string;
   card_pattern?: string;
   name_plate?: string;
+  /** Special check-marks after the name, in the owner's order. */
+  name_marks?: string[];
   streak_days?: number;
   /** Spending rating (see RatingBadge). Points and the next threshold reach the owner only. */
   rating_level?: number;
@@ -455,6 +457,10 @@ export type Message = {
   dice_value?: number | null;
   /** A sticker: the gift design drawn big and animated, with no bubble. */
   sticker?: string | null;
+  /** A poll or a checklist, with the counts and my own answer. */
+  poll?: ChatPoll | null;
+  /** A send effect that bursts over the bubble when the message first appears. */
+  effect?: string | null;
   reply_to?: MessageQuote | null;
   /** Set on a forwarded copy: whose words these originally were. */
   forwarded_from?: User | null;
@@ -808,6 +814,7 @@ export type ProfileUpdateInput = {
   card_frame?: string | null;
   card_pattern?: string | null;
   name_plate?: string | null;
+  name_marks?: string[];
   streak_days?: number;
 };
 
@@ -1019,6 +1026,16 @@ export type ForbesEntry = {
 };
 
 export type ForbesOut = { total_top: number; entries: ForbesEntry[] };
+
+export type ChatPollOption = { text: string; votes: number; mine: boolean; done_by: User | null };
+
+export type ChatPoll = {
+  kind: "poll" | "checklist";
+  question: string;
+  multiple: boolean;
+  options: ChatPollOption[];
+  voters: number;
+};
 
 /** One runner in the week's race for the crown: Stars put into gifts this week. */
 export type CrownRaceEntry = { rank: number; user: User; stars: number; purchases: number };

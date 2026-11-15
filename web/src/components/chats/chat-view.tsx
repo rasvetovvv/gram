@@ -26,6 +26,7 @@ import { presenceShort } from "@/lib/presence";
 import { plural } from "@/lib/utils";
 import { UserAvatar } from "../user-avatar";
 import { PremiumMark } from "../premium-mark";
+import { NameMarks } from "../name-marks";
 import { AdminMark } from "../admin-mark";
 import { VerifiedMark } from "../verified-mark";
 import { useToast } from "../ui/toast";
@@ -35,6 +36,7 @@ import { ChatReportSheet } from "./report-sheets";
 import { ChatGiftSheet } from "./chat-gift-sheet";
 import type { VoiceTake } from "./voice";
 import type { RoundTake } from "./round-video";
+import type { PollDraft } from "./poll-card";
 import { ChatInfoPanel } from "./chat-info-panel";
 import { ChatList } from "./chat-list";
 import { ChatMenu } from "./chat-menu";
@@ -245,6 +247,16 @@ export function ChatView() {
     onError: (error: Error) => notify("Couldn't send the voice message", { variant: "error", detail: error.message })
   });
 
+  const effectRef = useRef<string | null>(null);
+  const pollSend = useMutation({
+    mutationFn: (draft: PollDraft) => api.sendPoll(activeId!, draft, replyTo?.id),
+    onSuccess: () => {
+      setReplyTo(null);
+      return queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
+    },
+    onError: (error: Error) => notify("Couldn't send the poll", { variant: "error", detail: error.message })
+  });
+
   // A sticker and a video circle arrive from the server like a die: no optimistic bubble.
   const stickerSend = useMutation({
     mutationFn: (slug: string) => api.sendSticker(activeId!, slug, replyTo?.id),
@@ -267,13 +279,16 @@ export function ChatView() {
     /* The text arrives as the mutation's variable rather than from state up here — that is the
        whole point of the composer owning its field. */
     mutationFn: async (text: string) => {
+      // A send effect rides along with a plain text message only, and only with this one send.
+      const effect = effectRef.current;
+      effectRef.current = null;
       if (editing) return api.editMessage(activeId!, editing.id, text.trim());
       if (attachment) {
         return api.sendMessageMedia(activeId!, attachment.file, text.trim(), replyTo?.id);
       }
       // Secret chats: the body sent to the server is a ciphertext envelope, never the plaintext.
       const wire = encryptsOutbound ? await encryptForSend(text.trim()) : text.trim();
-      return api.sendMessage(activeId!, wire, replyTo?.id);
+      return api.sendMessage(activeId!, wire, replyTo?.id, effect);
     },
     /**
      * A sent message appears in the thread immediately, before the server answers.
@@ -826,6 +841,7 @@ export function ChatView() {
                       {!activeChat.is_group && activeChat.participant?.is_premium ? (
                         <PremiumMark size={15} profileColor={activeChat.participant.profile_color} />
                       ) : null}
+                      {!activeChat.is_group ? <NameMarks marks={activeChat.participant?.name_marks} size={15} /> : null}
                     </span>
                     <span className="block truncate text-[13px] text-[var(--muted)]">{subtitle}</span>
                   </span>
@@ -1018,8 +1034,9 @@ export function ChatView() {
             ) : (
               <MessageComposer
                 ref={composer}
-                onSubmit={(text) => {
+                onSubmit={(text, effect) => {
                   if (!text.trim() && !attachment) return;
+                  effectRef.current = effect ?? null;
                   // The field empties the moment the bubble appears. Waiting for the server is
                   // what left typed text sitting in a field that looked like it had failed.
                   if (!editing && !attachment) composer.current?.clear();
@@ -1059,6 +1076,7 @@ export function ChatView() {
                 onVoice={encryptsOutbound ? undefined : (take) => voiceNote.mutate(take)}
                 onSticker={encryptsOutbound ? undefined : (slug) => stickerSend.mutate(slug)}
                 onRound={encryptsOutbound ? undefined : (take) => roundSend.mutate(take)}
+                onPoll={encryptsOutbound ? undefined : (draft) => pollSend.mutate(draft)}
               />
             )}
             <ChatGiftSheet chat={activeChat} open={giftOpen} onOpenChange={setGiftOpen} />

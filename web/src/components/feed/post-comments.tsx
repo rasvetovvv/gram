@@ -14,6 +14,7 @@ import { GiftDetailTrigger, type RichGift } from "../gifts/gift-gallery";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
 import { AdminMark } from "../admin-mark";
 import { PremiumMark } from "../premium-mark";
+import { NameMarks } from "../name-marks";
 import { useToast } from "../ui/toast";
 import { UserAvatar } from "../user-avatar";
 import { useSocialEvents, type SocialEvent } from "../use-social-socket";
@@ -441,6 +442,7 @@ function CommentRow({
           {comment.author.is_premium ? (
             <PremiumMark size={12} profileColor={comment.author.profile_color} />
           ) : null}
+          <NameMarks marks={comment.author.name_marks} size={13} />
           {comment.author.name_gift ? (
             <GiftDetailTrigger
               gift={comment.author.name_gift as RichGift}

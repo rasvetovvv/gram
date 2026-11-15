@@ -27,6 +27,7 @@ import type {
   CommunityCreateInput,
   CommunityPost,
   CreatorAnalytics,
+  ChatPoll,
   CreatorSettings,
   CrownRace,
   FollowRequestEntry,
@@ -751,10 +752,24 @@ export const api = {
     const suffix = query.size ? `?${query}` : "";
     return request<Message[]>(`/api/chats/${chatId}/messages${suffix}`);
   },
-  sendMessage: (chatId: string, content: string, replyToId?: string | null) =>
+  sendMessage: (chatId: string, content: string, replyToId?: string | null, effect?: string | null) =>
     request<Message>(`/api/chats/${chatId}/messages`, {
       method: "POST",
-      body: JSON.stringify({ content, reply_to_id: replyToId ?? null })
+      body: JSON.stringify({ content, reply_to_id: replyToId ?? null, ...(effect ? { effect } : {}) })
+    }),
+  sendPoll: (
+    chatId: string,
+    draft: { kind: "poll" | "checklist"; question: string; options: string[]; multiple: boolean },
+    replyToId?: string | null
+  ) =>
+    request<Message>(`/api/chats/${chatId}/polls`, {
+      method: "POST",
+      body: JSON.stringify({ ...draft, reply_to_id: replyToId ?? null })
+    }),
+  votePoll: (chatId: string, messageId: string, options: number[]) =>
+    request<ChatPoll>(`/api/chats/${chatId}/messages/${messageId}/vote`, {
+      method: "POST",
+      body: JSON.stringify({ options })
     }),
   /** A picture with the text beside it as its caption; `FormData` sets its own content type. */
   sendMessageMedia: (chatId: string, file: File, caption: string, replyToId?: string | null) => {

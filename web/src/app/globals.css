@@ -4556,3 +4556,261 @@ li[data-mine="true"] .race-row { background: rgba(255, 210, 75, 0.07); }
   .crown-hero-icon,
   .profile-crown { animation: none; }
 }
+
+/* Special check-marks (components/name-marks.tsx) and their picker in the profile editor. */
+.name-mark {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+.name-mark text {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+}
+.name-mark-choice {
+  display: grid;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  transition: background 150ms ease, box-shadow 150ms ease, transform 150ms var(--ease-pop), opacity 150ms ease;
+}
+.name-mark-choice:hover { background: rgba(255, 255, 255, 0.08); }
+.name-mark-choice:active { transform: scale(0.9); }
+.name-mark-choice[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.name-mark-choice:disabled { opacity: 0.35; }
+
+/*
+ * Polls and checklists in chats (components/chats/poll-card.tsx), and send effects
+ * (message-effects.tsx): a picker over the send button and a burst of emoji over the bubble.
+ */
+.msg-bubble:has(.poll-card) { min-width: min(290px, 74vw); }
+.poll-card {
+  display: grid;
+  gap: 8px;
+  padding: 2px 0 4px;
+}
+.poll-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.poll-question {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+.poll-option,
+.check-item {
+  display: flex;
+  width: 100%;
+  min-height: 42px;
+  align-items: center;
+  gap: 10px;
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font-size: 15px;
+  transition: background 150ms ease, transform 150ms var(--ease-pop);
+}
+.poll-option:hover,
+.check-item:hover { background: rgba(255, 255, 255, 0.13); }
+.poll-option:active,
+.check-item:active { transform: scale(0.98); }
+.poll-option[data-on="true"] { background: rgba(255, 255, 255, 0.18); }
+.poll-radio,
+.check-box {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
+  transition: background 150ms ease, box-shadow 150ms ease;
+}
+.poll-radio[data-multi="true"],
+.check-box { border-radius: 6px; }
+.poll-option[data-on="true"] .poll-radio,
+.check-item[data-done="true"] .check-box {
+  background: #ffffff;
+  box-shadow: none;
+  color: #111114;
+}
+.check-item[data-done="true"] span.text-left {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+.poll-result { display: grid; gap: 4px; }
+.poll-result-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+.poll-share {
+  width: 38px;
+  flex: none;
+  font-size: 13px;
+  font-weight: 800;
+}
+.poll-bar {
+  display: block;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.poll-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: rgba(255, 255, 255, 0.55);
+}
+.poll-bar-fill[data-lead="true"] { background: #ffffff; }
+.msg-bubble[data-mine="false"] .poll-bar-fill { background: color-mix(in srgb, var(--primary) 60%, transparent); }
+.msg-bubble[data-mine="false"] .poll-bar-fill[data-lead="true"] { background: var(--primary); }
+.msg-bubble[data-mine="false"] .poll-option[data-on="true"] .poll-radio,
+.msg-bubble[data-mine="false"] .check-item[data-done="true"] .check-box {
+  background: var(--primary);
+  color: #ffffff;
+}
+.poll-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.poll-link {
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: background 150ms ease;
+}
+.poll-link:hover { background: rgba(255, 255, 255, 0.2); }
+.poll-link:disabled { opacity: 0.4; }
+.poll-input {
+  min-height: 46px;
+  border-radius: 14px;
+  padding: 0 14px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-size: 15px;
+  outline: none;
+  transition: box-shadow 150ms ease;
+}
+.poll-input:focus { box-shadow: inset 0 0 0 2px var(--primary); }
+.poll-add {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  border-radius: 999px;
+  padding: 0 14px;
+  color: var(--primary-strong);
+  font-size: 14px;
+  font-weight: 700;
+  transition: background 150ms ease;
+}
+.poll-add:hover { background: rgba(255, 255, 255, 0.06); }
+
+.effect-chip {
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 150ms var(--ease-pop);
+}
+.effect-chip:hover { transform: scale(1.3); }
+.effect-picker-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+.effect-picker {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 61;
+  display: grid;
+  gap: 6px;
+  border-radius: 20px;
+  padding: 8px 8px 6px;
+  background: var(--menu, rgba(30, 30, 36, 0.96));
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(18px);
+  transform-origin: bottom right;
+}
+.effect-picker-title {
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.effect-picker-item {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 12px;
+  font-size: 24px;
+  transition: background 150ms ease, transform 150ms var(--ease-pop);
+}
+.effect-picker-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: scale(1.15);
+}
+.effect-burst {
+  position: fixed;
+  z-index: 140;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.effect-burst-main,
+.effect-burst-bit {
+  position: absolute;
+  left: 0;
+  top: 0;
+  line-height: 1;
+  opacity: 0;
+  animation-fill-mode: both;
+}
+.effect-burst-main {
+  font-size: 72px;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.45));
+  animation: effect-pop 1.5s ease-out;
+}
+.effect-burst-bit {
+  font-size: 26px;
+  animation: effect-fly 1.3s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+@keyframes effect-pop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.2); }
+  30% { opacity: 1; transform: translate(-50%, -50%) scale(1.7); }
+  70% { opacity: 1; transform: translate(-50%, -50%) scale(1.4); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.35); }
+}
+@keyframes effect-fly {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(calc(var(--s) * 0.4)); }
+  20% { opacity: 1; }
+  70% { opacity: 1; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) rotate(var(--r)) scale(var(--s)); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y) + 50px)) rotate(var(--r)) scale(var(--s)); }
+}

@@ -162,7 +162,7 @@ export function useChatSocket(chatId: string | undefined) {
           }
           if (frame.type === "message_deleted" && frame.message_id) {
             drop(frame.message_id);
-          } else if (frame.type === "message_reacted") {
+          } else if (frame.type === "message_reacted" || frame.type === "poll_voted") {
             // Whose reaction is whose cannot be read off a neutral frame, so this one refetches.
             queryClient.invalidateQueries({ queryKey: ["messages", chatId] });
           } else if (frame.message) {
