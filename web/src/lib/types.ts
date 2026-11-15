@@ -98,6 +98,11 @@ export type User = {
   profile_trail?: string;
   /** People who opened this profile in the last 30 days; only its owner is told. */
   profile_views?: number | null;
+  /** Gifts stuck where the owner put them: on the profile card and on the balance card. */
+  stickers?: ProfileSticker[];
+  balance_stickers?: ProfileSticker[];
+  /** Set while this account wears the crown it won in last week's race. */
+  crown_until?: string | null;
   /** How the profile card is drawn (lib/profile-looks.ts), all Premium beyond the defaults. */
   profile_layout?: string;
   profile_icons?: string;
@@ -419,7 +424,7 @@ export type Message = {
   /** An attached picture or clip; `content` reads as its caption. */
   media_url?: string | null;
   /** Which of the two it is. Absent reads as a picture, which is what older rows hold. */
-  media_kind?: "image" | "video" | "voice" | null;
+  media_kind?: "image" | "video" | "voice" | "round" | null;
   /** A voice message: how long it runs and its waveform (0..31 per bar). */
   voice_duration_ms?: number | null;
   voice_peaks?: number[];
@@ -448,6 +453,8 @@ export type Message = {
   gift_offer?: MessageGiftOffer | null;
   /** A thrown die: the face (1..6) the server rolled. */
   dice_value?: number | null;
+  /** A sticker: the gift design drawn big and animated, with no bubble. */
+  sticker?: string | null;
   reply_to?: MessageQuote | null;
   /** Set on a forwarded copy: whose words these originally were. */
   forwarded_from?: User | null;
@@ -1013,6 +1020,18 @@ export type ForbesEntry = {
 
 export type ForbesOut = { total_top: number; entries: ForbesEntry[] };
 
+/** One runner in the week's race for the crown: Stars put into gifts this week. */
+export type CrownRaceEntry = { rank: number; user: User; stars: number; purchases: number };
+
+export type CrownRace = {
+  week_start: string;
+  week_end: string;
+  entries: CrownRaceEntry[];
+  me: CrownRaceEntry | null;
+  hidden: boolean;
+  champion: { user: User; stars: number; until: string } | null;
+};
+
 /** What came out of the furnace, and which three gifts went in. */
 export type GiftCraftResult = {
   success: boolean;
@@ -1021,6 +1040,9 @@ export type GiftCraftResult = {
   burned: string[];
   spent_stars: number;
 };
+
+/** A gift stuck onto a profile surface: position as fractions, size and turn as chosen. */
+export type ProfileSticker = { gift: GiftSummary; x: number; y: number; scale: number; rotation: number };
 
 /** A visitor of my profile; `user` is null when they keep their presence hidden. */
 export type ProfileViewer = { user: User | null; viewed_at: string; visits: number };

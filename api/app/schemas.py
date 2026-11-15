@@ -193,6 +193,14 @@ class BadgeSelection(BaseModel):
 MAX_OWNED_USERNAMES = 20
 
 
+class StickerOut(ApiModel):
+    gift: GiftCompact
+    x: float
+    y: float
+    scale: float
+    rotation: int
+
+
 class UserProfile(UserCompact):
     cover_url: str | None
     bio: str
@@ -231,6 +239,11 @@ class UserProfile(UserCompact):
     # The gifts scattered over the cover, in slot order. The first one is free to choose; the
     # rest are a premium arrangement, which is why the count matters to the client.
     cover_gifts: list[GiftCompact] = Field(default_factory=list)
+    # Gifts stuck where their owner put them: on the profile card and on the balance card.
+    stickers: list[StickerOut] = Field(default_factory=list)
+    balance_stickers: list[StickerOut] = Field(default_factory=list)
+    # Set while this account wears the crown it won in last week's race.
+    crown_until: datetime | None = None
     interests: list[str] = Field(default_factory=list)
     onboarding_complete: bool = True
     website_url: str | None = None
@@ -986,7 +999,7 @@ class ChatMessage(ApiModel):
     # An attached image; the text beside it reads as its caption.
     media_url: str | None = None
     # Whether that attachment is a picture or a clip. Absent reads as a picture.
-    media_kind: Literal["image", "video", "voice"] | None = None
+    media_kind: Literal["image", "video", "voice", "round"] | None = None
     # An attached document, described before it is downloaded.
     file_url: str | None = None
     file_name: str | None = None
@@ -1014,6 +1027,8 @@ class ChatMessage(ApiModel):
     # A voice message's length and waveform (0..31 per bar).
     voice_duration_ms: int | None = None
     voice_peaks: list[int] = Field(default_factory=list)
+    # A sticker message: the gift design drawn big and animated, with no bubble around it.
+    sticker: str | None = None
     # Set on a forwarded copy, so the bubble can name where the text came from.
     forwarded_from: UserCompact | None = None
 
@@ -2172,6 +2187,26 @@ class GiftOfferCreate(BaseModel):
     amount_stars: Annotated[int, Field(ge=1, le=1_000_000)]
 
 
+StickerSurface = Literal["profile", "balance"]
+
+
+class StickerIn(BaseModel):
+    gift_id: uuid.UUID
+    x: Annotated[float, Field(ge=0, le=1)]
+    y: Annotated[float, Field(ge=0, le=1)]
+    scale: Annotated[float, Field(ge=0.4, le=2.5)] = 1.0
+    rotation: Annotated[int, Field(ge=-180, le=180)] = 0
+
+
+class StickersUpdate(BaseModel):
+    stickers: Annotated[list[StickerIn], Field(max_length=12)]
+
+
+class StickerSend(BaseModel):
+    slug: Annotated[str, Field(min_length=1, max_length=80)]
+    reply_to_id: uuid.UUID | None = None
+
+
 class GiftCraftCreate(BaseModel):
     """
     One to four of my gifts put on the anvil to make a collectible of `target` (a design slug;
@@ -2216,6 +2251,34 @@ class ForbesEntry(ApiModel):
 class ForbesOut(ApiModel):
     total_top: int
     entries: list[ForbesEntry]
+
+
+class CrownRaceEntry(ApiModel):
+    """One runner in the week's race for the crown: the Stars they put into gifts this week."""
+
+    rank: int
+    user: UserCompact
+    stars: int
+    purchases: int
+
+
+class CrownChampion(ApiModel):
+    """Last week's winner, who wears the crown until `until`."""
+
+    user: UserCompact
+    stars: int
+    until: datetime
+
+
+class CrownRaceOut(ApiModel):
+    week_start: datetime
+    week_end: datetime
+    entries: list[CrownRaceEntry]
+    # My own place when I am running but outside the shown top; `hidden` when my balance is hidden,
+    # which keeps me out of the race the same way it keeps me out of Forbes.
+    me: CrownRaceEntry | None = None
+    hidden: bool = False
+    champion: CrownChampion | None = None
 
 
 class GiftOfferOut(ApiModel):

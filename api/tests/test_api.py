@@ -6253,3 +6253,150 @@ async def test_the_design_lists_backdrop_colours_for_the_upgrade_preview(
     design = (await client.get("/api/gifts/catalog/santa-hat")).json()
     coloured = [item for item in design["backdrops"] if item["center"] and item["edge"]]
     assert coloured, design["backdrops"][:2]
+
+
+async def test_stickers_go_where_their_owner_puts_them(client: AsyncClient) -> None:
+    await login_demo(client)
+    await client.post("/api/stars/top-up", json={"amount": 3000})
+    bought = await client.post(
+        "/api/gifts/purchase", json={"slug": "santa-hat", "to_username": "leon", "quantity": 4}
+    )
+    ids = [gift["id"] for gift in bought.json()["gifts"]]
+    sticker = {"gift_id": ids[0], "x": 0.2, "y": 0.35, "scale": 1.4, "rotation": -12}
+
+    placed = await client.put("/api/users/me/stickers/profile", json={"stickers": [sticker]})
+    assert placed.status_code == 200, placed.text
+    stuck = placed.json()["stickers"]
+    assert len(stuck) == 1
+    assert stuck[0]["gift"]["id"] == ids[0]
+    assert (stuck[0]["x"], stuck[0]["y"], stuck[0]["scale"], stuck[0]["rotation"]) == (
+        0.2,
+        0.35,
+        1.4,
+        -12,
+    )
+    # The balance card is a surface of its own.
+    card = await client.put(
+        "/api/users/me/stickers/balance",
+        json={"stickers": [{**sticker, "gift_id": ids[1], "x": 0.8}]},
+    )
+    assert card.status_code == 200, card.text
+    assert [item["gift"]["id"] for item in card.json()["balance_stickers"]] == [ids[1]]
+    assert [item["gift"]["id"] for item in card.json()["stickers"]] == [ids[0]]
+    # Visitors see them too.
+    assert (await client.get("/api/users/leon")).json()["stickers"][0]["gift"]["id"] == ids[0]
+
+    # Only my own gifts, each once, and a free account gets three.
+    maya_gift = (await client.get("/api/gifts", params={"owner": "maya"})).json()[0]["id"]
+    assert (
+        await client.put(
+            "/api/users/me/stickers/profile", json={"stickers": [{**sticker, "gift_id": maya_gift}]}
+        )
+    ).status_code == 403
+    assert (
+        await client.put("/api/users/me/stickers/profile", json={"stickers": [sticker, sticker]})
+    ).status_code == 422
+    four = [{**sticker, "gift_id": gift_id} for gift_id in ids]
+    too_many = await client.put("/api/users/me/stickers/profile", json={"stickers": four})
+    me = (await client.get("/api/users/me")).json()
+    assert too_many.status_code == (200 if me["is_premium"] else 402)
+
+    # A gift that leaves the collection leaves the profile with it.
+    await client.put("/api/users/me/stickers/profile", json={"stickers": [sticker]})
+    given = await client.post(f"/api/gifts/{ids[0]}/transfer", json={"to_username": "maya"})
+    assert given.status_code in {200, 201}, given.text
+    assert (await client.get("/api/users/me")).json()["stickers"] == []
+
+
+async def test_video_circles_and_stickers_go_into_a_chat(client: AsyncClient) -> None:
+    await login_demo(client)
+    chat = next(
+        item for item in (await client.get("/api/chats")).json() if item.get("kind") == "direct"
+    )
+    clip = bytes.fromhex("1a45dfa3") + b"\x00" * 4096
+    circle = await client.post(
+        f"/api/chats/{chat['id']}/round",
+        files={"file": ("round.webm", clip, "video/webm")},
+        data={"duration_ms": "8300"},
+    )
+    assert circle.status_code == 201, circle.text
+    body = circle.json()
+    assert body["media_kind"] == "round"
+    assert body["voice_duration_ms"] == 8300
+    assert body["media_url"].startswith("/media/round/")
+    # A circle is something said, like a voice message: not on the media shelf.
+    info = (await client.get(f"/api/chats/{chat['id']}/info")).json()
+    assert all(item["message_id"] != body["id"] for item in info["media"])
+    # Longer than a minute is not a circle.
+    too_long = await client.post(
+        f"/api/chats/{chat['id']}/round",
+        files={"file": ("round.webm", clip, "video/webm")},
+        data={"duration_ms": "95000"},
+    )
+    assert too_long.status_code == 422
+
+    sticker = await client.post(f"/api/chats/{chat['id']}/sticker", json={"slug": "santa-hat"})
+    assert sticker.status_code == 201, sticker.text
+    assert sticker.json()["sticker"] == "santa-hat"
+    assert sticker.json()["content"] == ""
+    assert (
+        await client.post(f"/api/chats/{chat['id']}/sticker", json={"slug": "no-such-gift"})
+    ).status_code == 404
+    # Forwarded, a sticker stays a sticker and a circle stays a circle.
+    forwarded = await client.post(
+        f"/api/chats/{chat['id']}/messages/forward",
+        json={"message_ids": [body["id"], sticker.json()["id"]], "chat_ids": [chat["id"]]},
+    )
+    assert forwarded.status_code == 201, forwarded.text
+    thread = (await client.get(f"/api/chats/{chat['id']}/messages")).json()
+    assert thread[-2]["media_kind"] == "round"
+    assert thread[-1]["sticker"] == "santa-hat"
+
+
+async def test_the_week_s_biggest_gifter_wins_the_crown(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import timedelta
+
+    from app import main as main_module
+
+    await login_demo(client)
+    await client.post("/api/stars/top-up", json={"amount": 3000})
+    before = (await client.get("/api/stars/wallet")).json()["balance"]
+    bought = await client.post(
+        "/api/gifts/purchase", json={"slug": "santa-hat", "to_username": "leon", "quantity": 2}
+    )
+    assert bought.status_code in {200, 201}, bought.text
+    spent = before - (await client.get("/api/stars/wallet")).json()["balance"]
+    assert spent > 0
+
+    race = (await client.get("/api/forbes/race")).json()
+    assert race["me"]["user"]["username"] == "leon"
+    # A top-up is not a gift: only what went into gifts counts.
+    assert race["me"]["stars"] >= spent
+    assert race["me"]["stars"] < spent + 3000
+    assert race["hidden"] is False
+    assert [entry["rank"] for entry in race["entries"]] == list(
+        range(1, len(race["entries"]) + 1)
+    )
+
+    # A week on, this week's leader wears the crown and a new race has begun.
+    real = main_module.crown_week_start
+    monkeypatch.setattr(
+        main_module, "crown_week_start", lambda now=None: real(now) + timedelta(days=7)
+    )
+    later = (await client.get("/api/forbes/race")).json()
+    assert later["entries"] == []
+    king = later["champion"]["user"]["username"]
+    assert king == race["entries"][0]["user"]["username"]
+    assert (await client.get(f"/api/users/{king}")).json()["crown_until"] is not None
+    mine = (await client.get("/api/users/me")).json()
+    assert (mine["crown_until"] is not None) == (king == "leon")
+    monkeypatch.undo()
+
+    # Hiding the balance leaves the race, as it leaves Forbes.
+    await client.patch("/api/users/me/settings", json={"show_balance": False})
+    hidden = (await client.get("/api/forbes/race")).json()
+    assert hidden["hidden"] is True
+    assert hidden["me"] is None
+    assert all(entry["user"]["username"] != "leon" for entry in hidden["entries"])

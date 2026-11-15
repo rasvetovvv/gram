@@ -180,7 +180,8 @@ import {
   MagicWand as PhMagicWand,
   DiceFive as PhDiceFive,
   ArrowsLeftRight as PhArrowsLeftRight,
-  Hammer as PhHammer
+  Hammer as PhHammer,
+  Sticker as PhSticker
 } from "@phosphor-icons/react";
 
 export type IconProps = Omit<ComponentPropsWithoutRef<"svg">, "fill"> & {
@@ -337,6 +338,7 @@ export const X = icon(PhX, "X");
 export const Dices = icon(PhDiceFive, "Dices");
 export const ArrowLeftRight = icon(PhArrowsLeftRight, "ArrowLeftRight");
 export const Hammer = icon(PhHammer, "Hammer");
+export const Sticker = icon(PhSticker, "Sticker");
 export const ZoomIn = icon(MagnifyingGlassPlus, "ZoomIn");
 export const ZoomOut = icon(MagnifyingGlassMinus, "ZoomOut");
 export const Archive = icon(PhArchive, "Archive");

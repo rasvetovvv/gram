@@ -4082,3 +4082,477 @@ a.views-row:hover { background: rgba(255, 255, 255, 0.05); }
   .anvil-chips { gap: 6px; }
   .anvil-chip-art { width: 40px; height: 40px; }
 }
+
+/*
+ * Stickers (components/profile/stickers.tsx): gifts stuck anywhere on the profile card or the
+ * balance card. Each one bobs and glows in its own colour; while decorating, the surface shows a
+ * dashed edge, the picked sticker a dashed frame and a corner handle to turn and resize it.
+ */
+.sticker-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+}
+/* The name and its marks (verified, Premium, crown) always read: stickers pass behind them. */
+.profile-card .profile-name-row {
+  position: relative;
+  z-index: 20;
+}
+.sticker-layer[data-editing="true"] {
+  z-index: 40;
+  pointer-events: auto;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+  background-image: linear-gradient(rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.04));
+  touch-action: none;
+}
+.sticker {
+  position: absolute;
+  display: block;
+  aspect-ratio: 1;
+  min-width: 40px;
+  max-width: 120px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  pointer-events: auto;
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--glow) 60%, transparent)) drop-shadow(0 6px 10px rgba(0, 0, 0, 0.5));
+}
+.sticker > span:first-child {
+  animation: sticker-bob 4s ease-in-out infinite;
+  animation-delay: inherit;
+}
+.sticker-live { cursor: pointer; }
+.sticker-live:hover > span:first-child { animation-duration: 1.4s; }
+@keyframes sticker-bob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-4%) rotate(3deg); }
+}
+.sticker-layer[data-editing="true"] .sticker {
+  cursor: grab;
+  touch-action: none;
+}
+.sticker-layer[data-editing="true"] .sticker > span:first-child { animation: none; }
+.sticker[data-selected="true"] {
+  outline: 2px dashed rgba(255, 255, 255, 0.85);
+  outline-offset: 4px;
+  border-radius: 12px;
+  cursor: grabbing;
+}
+.sticker-handle {
+  position: absolute;
+  right: -14px;
+  bottom: -14px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #000000;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  cursor: nwse-resize;
+  touch-action: none;
+  /* The handle stays the same size however big the sticker gets. */
+  transform: scale(calc(1 / var(--sticker-scale, 1)));
+}.sticker-tray {
+  display: grid;
+  gap: 10px;
+  border-radius: 20px;
+  padding: 12px;
+  background: rgba(18, 18, 22, 0.94);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(16px);
+  text-align: left;
+}
+.sticker-tray-fixed {
+  position: fixed;
+  z-index: 70;
+  /* Centred with margins, not translateX: the tray's entrance animation owns `transform`. */
+  left: 10px;
+  right: 10px;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  max-width: 560px;
+  margin-inline: auto;
+}
+@media (max-width: 899px) {
+  /* Above the mobile dock. */
+  .sticker-tray-fixed { bottom: calc(84px + env(safe-area-inset-bottom)); }
+}
+.sticker-tray-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: none;
+}
+.sticker-tray-row::-webkit-scrollbar { display: none; }
+.sticker-tray-item {
+  display: grid;
+  width: 64px;
+  height: 64px;
+  flex: none;
+  place-items: center;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: transform 150ms var(--ease-pop), background 150ms ease;
+}
+.sticker-tray-item:hover { background: rgba(255, 255, 255, 0.1); }
+.sticker-tray-item:active { transform: scale(0.92); }
+.sticker-tray-item:disabled { opacity: 0.35; }
+.sticker-tray-remove {
+  display: grid;
+  width: 44px;
+  place-items: center;
+  border-radius: 14px;
+  background: rgba(229, 57, 53, 0.14);
+  color: var(--danger);
+}
+.sticker-tray-remove:disabled { opacity: 0.35; }
+.balance-action-ghost {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #ffffff !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sticker > span:first-child { animation: none; }
+}
+
+/*
+ * Video circles and stickers in chats (components/chats/round-video.tsx, emoji-picker.tsx).
+ * The recorder dims the chat around a round live preview with a ring counting the minute; in the
+ * thread a circle loops silently until tapped. Stickers are gift designs drawn with no bubble.
+ */
+.round-recorder {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  padding: 24px 16px max(24px, env(safe-area-inset-bottom));
+  background: rgba(0, 0, 0, 0.74);
+  backdrop-filter: blur(18px);
+}
+.round-stage {
+  position: relative;
+  width: min(78vw, 340px);
+  aspect-ratio: 1;
+}
+.round-live {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #111114;
+  /* A front camera reads as a mirror while you look into it. */
+  transform: scaleX(-1);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+.round-ring {
+  position: absolute;
+  inset: -8px;
+  width: calc(100% + 16px);
+  height: calc(100% + 16px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+  overflow: visible;
+}
+.round-ring circle {
+  fill: none;
+  stroke-width: 2.2;
+}
+.round-ring-track { stroke: rgba(255, 255, 255, 0.14); }
+.round-ring-fill {
+  stroke: var(--chat-accent, var(--primary));
+  stroke-linecap: round;
+  transition: stroke-dashoffset 120ms linear, opacity 200ms ease;
+}
+.round-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  padding: 0 30px;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 14px;
+  text-align: center;
+}
+.round-hint small {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+}
+.round-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+}
+.round-controls {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+.round-cancel {
+  display: grid;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ff6b6b;
+  transition: transform 150ms var(--ease-pop), background 150ms ease;
+}
+.round-cancel:hover { background: rgba(255, 255, 255, 0.16); }
+.round-send {
+  display: grid;
+  width: 68px;
+  height: 68px;
+  place-items: center;
+  border-radius: 50%;
+  color: #ffffff;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+  transition: transform 150ms var(--ease-pop), filter 150ms ease;
+}
+.round-send:hover { filter: brightness(1.1); }
+.round-cancel:active,
+.round-send:active { transform: scale(0.92); }
+.round-send:disabled { opacity: 0.5; }
+.round-msg {
+  position: relative;
+  display: block;
+  width: min(240px, 62vw);
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: #111114;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.round-msg-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.round-msg .round-ring-fill {
+  stroke: #ffffff;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.45));
+}
+.round-msg .round-ring {
+  inset: -5px;
+  width: calc(100% + 10px);
+  height: calc(100% + 10px);
+}
+.round-msg-time {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+}
+.chat-sticker {
+  display: block;
+  width: min(168px, 44vw);
+  aspect-ratio: 1;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.35));
+}
+.loose-forward {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: rgba(0, 0, 0, 0.35);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 12px;
+  font-weight: 600;
+}
+.picker-modes {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 6px 6px 0;
+}
+.picker-modes button {
+  flex: 1;
+  height: 32px;
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 13px;
+  font-weight: 700;
+  transition: background 150ms ease, color 150ms ease;
+}
+.picker-modes button[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+.sticker-shelf-label {
+  margin: 6px 6px 4px;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.sticker-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.sticker-choice {
+  display: grid;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 14px;
+  padding: 6px;
+  transition: background 150ms ease, transform 150ms var(--ease-pop);
+}
+.sticker-choice:hover { background: rgba(255, 255, 255, 0.08); }
+.sticker-choice:active { transform: scale(0.9); }
+@media (prefers-reduced-motion: reduce) {
+  .round-ring-fill { transition: none; }
+}
+
+/*
+ * The race for the crown (components/forbes/crown-race.tsx): Forbes' second tab. A gold hero
+ * with the clock to the finish, last week's champion, my place, and the field. The champion's
+ * profile wears a glinting crown beside the name all week.
+ */
+.forbes-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 14px;
+  border-radius: 14px;
+  padding: 4px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.forbes-tabs button {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+  transition: background 160ms ease, color 160ms ease;
+}
+.forbes-tabs button[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ink);
+}
+.forbes-tabs button[aria-selected="true"] svg { color: #ffd24b; }
+.crown-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  padding: 22px 20px 18px;
+  background: radial-gradient(120% 140% at 15% 0%, #5a3d0a 0%, #241805 45%, #0d0a05 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 210, 75, 0.22), 0 20px 50px rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+}
+.crown-hero-glow {
+  position: absolute;
+  top: -60px;
+  right: -40px;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 210, 75, 0.35), transparent 65%);
+  pointer-events: none;
+}
+.crown-hero-icon {
+  position: relative;
+  margin-bottom: 8px;
+  color: #ffd24b;
+  filter: drop-shadow(0 0 14px rgba(255, 210, 75, 0.7));
+  animation: crown-float 3.2s ease-in-out infinite;
+}
+@keyframes crown-float {
+  0%, 100% { transform: translateY(0) rotate(-6deg); }
+  50% { transform: translateY(-4px) rotate(6deg); }
+}
+.crown-hero-clock {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: rgba(255, 210, 75, 0.14);
+  color: #ffe08a;
+  font-size: 13px;
+  font-weight: 600;
+}
+.crown-hero-clock b { color: #ffffff; }
+.crown-champion {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-radius: 20px;
+  padding: 18px 14px 12px;
+  background: linear-gradient(120deg, rgba(255, 210, 75, 0.12), transparent 70%), var(--surface);
+  box-shadow: inset 0 0 0 1px rgba(255, 210, 75, 0.25);
+  transition: transform 160ms var(--ease-pop);
+}
+.crown-champion:active { transform: scale(0.99); }
+.crown-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  border-radius: 16px;
+  padding: 12px 14px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.crown-note b { color: var(--ink); }
+.crown-note-me { color: var(--ink); }
+.crown-note-cta {
+  color: var(--ink);
+  font-weight: 600;
+  transition: background 150ms ease;
+}
+.crown-note-cta:hover { background: var(--surface-raised); }
+li[data-mine="true"] .race-row { background: rgba(255, 210, 75, 0.07); }
+.race-row { transition: background 150ms ease; }
+.race-row:hover { background: rgba(255, 255, 255, 0.04); }
+.profile-crown {
+  display: inline-grid;
+  place-items: center;
+  color: #ffd24b;
+  filter: drop-shadow(0 0 8px rgba(255, 210, 75, 0.65));
+  animation: crown-float 3.2s ease-in-out infinite;
+  transition: transform 150ms var(--ease-pop);
+}
+.profile-crown:hover { transform: scale(1.12); }
+@media (prefers-reduced-motion: reduce) {
+  .crown-hero-icon,
+  .profile-crown { animation: none; }
+}

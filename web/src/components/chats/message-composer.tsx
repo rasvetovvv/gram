@@ -17,12 +17,14 @@ import {
   Strikethrough,
   Trash2,
   Underline,
+  Video as VideoGlyph,
   X
 } from "@/components/icons";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useLocale } from "@/lib/i18n";
 import { useToast } from "../ui/toast";
 import { EmojiPicker } from "./emoji-picker";
+import { RoundRecorder, type RoundTake } from "./round-video";
 import { clock, useVoiceRecorder, type VoiceTake } from "./voice";
 
 type Wrap = { key: string; label: string; icon: typeof Bold; before: string; after: string };
@@ -114,11 +116,23 @@ export const MessageComposer = forwardRef<ComposerHandle, {
   onDice?: () => void;
   /** Sends a finished voice recording; the microphone records only when this is given. */
   onVoice?: (take: VoiceTake) => void;
+  /** Sends a sticker (a gift design); the emoji panel grows a sticker tab when this is given. */
+  onSticker?: (slug: string) => void;
+  /** Sends a finished video circle; offered in the attachment menu when given. */
+  onRound?: (take: RoundTake) => void;
 }>(function MessageComposer(
-  { onSubmit: submit, onPickFile, attachment, onClearAttachment, editing, pending, allowAttachments = true, onTyping, onGift, onDice, onVoice },
+  { onSubmit: submit, onPickFile, attachment, onClearAttachment, editing, pending, allowAttachments = true, onTyping, onGift, onDice, onVoice, onSticker, onRound },
   handle
 ) {
   const [value, onChange] = useState("");
+  const [roundOpen, setRoundOpen] = useState(false);
+  // The emoji panel is memoised, so it gets one stable sticker handler that reads the latest prop.
+  const stickerHandler = useRef(onSticker);
+  useEffect(() => {
+    stickerHandler.current = onSticker;
+  }, [onSticker]);
+  const pickSticker = useCallback((slug: string) => stickerHandler.current?.(slug), []);
+  const canSticker = Boolean(onSticker);
   const { notify } = useToast();
   const { t } = useLocale();
   const voice = useVoiceRecorder();
@@ -363,7 +377,7 @@ export const MessageComposer = forwardRef<ComposerHandle, {
             </div>
           ) : null}
           <div className="relative z-10 mb-px shrink-0">
-            <EmojiPicker onPick={insert} />
+            <EmojiPicker onPick={insert} onSticker={canSticker ? pickSticker : undefined} />
           </div>
           <textarea
             ref={field}
@@ -437,6 +451,12 @@ export const MessageComposer = forwardRef<ComposerHandle, {
                     <span className="attach-icon" style={{ background: "linear-gradient(160deg, #8a8f9c, #4a4e59)" }}><FileText size={17} weight="fill" /></span>
                     {t("File")}
                   </DropdownMenu.Item>
+                  {onRound ? (
+                    <DropdownMenu.Item className="attach-row" onSelect={() => setRoundOpen(true)}>
+                      <span className="attach-icon" style={{ background: "linear-gradient(160deg, #9b8cff, #5b45e0)" }}><VideoGlyph size={17} weight="fill" /></span>
+                      {t("Video message")}
+                    </DropdownMenu.Item>
+                  ) : null}
                   {onGift ? (
                     <DropdownMenu.Item className="attach-row" onSelect={onGift}>
                       <span className="attach-icon" style={{ background: "linear-gradient(160deg, #ff7aa2, #e6386a)" }}><Gift size={17} weight="fill" /></span>
@@ -473,6 +493,7 @@ export const MessageComposer = forwardRef<ComposerHandle, {
           {filled || voice.recording ? <Send size={20} /> : <Mic size={22} />}
         </button>
       </div>
+      {roundOpen && onRound ? <RoundRecorder onSend={onRound} onClose={() => setRoundOpen(false)} /> : null}
     </form>
   );
 });

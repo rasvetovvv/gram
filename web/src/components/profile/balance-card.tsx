@@ -1,14 +1,17 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
+import { useQuery } from "@tanstack/react-query";
 import { animate, motion, useMotionTemplate, useMotionValue, useReducedMotion, useSpring, useTransform } from "framer-motion";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
-import { ChevronRight, Gift, Plus, QrCode, Star, X } from "@/components/icons";
+import { ChevronRight, Gift, Plus, QrCode, Star, Sticker as StickerIcon, X } from "@/components/icons";
+import { api } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { profileTheme } from "@/lib/profile-color";
 import type { User } from "@/lib/types";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
+import { StickerLayer, StickerTray, useStickerEditor } from "./stickers";
 import type { RichGift } from "../gifts/gift-gallery";
 
 /**
@@ -78,8 +81,14 @@ export function BalanceCard({
   const background = useMotionTemplate`radial-gradient(140% 120% at ${glowX}% ${glowY}%, ${light} 0%, #000 78%)`;
   const stage = useRef<HTMLDivElement>(null);
 
+  // Decorating: the owner sticks their gifts onto the card itself, as on the reference.
+  const decor = useStickerEditor(profile, "balance");
+  const me = useQuery({ queryKey: ["me"], queryFn: api.currentUser, enabled: isMe }).data;
+  const placed = decor.stickers;
+
   const lean = (event: React.PointerEvent) => {
-    if (reduceMotion || !stage.current) return;
+    // A card being decorated holds still, so a dragged sticker lands where the pointer is.
+    if (reduceMotion || decor.editing || !stage.current) return;
     const box = stage.current.getBoundingClientRect();
     const x = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
     const y = Math.min(1, Math.max(0, (event.clientY - box.top) / box.height));
@@ -120,7 +129,8 @@ export function BalanceCard({
     : locale === "ru"
       ? <>У {profile.display_name} <b>{amount}</b> <Star size={16} weight="fill" className="inline text-[var(--stars)]" /> в GRAM</>
       : <>{profile.display_name} has <b>{amount}</b> <Star size={16} weight="fill" className="inline text-[var(--stars)]" /> in GRAM</>;
-  const [first, second] = stickers;
+  // Stickers the owner placed win; without any, the best gifts sit in their default spots.
+  const [first, second] = placed.length || decor.editing ? [] : stickers;
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -157,6 +167,16 @@ export function BalanceCard({
                 transition={{ type: "spring", stiffness: 220, damping: 22 }}
               >
                 <span className="balance-card-sheen" aria-hidden />
+                {placed.length || decor.editing ? (
+                  <StickerLayer
+                    stickers={placed}
+                    editing={decor.editing}
+                    selected={decor.selected}
+                    onSelect={decor.setSelected}
+                    onChange={decor.change}
+                    size="22%"
+                  />
+                ) : null}
                 <span className="relative z-10 flex items-center gap-2">
                   <Star size={34} weight="fill" className="balance-star text-[var(--stars)]" />
                   <motion.span className="balance-amount tabular">{display}</motion.span>
@@ -191,11 +211,29 @@ export function BalanceCard({
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
             >
-              {isMe ? (
-                <Link href="/stars" className="balance-action" onClick={() => onOpenChange(false)}>
-                  <Plus size={18} weight="bold" />
-                  {t("Top up")}
-                </Link>
+              {isMe && decor.editing && me ? (
+                <StickerTray
+                  owner={me}
+                  draft={placed}
+                  selected={decor.selected}
+                  premium={Boolean(me.is_premium)}
+                  saving={decor.saving}
+                  onAdd={decor.add}
+                  onRemove={decor.remove}
+                  onSave={decor.save}
+                  onCancel={decor.cancel}
+                />
+              ) : isMe ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" className="balance-action balance-action-ghost" onClick={() => { rest(); decor.start(); }}>
+                    <StickerIcon size={18} weight="fill" />
+                    {t("Decorate")}
+                  </button>
+                  <Link href="/stars" className="balance-action" onClick={() => onOpenChange(false)}>
+                    <Plus size={18} weight="bold" />
+                    {t("Top up")}
+                  </Link>
+                </div>
               ) : (
                 <button
                   type="button"

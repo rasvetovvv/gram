@@ -28,6 +28,7 @@ import type {
   CommunityPost,
   CreatorAnalytics,
   CreatorSettings,
+  CrownRace,
   FollowRequestEntry,
   FollowResult,
   Gift,
@@ -803,8 +804,26 @@ export const api = {
 
   starsWallet: () => request<StarWallet>("/api/stars/wallet"),
   forbes: () => request<ForbesOut>("/api/forbes"),
+  crownRace: () => request<CrownRace>("/api/forbes/race"),
   profileViews: () => request<ProfileViewer[]>("/api/users/me/profile-views"),
+  updateStickers: (
+    surface: "profile" | "balance",
+    stickers: { gift_id: string; x: number; y: number; scale: number; rotation: number }[]
+  ) =>
+    request<User>(`/api/users/me/stickers/${surface}`, { method: "PUT", body: JSON.stringify({ stickers }) }),
   rollDice: (chatId: string) => request<Message>(`/api/chats/${chatId}/dice`, { method: "POST" }),
+  sendSticker: (chatId: string, slug: string, replyToId?: string | null) =>
+    request<Message>(`/api/chats/${chatId}/sticker`, {
+      method: "POST",
+      body: JSON.stringify({ slug, reply_to_id: replyToId ?? null })
+    }),
+  sendRound: (chatId: string, blob: Blob, durationMs: number, replyToId?: string | null) => {
+    const body = new FormData();
+    body.append("file", blob, `round.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
+    body.append("duration_ms", String(Math.min(60_000, Math.max(300, durationMs))));
+    if (replyToId) body.append("reply_to_id", replyToId);
+    return request<Message>(`/api/chats/${chatId}/round`, { method: "POST", body });
+  },
   sendVoice: (chatId: string, blob: Blob, durationMs: number, peaks: number[], replyToId?: string | null) => {
     const body = new FormData();
     const extension = blob.type.includes("mp4") ? "m4a" : "webm";

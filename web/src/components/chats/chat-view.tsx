@@ -34,6 +34,7 @@ import { ChatAppearanceSheet, ChatWallpaperSheet } from "./chat-appearance-sheet
 import { ChatReportSheet } from "./report-sheets";
 import { ChatGiftSheet } from "./chat-gift-sheet";
 import type { VoiceTake } from "./voice";
+import type { RoundTake } from "./round-video";
 import { ChatInfoPanel } from "./chat-info-panel";
 import { ChatList } from "./chat-list";
 import { ChatMenu } from "./chat-menu";
@@ -242,6 +243,24 @@ export function ChatView() {
       return queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
     },
     onError: (error: Error) => notify("Couldn't send the voice message", { variant: "error", detail: error.message })
+  });
+
+  // A sticker and a video circle arrive from the server like a die: no optimistic bubble.
+  const stickerSend = useMutation({
+    mutationFn: (slug: string) => api.sendSticker(activeId!, slug, replyTo?.id),
+    onSuccess: () => {
+      setReplyTo(null);
+      return queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
+    },
+    onError: (error: Error) => notify("Couldn't send the sticker", { variant: "error", detail: error.message })
+  });
+  const roundSend = useMutation({
+    mutationFn: (take: RoundTake) => api.sendRound(activeId!, take.blob, take.durationMs, replyTo?.id),
+    onSuccess: () => {
+      setReplyTo(null);
+      return queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
+    },
+    onError: (error: Error) => notify("Couldn't send the video message", { variant: "error", detail: error.message })
   });
 
   const send = useMutation({
@@ -1038,6 +1057,8 @@ export function ChatView() {
                 onGift={() => setGiftOpen(true)}
                 onDice={encryptsOutbound ? undefined : () => dice.mutate()}
                 onVoice={encryptsOutbound ? undefined : (take) => voiceNote.mutate(take)}
+                onSticker={encryptsOutbound ? undefined : (slug) => stickerSend.mutate(slug)}
+                onRound={encryptsOutbound ? undefined : (take) => roundSend.mutate(take)}
               />
             )}
             <ChatGiftSheet chat={activeChat} open={giftOpen} onOpenChange={setGiftOpen} />

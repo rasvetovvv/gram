@@ -270,6 +270,30 @@ class UserProfileDetails(Base):
     )
 
 
+class ProfileSticker(Base):
+    """
+    A gift stuck onto a surface of its owner's profile, wherever they put it — the reference's
+    "stickers": anywhere on the profile card, or on the Stars balance card.
+
+    Position is a fraction of the surface (0..1 on each axis) so it survives any screen width;
+    scale and rotation are the owner's own. A sticker only shows while its gift is still theirs.
+    """
+
+    __tablename__ = "profile_stickers"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    gift_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("gifts.id", ondelete="CASCADE"))
+    surface: Mapped[str] = mapped_column(String(12), default="profile")
+    x: Mapped[float] = mapped_column(Float, default=0.5)
+    y: Mapped[float] = mapped_column(Float, default=0.5)
+    scale: Mapped[float] = mapped_column(Float, default=1.0)
+    rotation: Mapped[int] = mapped_column(Integer, default=0)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class ProfileView(Base):
     """
     Who opened whose profile, and when last — the reference's "who viewed my profile".
@@ -871,6 +895,9 @@ class Message(Base):
     # the recorder measured it — 0..31 per bar, comma-separated — so the bubble draws at once.
     voice_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     voice_peaks: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    # A sticker: the gift design whose animated artwork is the whole message. A video circle
+    # (media_kind "round") reuses `voice_duration_ms` for its length.
+    sticker: Mapped[str | None] = mapped_column(String(80), nullable=True)
     # A story shared into the chat points at the story itself, so the bubble shows what it is
     # now — expired, or deleted by its author — instead of a copy that outlives the original.
     story_id: Mapped[uuid.UUID | None] = mapped_column(

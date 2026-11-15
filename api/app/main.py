@@ -151,6 +151,7 @@ from app.models import (
     PostView,
     PremiumEntitlement,
     ProfileStory,
+    ProfileSticker,
     ProfileView,
     RealtimeOutbox,
     RefreshSession,
@@ -257,6 +258,9 @@ from app.schemas import (
     CreatorSettingsOut,
     CreatorSettingsUpdate,
     CryptoCoinOut,
+    CrownChampion,
+    CrownRaceEntry,
+    CrownRaceOut,
     CryptoInvoiceCreate,
     CryptoInvoiceOut,
     CryptoPayoutDetailsOut,
@@ -334,6 +338,10 @@ from app.schemas import (
     ProfileStoryCreate,
     ProfileStoryOut,
     ProfileViewerOut,
+    StickerOut,
+    StickerSend,
+    StickerSurface,
+    StickersUpdate,
     ProfileUpdate,
     ReactionToggle,
     RegisterRequest,
@@ -1083,6 +1091,35 @@ def compact_story(story: ProfileStory, author: User) -> StoryCompact:
     )
 
 
+STICKER_LIMIT_FREE = 3
+STICKER_LIMIT_PREMIUM = 8
+
+
+async def _profile_stickers(session: AsyncSession, user: User) -> dict[str, list[StickerOut]]:
+    """Both sticker surfaces, keeping only gifts the account still owns."""
+    rows = (
+        await session.execute(
+            select(ProfileSticker, Gift)
+            .join(Gift, Gift.id == ProfileSticker.gift_id)
+            .where(ProfileSticker.user_id == user.id, Gift.owner_id == user.id)
+            .order_by(ProfileSticker.position)
+        )
+    ).all()
+    surfaces: dict[str, list[StickerOut]] = {"stickers": [], "balance_stickers": []}
+    for sticker, gift in rows:
+        key = "balance_stickers" if sticker.surface == "balance" else "stickers"
+        surfaces[key].append(
+            StickerOut(
+                gift=compact_gift(gift),
+                x=sticker.x,
+                y=sticker.y,
+                scale=sticker.scale,
+                rotation=sticker.rotation,
+            )
+        )
+    return surfaces
+
+
 async def _visible_balance(session: AsyncSession, user: User, me: User) -> int | None:
     """The balance for the profile card: public by default, as on the reference, unless hidden."""
     switches = await session.get(UserSettings, user.id)
@@ -1304,6 +1341,8 @@ async def render_profile(
         featured_gift=gifts.get("featured"),
         name_gift=gifts.get("name"),
         cover_gifts=[gifts[slot] for slot in COVER_SLOTS if slot in gifts],
+        **(await _profile_stickers(session, user)),
+        crown_until=await crown_until(session, user.id),
         interests=preferences.interests if preferences else [],
         onboarding_complete=preferences.onboarding_complete if preferences else True,
         website_url=details.website_url if details else None,
@@ -1768,7 +1807,7 @@ def message_out(
         # Rows written before clips were accepted have no kind, and every one of them is a
         # picture, so the absent value is read as exactly that rather than backfilled.
         media_kind=cast(
-            "Literal['image', 'video', 'voice'] | None",
+            "Literal['image', 'video', 'voice', 'round'] | None",
             message.media_kind or ("image" if message.media_url else None),
         ),
         file_url=message.file_url,
@@ -1795,6 +1834,7 @@ def message_out(
         voice_peaks=[
             int(part) for part in (message.voice_peaks or "").split(",") if part.isdigit()
         ],
+        sticker=message.sticker,
     )
 
 
@@ -3954,6 +3994,113 @@ def forbes_title(total: int) -> str:
     return next(title for floor, title in FORBES_TITLES if total >= floor)
 
 
+# The race for the crown: every week, whoever puts the most Stars into gifts — buying, giving,
+# upgrading — wins and wears a crown by their name for the whole next week.
+CROWN_KINDS: tuple[str, ...] = ("gift_purchase", "gift_upgrade", "premium_gift")
+CROWN_RACE_SIZE = 50
+CROWN_WEEK = timedelta(days=7)
+
+
+def crown_week_start(now: datetime | None = None) -> datetime:
+    """Monday 00:00 UTC of the week `now` is in: the race starts over then."""
+    day = (now or datetime.now(UTC)).astimezone(UTC).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return day - timedelta(days=day.weekday())
+
+
+async def _crown_scores(
+    session: AsyncSession, start: datetime, end: datetime
+) -> list[tuple[uuid.UUID, int, int]]:
+    """(account, Stars put into gifts, purchases) between `start` and `end`, best first."""
+    hidden = select(UserSettings.user_id).where(UserSettings.show_balance.is_(False))
+    spent = func.sum(-StarLedger.amount)
+    rows = (
+        await session.execute(
+            select(StarLedger.user_id, spent, func.count())
+            .where(
+                StarLedger.kind.in_(CROWN_KINDS),
+                StarLedger.amount < 0,
+                StarLedger.created_at >= start,
+                StarLedger.created_at < end,
+                StarLedger.user_id.not_in(hidden),
+            )
+            .group_by(StarLedger.user_id)
+            .order_by(spent.desc(), StarLedger.user_id)
+        )
+    ).all()
+    return [(user_id, int(score), int(count)) for user_id, score, count in rows if score]
+
+
+async def crown_champion(session: AsyncSession) -> tuple[User, int, datetime] | None:
+    """Last week's winner, their score and the moment their reign ends."""
+    start = crown_week_start()
+    for user_id, score, _ in await _crown_scores(session, start - CROWN_WEEK, start):
+        user = await session.get(User, user_id)
+        if user is not None and user.banned_at is None:
+            return user, score, start + CROWN_WEEK
+    return None
+
+
+async def crown_until(session: AsyncSession, user_id: uuid.UUID) -> datetime | None:
+    champion = await crown_champion(session)
+    return champion[2] if champion and champion[0].id == user_id else None
+
+
+@app.get("/api/forbes/race", response_model=CrownRaceOut, tags=["profiles"])
+async def crown_race(session: SessionDep, me: CurrentUser) -> CrownRaceOut:
+    """
+    This week's race for the crown, my own place in it and last week's champion.
+
+    Hidden balances stay out, as in Forbes: the race is about what people put into gifts, and
+    someone who hides their balance has asked not to be measured.
+    """
+    start = crown_week_start()
+    scores = await _crown_scores(session, start, start + CROWN_WEEK)
+    users = {
+        user.id: user
+        for user in (
+            await session.scalars(
+                select(User).where(User.id.in_([user_id for user_id, _, _ in scores]))
+            )
+        ).all()
+    }
+    premium = await premium_user_ids(session, list(users))
+    ranked: list[CrownRaceEntry] = []
+    for user_id, score, count in scores:
+        user = users.get(user_id)
+        if user is None or user.banned_at is not None:
+            continue
+        ranked.append(
+            CrownRaceEntry(
+                rank=len(ranked) + 1,
+                user=compact_user(user, is_premium=user_id in premium),
+                stars=score,
+                purchases=count,
+            )
+        )
+    settings = await session.get(UserSettings, me.id)
+    champion = await crown_champion(session)
+    reign: CrownChampion | None = None
+    if champion is not None:
+        king, stars, until = champion
+        reign = CrownChampion(
+            user=compact_user(
+                king, is_premium=king.id in await premium_user_ids(session, [king.id])
+            ),
+            stars=stars,
+            until=until,
+        )
+    return CrownRaceOut(
+        week_start=start,
+        week_end=start + CROWN_WEEK,
+        entries=ranked[:CROWN_RACE_SIZE],
+        me=next((entry for entry in ranked if entry.user.id == me.id), None),
+        hidden=settings is not None and settings.show_balance is False,
+        champion=reign,
+    )
+
+
 @app.get("/api/forbes", response_model=ForbesOut, tags=["profiles"])
 async def forbes(session: SessionDep, me: CurrentUser) -> ForbesOut:
     """
@@ -4020,6 +4167,64 @@ async def forbes(session: SessionDep, me: CurrentUser) -> ForbesOut:
             )
         )
     return ForbesOut(total_top=sum(entry.total for entry in entries), entries=entries)
+
+
+@app.put("/api/users/me/stickers/{surface}", response_model=UserProfile, tags=["profiles"])
+async def update_my_stickers(
+    surface: StickerSurface, payload: StickersUpdate, session: SessionDep, me: CurrentUser
+) -> UserProfile:
+    """
+    Replace the stickers on one surface. Every sticker must be a gift I own, each gift once; three
+    stickers per surface for everyone and eight with Premium.
+    """
+    ids = [item.gift_id for item in payload.stickers]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Подарок повторяется"
+        )
+    premium = me.id in await premium_user_ids(session, [me.id])
+    limit = STICKER_LIMIT_PREMIUM if premium else STICKER_LIMIT_FREE
+    if len(ids) > limit:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED
+            if not premium
+            else status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Не больше {limit} наклеек"
+            + ("" if premium else f" — с GRAM Premium до {STICKER_LIMIT_PREMIUM}"),
+        )
+    if ids:
+        owned = set(
+            (
+                await session.scalars(
+                    select(Gift.id).where(Gift.id.in_(ids), Gift.owner_id == me.id)
+                )
+            ).all()
+        )
+        if owned != set(ids):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Наклеивать можно только свои подарки"
+            )
+    await session.execute(
+        delete(ProfileSticker).where(
+            ProfileSticker.user_id == me.id, ProfileSticker.surface == surface
+        )
+    )
+    for index, item in enumerate(payload.stickers):
+        session.add(
+            ProfileSticker(
+                user_id=me.id,
+                gift_id=item.gift_id,
+                surface=surface,
+                x=item.x,
+                y=item.y,
+                scale=item.scale,
+                rotation=item.rotation,
+                position=index,
+            )
+        )
+    await session.commit()
+    await session.refresh(me)
+    return await render_profile(session, me, me)
 
 
 @app.get("/api/users/recommended", response_model=list[UserCompact], tags=["profiles"])
@@ -7397,8 +7602,9 @@ async def read_chat_info(chat_id: uuid.UUID, session: SessionDep, me: CurrentUse
             created_at=message.created_at,
         )
         for message, sender in messages
-        # A voice message is something said, not a picture: it stays out of the media shelf.
-        if message.media_url and message.media_kind != "voice"
+        # A voice message or a video circle is something said, not a picture: it stays out of
+        # the media shelf.
+        if message.media_url and message.media_kind not in {"voice", "round"}
     ]
     files = [
         ChatAttachment(
@@ -7880,7 +8086,7 @@ async def _message_quotes(
     }
 
 
-async def create_chat_message(  # noqa: C901, PLR0913
+async def create_chat_message(  # noqa: C901, PLR0912, PLR0913
     session: AsyncSession,
     chat_id: uuid.UUID,
     me: User,
@@ -7894,6 +8100,7 @@ async def create_chat_message(  # noqa: C901, PLR0913
     story_id: uuid.UUID | None = None,
     dice_value: int | None = None,
     voice: tuple[int, str] | None = None,
+    sticker: str | None = None,
 ) -> ChatMessage:
     member = await require_chat_member(session, chat_id, me.id)
     if reply_to_id is not None:
@@ -7930,6 +8137,7 @@ async def create_chat_message(  # noqa: C901, PLR0913
         dice_value=dice_value,
         voice_duration_ms=voice[0] if voice else None,
         voice_peaks=voice[1] if voice else None,
+        sticker=sticker,
     )
     session.add(message)
     # Writing into a chat is the clearest possible sign it is not deleted or unread.
@@ -7949,6 +8157,10 @@ async def create_chat_message(  # noqa: C901, PLR0913
     # is named by what it carries.
     if media_kind == "voice":
         wordless = "Голосовое сообщение"
+    elif media_kind == "round":
+        wordless = "Видеосообщение"
+    elif sticker:
+        wordless = "Стикер"
     elif media_kind == "video":
         wordless = "Видео"
     elif media_url:
@@ -8256,6 +8468,85 @@ async def send_voice(  # noqa: PLR0913
     return outgoing
 
 
+ROUND_MAX_MS = 60 * 1000
+
+
+def _refuse_in_secret_chat(chat: Chat | None, what: str) -> None:
+    """A secret chat's server must never hold readable content, so these sends are refused there."""
+    if chat is not None and (chat.kind == "secret" or bool(chat.is_secret)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"В секретном чате {what} пока недоступны",
+        )
+
+
+@app.post(
+    "/api/chats/{chat_id}/round",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def send_round(  # noqa: PLR0913
+    chat_id: uuid.UUID,
+    session: SessionDep,
+    me: CurrentUser,
+    *,
+    file: Annotated[UploadFile, File()],
+    duration_ms: Annotated[int, Form(ge=300, le=ROUND_MAX_MS + 2000)],
+    reply_to_id: Annotated[uuid.UUID | None, Form()] = None,
+) -> ChatMessage:
+    """
+    A video circle, as in the reference: up to a minute from the front camera, shown round in the
+    thread. The clip is checked from its own bytes like every other video.
+    """
+    await require_chat_member(session, chat_id, me.id)
+    _refuse_in_secret_chat(await session.get(Chat, chat_id), "видеосообщения")
+    url = await _store_video(
+        file, "round", me.id, await upload_ceiling(session, me, MAX_VIDEO_BYTES)
+    )
+    outgoing = await create_chat_message(
+        session,
+        chat_id,
+        me,
+        "",
+        reply_to_id=reply_to_id,
+        media_url=url,
+        media_kind="round",
+        voice=(min(duration_ms, ROUND_MAX_MS), ""),
+    )
+    await chat_connections.broadcast(
+        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    return outgoing
+
+
+@app.post(
+    "/api/chats/{chat_id}/sticker",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def send_sticker(
+    chat_id: uuid.UUID, payload: StickerSend, session: SessionDep, me: CurrentUser
+) -> ChatMessage:
+    """
+    A sticker: one of the gift designs, drawn big and animated in the thread. Any design in the
+    catalogue can be sent — owning the gift is what a profile sticker needs, not a chat one.
+    """
+    await require_chat_member(session, chat_id, me.id)
+    _refuse_in_secret_chat(await session.get(Chat, chat_id), "стикеры")
+    design = DESIGN_BY_SLUG.get(payload.slug)
+    if design is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Стикер не найден")
+    outgoing = await create_chat_message(
+        session, chat_id, me, "", reply_to_id=payload.reply_to_id, sticker=design.slug
+    )
+    await chat_connections.broadcast(
+        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    return outgoing
+
+
 @app.post(
     "/api/chats/{chat_id}/dice",
     response_model=ChatMessage,
@@ -8398,6 +8689,7 @@ async def forward_messages(
                 voice=(original.voice_duration_ms, original.voice_peaks or "")
                 if original.voice_duration_ms
                 else None,
+                sticker=original.sticker,
             )
             await chat_connections.broadcast(
                 target_id, {"type": "message", "message": broadcast_payload(outgoing)}

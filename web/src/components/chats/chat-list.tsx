@@ -426,6 +426,8 @@ function wordless(detail: Message) {
   if (detail.story) return "Story";
   if (detail.gift) return "Gift";
   if (detail.media_kind === "voice") return "Voice message";
+  if (detail.media_kind === "round") return "Video message";
+  if (detail.sticker) return "Sticker";
   if (detail.media_kind === "video") return "Video";
   if (detail.media_url) return "Photo";
   if (detail.file_name) return `File · ${detail.file_name}`;

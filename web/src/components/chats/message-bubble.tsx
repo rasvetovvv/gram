@@ -24,6 +24,7 @@ import {
 import { DiceCube } from "./dice-cube";
 import { GiftActionCard, GiftOfferCard } from "./gift-action-cards";
 import { MessageFile, MessageMedia } from "./message-attachments";
+import { RoundVideoMessage } from "./round-video";
 import { VoiceMessage } from "./voice";
 import { MessageText } from "./message-text";
 import { ReactionChips, useReaction } from "./message-reactions";
@@ -346,9 +347,10 @@ function MessageBubbleRow({
     );
   }
 
-  // A die is a thing on the table, not a line of text: no bubble, just the cube on its sender's
-  // side with the time under it.
-  if (message.dice_value) {
+  // A die, a sticker and a video circle are things on the table, not lines of text: no bubble,
+  // just the thing itself on its sender's side with the time under it.
+  const round = message.media_kind === "round" && message.media_url ? message.media_url : null;
+  if (message.dice_value || message.sticker || round) {
     return (
       <motion.div
         {...motionProps}
@@ -360,14 +362,30 @@ function MessageBubbleRow({
       >
         <div className={`flex flex-col gap-1 ${message.is_mine ? "items-end" : "items-start"}`}>
           {showSender ? <SenderLine author={message.sender} /> : null}
+          {message.forwarded_from ? (
+            <span className="loose-forward">
+              <CornerUpRight size={12} />
+              Forwarded from {message.forwarded_from.display_name}
+            </span>
+          ) : null}
           <MessageContextMenu
             actions={actions}
             onReact={(emoji) => reaction.mutate(emoji)}
             disabled={selectable || Boolean(message.pending)}
           >
-            <div className="px-2 pt-2">
-              <DiceCube value={message.dice_value} createdAt={message.created_at} />
-            </div>
+            {message.dice_value ? (
+              <div className="px-2 pt-2">
+                <DiceCube value={message.dice_value} createdAt={message.created_at} />
+              </div>
+            ) : message.sticker ? (
+              <span className="chat-sticker">
+                <GiftImage design={message.sticker} name={message.sticker} size={168} fill bare rounded="rounded-none" animate="always" />
+              </span>
+            ) : (
+              <div className="pt-1">
+                <RoundVideoMessage url={round ?? ""} durationMs={message.voice_duration_ms} />
+              </div>
+            )}
           </MessageContextMenu>
           <span className="gift-action-time">
             {time}

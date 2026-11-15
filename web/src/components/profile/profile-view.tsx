@@ -12,6 +12,7 @@ import {
   Clock,
   Copy,
   ChevronLeft,
+  Crown,
   Edit3,
   ExternalLink,
   Flag,
@@ -42,7 +43,8 @@ import {
   Sparkles,
   Star,
   UsersRound,
-  X
+  X,
+  Sticker as StickerIcon
 } from "@/components/icons";
 import Image from "next/image";
 import Link from "next/link";
@@ -75,6 +77,7 @@ import { GiftContextMenu } from "./gift-context-menu";
 import { ProfileEditSheet } from "./profile-edit-sheet";
 import { BalanceCard, BalancePill } from "./balance-card";
 import { ProfileViewsButton } from "./profile-views";
+import { StickerLayer, StickerTray, useStickerEditor } from "./stickers";
 import { AmbientEffect, CursorTrail } from "./profile-effects";
 import { avatarRing, cardFrame, cardPattern, levelColor, namePlate, profileIcons, profileLayout, profileTint } from "@/lib/profile-looks";
 import { ConnectionsDialog, ProfileQrDialog } from "./profile-overlays";
@@ -176,6 +179,8 @@ export function ProfileView({ username }: { username: string }) {
   });
 
   const isMe = Boolean(profile && (profile.is_me || meQuery.data?.id === profile.id));
+  // Stickers on the card: everyone sees them; the owner can switch the card into decorating.
+  const stickerEditor = useStickerEditor(profile, "profile");
   const gifts = useMemo(() => (giftsQuery.data ?? []) as RichGift[], [giftsQuery.data]);
   /*
    * The server already answers "what is on this page": the person's own posts and whatever they
@@ -414,6 +419,10 @@ export function ProfileView({ username }: { username: string }) {
             {isMe ? (
               <>
                 {typeof profile.profile_views === "number" ? <ProfileViewsButton count={profile.profile_views} /> : null}
+                <button type="button" className="views-pill" onClick={stickerEditor.start} aria-label="Stickers" title="Stickers">
+                  <StickerIcon size={16} weight="fill" />
+                  <span className="tabular">{profile.stickers?.length ?? 0}</span>
+                </button>
                 <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
                 <button className="profile-primary-action" onClick={() => setEditOpen(true)}><Edit3 size={16} />Edit</button>
               </>
@@ -470,6 +479,12 @@ export function ProfileView({ username }: { username: string }) {
           <div className="profile-name-row flex flex-wrap items-center gap-x-2 gap-y-1.5">
             {profile.is_admin ? <AdminMarkExplained name={profile.display_name} size={20} /> : null}
             <h1 className="m-0 inline-block min-w-0 break-words text-[1.55rem] font-extrabold leading-tight tracking-[-0.02em]" style={nickStyle(profile, { gradient: true })}>{profile.display_name}</h1>
+            {/* Last week's winner of the race for the crown wears it all this week. */}
+            {profile.crown_until ? (
+              <Link href="/forbes?tab=race" className="profile-crown" aria-label="Champion of the race for the crown" title="Champion of the race for the crown">
+                <Crown size={20} weight="fill" />
+              </Link>
+            ) : null}
             {profile.verified ? <VerifiedMarkExplained name={profile.display_name} label="Identity verified by GRAM" size={20} /> : null}
             {profile.is_premium ? <button type="button" onClick={() => openPremium()} className="inline-grid place-items-center border-0 bg-transparent p-0 transition-transform hover:scale-110 active:scale-95" aria-label="Open GRAM Premium"><PremiumMark size={18} profileColor={profile.profile_color} /></button> : null}
             {identityGift ? <GiftDetailTrigger gift={identityGift} me={meQuery.data?.username} className="inline-grid size-7 place-items-center rounded-full border-0 bg-transparent p-0 transition-transform duration-150 hover:scale-[1.08] active:scale-95"><GiftImage {...giftArtProps(identityGift)} size={26} bare animate="hover" /></GiftDetailTrigger> : null}
@@ -583,7 +598,31 @@ export function ProfileView({ username }: { username: string }) {
           </button>
         ) : null}
       </section>
+      {stickerEditor.stickers.length || stickerEditor.editing ? (
+        <StickerLayer
+          stickers={stickerEditor.stickers}
+          me={meQuery.data?.username}
+          editing={stickerEditor.editing}
+          selected={stickerEditor.selected}
+          onSelect={stickerEditor.setSelected}
+          onChange={stickerEditor.change}
+        />
+      ) : null}
       </div>
+      {stickerEditor.editing && meQuery.data ? (
+        <StickerTray
+          owner={meQuery.data}
+          draft={stickerEditor.stickers}
+          selected={stickerEditor.selected}
+          premium={Boolean(meQuery.data.is_premium)}
+          saving={stickerEditor.saving}
+          onAdd={stickerEditor.add}
+          onRemove={stickerEditor.remove}
+          onSave={stickerEditor.save}
+          onCancel={stickerEditor.cancel}
+          className="sticker-tray sticker-tray-fixed"
+        />
+      ) : null}
 
       {/* One label over the group: repeating «CHANNEL» above each card read as three headings. */}
       {communityQueries.some((query) => query.data) ? (

@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
 import Link from "next/link";
+import { useState } from "react";
 import { Crown, Gift, Star } from "@/components/icons";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
@@ -11,6 +12,7 @@ import type { ForbesEntry } from "@/lib/types";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
 import { starsInUsd } from "../profile/balance-card";
 import { UserAvatar } from "../user-avatar";
+import { CrownRace } from "./crown-race";
 
 /** Thousands as "172 тыс." / "4,3 млн", the way the reference abbreviates a fortune. */
 function short(value: number, locale: string) {
@@ -108,10 +110,16 @@ function PodiumPlace({ entry, place, delay }: { entry: ForbesEntry; place: 1 | 2
  * The top three stand on a podium, the rest follow as a list; every line names its title,
  * the gifts that make up most of the value and the total in Stars and in dollars.
  */
-export function ForbesView() {
+export function ForbesView({ initialTab = "fortune" }: { initialTab?: "fortune" | "race" }) {
   const { t, locale } = useLocale();
   const reduceMotion = useReducedMotion();
-  const ranking = useQuery({ queryKey: ["forbes"], queryFn: api.forbes, staleTime: 60_000 });
+  const [tab, setTab] = useState(initialTab);
+  const ranking = useQuery({ queryKey: ["forbes"], queryFn: api.forbes, staleTime: 60_000, enabled: tab === "fortune" });
+  const choose = (next: "fortune" | "race") => {
+    setTab(next);
+    // The tab lives in the address too, so a link to the race opens the race.
+    window.history.replaceState(null, "", next === "race" ? "/forbes?tab=race" : "/forbes");
+  };
   const entries = ranking.data?.entries ?? [];
   const [first, second, third] = entries;
   const rest = entries.slice(3);
@@ -121,6 +129,21 @@ export function ForbesView() {
       <p className="m-0 text-[12px] font-extrabold uppercase tracking-[0.12em] text-[#ffd24b]">GRAM · {t("Wealth ranking")}</p>
       <h1 className="m-0 mt-1 text-[2.1rem] font-black tracking-[-0.03em]">{t("Forbes")}</h1>
 
+      <div className="forbes-tabs" role="tablist" aria-label={t("Forbes")}>
+        <button type="button" role="tab" aria-selected={tab === "fortune"} onClick={() => choose("fortune")}>
+          <Star size={14} weight="fill" />
+          {t("Fortune")}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "race"} onClick={() => choose("race")}>
+          <Crown size={14} weight="fill" />
+          {t("Race for the crown")}
+        </button>
+      </div>
+
+      {tab === "race" ? (
+        <CrownRace />
+      ) : (
+      <>
       <div className="mt-4 grid grid-cols-2 gap-2">
         <div className="rounded-[18px] bg-[var(--surface)] p-3.5 shadow-[inset_0_0_0_1px_var(--line)]">
           <span className="block text-[12.5px] text-[var(--muted)]">{t("Top-100 fortune")}</span>
@@ -182,6 +205,8 @@ export function ForbesView() {
             ))}
           </ol>
         </>
+      )}
+      </>
       )}
     </div>
   );
