@@ -23,7 +23,7 @@ import {
   Timer,
   Trash2,
   Video
-} from "lucide-react";
+} from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import type { Chat } from "@/lib/types";

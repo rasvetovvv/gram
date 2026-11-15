@@ -1,13 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, BellOff, Check, Pin, Plus, Search } from "lucide-react";
+import { Ban, BellOff, Check, Pin, Plus, Search } from "@/components/icons";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { Chat, ChatFolder, Message } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { UserAvatar } from "../user-avatar";
 import { PremiumMark } from "../premium-mark";
 import { AdminMark } from "../admin-mark";
@@ -269,11 +269,7 @@ export function ChatList({
                       ) : null}
                       <span
                         className="truncate text-[16px] font-semibold leading-[22px]"
-                        style={{
-                          color: chat.is_group
-                            ? "var(--ink)"
-                            : nameColor(chat.participant?.profile_color)
-                        }}
+                        style={chat.is_group ? { color: "var(--ink)" } : nickStyle(chat.participant)}
                       >
                         {chat.title ?? chat.participant?.display_name}
                       </span>
@@ -429,6 +425,7 @@ function looksEncrypted(body: string | undefined): boolean {
 function wordless(detail: Message) {
   if (detail.story) return "Story";
   if (detail.gift) return "Gift";
+  if (detail.media_kind === "voice") return "Voice message";
   if (detail.media_kind === "video") return "Video";
   if (detail.media_url) return "Photo";
   if (detail.file_name) return `File · ${detail.file_name}`;

@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Check, FileWarning, Globe, MessageCircle, Moon, Palette, Sparkles, Sun } from "lucide-react";
+import { BookOpen, Check, FileWarning, Globe, MessageCircle, Moon, Palette, Sparkles, Sun } from "@/components/icons";
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { LOCALES, useLocale } from "@/lib/i18n";

@@ -1,6 +1,6 @@
 "use client";
 
-import { ImageOff } from "lucide-react";
+import { ImageOff } from "@/components/icons";
 import { useState } from "react";
 
 /** A clip is told from its container, the same way the profile's own story sheet tells it. */

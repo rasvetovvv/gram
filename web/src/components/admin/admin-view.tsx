@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   Users2,
   UsersRound
-} from "lucide-react";
+} from "@/components/icons";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { compactNumber } from "@/lib/utils";

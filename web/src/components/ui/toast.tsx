@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertTriangle, Bell, Check, Gift, Heart, Info, MessageCircle, Phone, Sparkles, Star, UserPlus } from "lucide-react";
+import { AlertTriangle, Bell, Check, Gift, Heart, Info, MessageCircle, Phone, Sparkles, Star, UserPlus } from "@/components/icons";
 import Image from "next/image";
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";

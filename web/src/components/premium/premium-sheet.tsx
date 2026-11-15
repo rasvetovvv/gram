@@ -22,7 +22,7 @@ import {
   Upload,
   Video,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 import { api } from "@/lib/api";
 import type {
   PremiumBenefit,

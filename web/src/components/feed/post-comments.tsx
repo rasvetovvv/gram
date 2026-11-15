@@ -3,12 +3,12 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Copy, Heart, MessageCircle, MoreHorizontal, Pencil, Send, Trash2, X } from "lucide-react";
+import { Copy, Heart, MessageCircle, MoreHorizontal, Pencil, Send, Trash2, X } from "@/components/icons";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CommentSort } from "@/lib/api";
 import type { Comment, Post } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { plural, relativeTime } from "@/lib/utils";
 import { GiftDetailTrigger, type RichGift } from "../gifts/gift-gallery";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
@@ -433,7 +433,7 @@ function CommentRow({
           <Link
             href={`/u/${comment.author.username}`}
             className="inline-flex min-w-0 items-center text-sm font-bold hover:underline"
-            style={{ color: nameColor(comment.author.profile_color) }}
+            style={nickStyle(comment.author)}
           >
             <span className="truncate">{comment.author.display_name}</span>
           </Link>

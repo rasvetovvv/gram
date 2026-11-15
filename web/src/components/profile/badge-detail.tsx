@@ -2,7 +2,7 @@
 
 import * as Popover from "@radix-ui/react-popover";
 import { motion, useReducedMotion } from "framer-motion";
-import { Award, Calendar, ShieldCheck, Sparkles, Star, Trophy } from "lucide-react";
+import { Award, Calendar, ShieldCheck, Sparkles, Star, Trophy } from "@/components/icons";
 import Image from "next/image";
 import type { ProfileBadge } from "@/lib/types";
 import { Seal, SealText, sealTone, type SealTone } from "./seal";

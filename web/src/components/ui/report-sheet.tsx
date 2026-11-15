@@ -1,6 +1,6 @@
 "use client";
 
-import { Check } from "lucide-react";
+import { Check } from "@/components/icons";
 import { useState } from "react";
 import type { PostReportReason } from "@/lib/api";
 import { BottomSheet } from "./bottom-sheet";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Gift as GiftIcon, ShoppingBag, Star } from "lucide-react";
+import { ArrowLeft, Check, Gift as GiftIcon, ShoppingBag, Star } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { GiftDesign, GiftMarketItem } from "@/lib/types";

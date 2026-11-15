@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Check, Crown, Moon, Sparkles, Sun } from "lucide-react";
+import { Check, Crown, Moon, Sparkles, Sun } from "@/components/icons";
 import { useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import {
@@ -146,7 +146,7 @@ export function ChatWallpaperSheet({
       <div className="pb-2">
         <h2 className="m-0 text-[19px] font-bold">Chat wallpaper</h2>
         <p className="mb-4 mt-1 text-[13px] text-[var(--muted)]">
-          Five base wallpapers are available to everyone. Three extra ones are part of GRAM Premium.
+          Six base wallpapers are available to everyone. Three extra ones are part of GRAM Premium.
         </p>
         <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5">
           {CHAT_WALLPAPERS.map((paper) => {

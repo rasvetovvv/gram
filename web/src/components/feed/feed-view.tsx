@@ -2,7 +2,8 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowUp, Bell, Star } from "lucide-react";
+import { ArrowUp, Search, Star } from "@/components/icons";
+import { MobileMenuButton } from "../navigation";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
@@ -11,7 +12,6 @@ import { compactNumber, plural } from "@/lib/utils";
 import { useUiStore } from "@/store/ui";
 import { StoriesRail } from "../stories/stories-rail";
 import { useSocialEvents, type SocialEvent } from "../use-social-socket";
-import { FeedMenu } from "./feed-menu";
 import { PostCard } from "./post-card";
 import { PostComposer } from "./post-composer";
 import { SuggestedPeople } from "./suggested-people";
@@ -149,11 +149,12 @@ export function FeedView() {
             <Star size={16} fill="currentColor" />
             {compactNumber(me?.stars_balance ?? 0)}
           </Link>
-          <Link href="/notifications" className="icon-button" aria-label="Notifications"><Bell size={21} /></Link>
+          <Link href="/discover" className="icon-button" aria-label="Search"><Search size={21} /></Link>
+          <MobileMenuButton />
         </span>
       </div>
 
-      <header className="channel-header">
+      <header className="channel-header feed-header">
         <div>
           <h1 className="channel-title">Feed</h1>
           <p className="channel-subtitle">People, communities and topics close to you</p>
@@ -168,7 +169,6 @@ export function FeedView() {
             <Star size={15} fill="currentColor" />
             {compactNumber(me?.stars_balance ?? 0)}
           </Link>
-          <FeedMenu />
         </span>
       </header>
 
@@ -241,7 +241,7 @@ export function FeedView() {
       ) : (
         /* Keyed by the section, so switching "For you" ⇄ "Following" replaces the list with a short
            fade instead of swapping one wall of text for another under a still header. */
-        <div key={mode} className="panel-enter space-y-3 px-3 pb-6 sm:px-5">
+        <div key={mode} className="panel-enter post-stream pb-6">
           {/* `popLayout` so a deleted post's neighbours glide up instead of snapping. */}
           <AnimatePresence initial={false} mode="popLayout">
             {list.map((post: Post, index) => {

@@ -16,7 +16,7 @@ import {
   Reply,
   Trash2,
   Users
-} from "lucide-react";
+} from "@/components/icons";
 import { api } from "@/lib/api";
 import type { Message } from "@/lib/types";
 import { useToast } from "../ui/toast";

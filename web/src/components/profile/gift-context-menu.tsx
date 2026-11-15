@@ -13,7 +13,7 @@ import {
   PinOff,
   Sparkles,
   Tag
-} from "lucide-react";
+} from "@/components/icons";
 import { api } from "@/lib/api";
 import type { Gift } from "@/lib/types";
 import { useUiStore } from "@/store/ui";

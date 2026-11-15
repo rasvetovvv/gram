@@ -9,7 +9,7 @@ import { SiteAppearance } from "./site-appearance";
 import { PremiumSheetHost } from "./premium/premium-sheet-host";
 import { TopUpSheetHost } from "./stars/top-up-sheet-host";
 import { ContextRail } from "./context-rail";
-import { DesktopNavigation, MobileComposeButton, MobileDock } from "./navigation";
+import { DesktopNavigation, MobileComposeButton, MobileDock, NavDrawer } from "./navigation";
 import { useRouteFade } from "./page-transition";
 
 /**
@@ -34,6 +34,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {showRail ? <div className="context-rail"><ContextRail /></div> : null}
       <MobileComposeButton />
       <MobileDock />
+      <NavDrawer />
       <ComposeDialog />
       <PremiumSheetHost />
       <TopUpSheetHost />

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Bookmark, RefreshCw } from "lucide-react";
+import { Bookmark, RefreshCw } from "@/components/icons";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { PostCard } from "../feed/post-card";
@@ -33,7 +33,7 @@ export function SavedPostsView() {
         </span>
       </header>
 
-      <div className="space-y-3 px-3 pb-6 sm:px-5">
+      <div className="post-stream pb-6">
         {saved.isLoading
           ? [0, 1, 2].map((index) => <div key={index} className="skeleton h-40 rounded-[20px]" />)
           : null}

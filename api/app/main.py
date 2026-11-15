@@ -39,7 +39,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import and_, delete, func, or_, select, true, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -151,6 +151,7 @@ from app.models import (
     PostView,
     PremiumEntitlement,
     ProfileStory,
+    ProfileView,
     RealtimeOutbox,
     RefreshSession,
     StarLedger,
@@ -210,6 +211,7 @@ from app.moderation import (
     ReportOut,
     ReportResolve,
 )
+from app.rating import account_rating
 from app.schemas import (
     MAX_OWNED_USERNAMES,
     MAX_POST_IMAGES,
@@ -266,7 +268,11 @@ from app.schemas import (
     FeedPost,
     FollowRequestOut,
     FollowState,
+    ForbesEntry,
+    ForbesOut,
     GiftCategoryOut,
+    GiftCraftCreate,
+    GiftCraftOut,
     GiftCompact,
     GiftDesignOut,
     GiftListingUpdate,
@@ -292,6 +298,7 @@ from app.schemas import (
     MessageCreate,
     MessageEdit,
     MessageForward,
+    MessageGiftOffer,
     MessageQuote,
     MessageReactionOut,
     MyBadgesOut,
@@ -326,6 +333,7 @@ from app.schemas import (
     ProfileShowcaseUpdate,
     ProfileStoryCreate,
     ProfileStoryOut,
+    ProfileViewerOut,
     ProfileUpdate,
     ReactionToggle,
     RegisterRequest,
@@ -1009,6 +1017,8 @@ def compact_user(
         # Someone who hides their presence is never advertised as online, wherever they appear.
         is_online=user.is_online and not hide_presence,
         profile_color=user.profile_color or "default",
+        name_font=user.name_font or "default",
+        name_effect=user.name_effect or "none",
         is_premium=is_premium,
         is_admin=user.is_admin,
         is_banned=user.banned_at is not None,
@@ -1073,6 +1083,15 @@ def compact_story(story: ProfileStory, author: User) -> StoryCompact:
     )
 
 
+async def _visible_balance(session: AsyncSession, user: User, me: User) -> int | None:
+    """The balance for the profile card: public by default, as on the reference, unless hidden."""
+    switches = await session.get(UserSettings, user.id)
+    if user.id != me.id and switches is not None and not switches.show_balance:
+        return None
+    wallet = await session.get(StarWallet, user.id)
+    return wallet.balance if wallet else 0
+
+
 async def render_profile(
     session: AsyncSession, user: User, me: User
 ) -> UserProfile:
@@ -1080,6 +1099,7 @@ async def render_profile(
     details = await session.get(UserProfileDetails, user.id)
     creator_settings = await session.get(CreatorSettings, user.id)
     is_premium = user.id in await premium_user_ids(session, [user.id])
+    rating = await account_rating(session, user.id)
     posts_count = int(
         await session.scalar(
             select(func.count()).select_from(Post).where(Post.author_id == user.id)
@@ -1150,7 +1170,6 @@ async def render_profile(
         )
     ).all()
     gifts = {slot: compact_gift(gift) for slot, gift in showcases}
-    wallet = await session.get(StarWallet, user.id) if user.id == me.id else None
     identity = compact_user(user).model_dump()
     # UserProfile declares role_title, is_premium and name_gift itself, from richer sources than
     # the compact view has; drop the stand-ins so the spread does not collide with them.
@@ -1241,6 +1260,16 @@ async def render_profile(
         )
     return UserProfile(
         **identity,
+        profile_effect=user.profile_effect or "none",
+        profile_trail=user.profile_trail or "none",
+        profile_layout=user.profile_layout or "classic",
+        profile_icons=user.profile_icons or "color",
+        profile_tint=user.profile_tint or "none",
+        level_color=user.level_color or "violet",
+        avatar_ring=user.avatar_ring or "none",
+        card_frame=user.card_frame or "none",
+        card_pattern=user.card_pattern or "none",
+        name_plate=user.name_plate or "none",
         cover_url=user.cover_url,
         bio=user.bio,
         location=user.location,
@@ -1270,7 +1299,8 @@ async def render_profile(
         is_blocked=blocked,
         blocked_me=blocked_me,
         posts_count=posts_count,
-        stars_balance=wallet.balance if wallet else None,
+        stars_balance=await _visible_balance(session, user, me),
+        profile_views=await profile_views_count(session, user.id) if user.id == me.id else None,
         featured_gift=gifts.get("featured"),
         name_gift=gifts.get("name"),
         cover_gifts=[gifts[slot] for slot in COVER_SLOTS if slot in gifts],
@@ -1290,6 +1320,10 @@ async def render_profile(
         ),
         role_title=details.role_title if details else None,
         streak_days=details.streak_days if details else 0,
+        rating_level=rating.level,
+        rating_progress=rating.progress,
+        rating_points=rating.points if user.id == me.id else None,
+        rating_next_level_at=rating.next_level_at if user.id == me.id else None,
         last_seen_at=last_seen_at,
         presence_hidden=presence_hidden,
         status_emoji=settings.status_emoji if settings else None,
@@ -1719,6 +1753,7 @@ def message_out(
     claimed_by: UserCompact | None = None,
     forwarded_from: UserCompact | None = None,
     story: StoryCompact | None = None,
+    gift_offer: MessageGiftOffer | None = None,
 ) -> ChatMessage:
     mine = message.sender_id == current_user_id
     return ChatMessage(
@@ -1733,7 +1768,7 @@ def message_out(
         # Rows written before clips were accepted have no kind, and every one of them is a
         # picture, so the absent value is read as exactly that rather than backfilled.
         media_kind=cast(
-            "Literal['image', 'video'] | None",
+            "Literal['image', 'video', 'voice'] | None",
             message.media_kind or ("image" if message.media_url else None),
         ),
         file_url=message.file_url,
@@ -1754,6 +1789,12 @@ def message_out(
         gift_claimable=message.gift_claimable,
         gift_claimed_by=claimed_by,
         forwarded_from=forwarded_from,
+        gift_offer=gift_offer,
+        dice_value=message.dice_value,
+        voice_duration_ms=message.voice_duration_ms,
+        voice_peaks=[
+            int(part) for part in (message.voice_peaks or "").split(",") if part.isdigit()
+        ],
     )
 
 
@@ -3434,6 +3475,35 @@ async def update_current_profile(  # noqa: C901, PLR0912, PLR0915
         await _require_premium(
             session, me, "Цвет имени в профиле, ленте и чатах — возможность GRAM Premium"
         )
+    # The same bargain as the colour: choosing a face or an effect is Premium's, keeping one
+    # already chosen (or going back to plain) is free.
+    face = fields.get("name_font")
+    if face and face not in {"default", me.name_font or "default"}:
+        await _require_premium(session, me, "Шрифт имени — возможность GRAM Premium")
+    effect = fields.get("name_effect")
+    if effect and effect not in {"none", me.name_effect or "none"}:
+        await _require_premium(session, me, "Эффект имени — возможность GRAM Premium")
+    backdrop = fields.get("profile_effect")
+    if backdrop and backdrop not in {"none", me.profile_effect or "none"}:
+        await _require_premium(session, me, "Анимированный фон профиля — возможность GRAM Premium")
+    trail = fields.get("profile_trail")
+    if trail and trail not in {"none", me.profile_trail or "none"}:
+        await _require_premium(session, me, "След за курсором — возможность GRAM Premium")
+    # The card's own look: every choice beyond the default is Premium's, and one already made is
+    # kept — the subscription buys choosing, not the pixels.
+    for field, plain, label in (
+        ("profile_layout", "classic", "Вид профиля"),
+        ("profile_icons", "color", "Стиль иконок профиля"),
+        ("profile_tint", "none", "Фон карточки профиля"),
+        ("level_color", "violet", "Цвет значка уровня"),
+        ("avatar_ring", "none", "Рамка аватарки"),
+        ("card_frame", "none", "Рамка карточки"),
+        ("card_pattern", "none", "Узор карточки"),
+        ("name_plate", "none", "Подложка имени"),
+    ):
+        chosen = fields.get(field)
+        if chosen and chosen not in {plain, getattr(me, field) or plain}:
+            await _require_premium(session, me, f"{label} — возможность GRAM Premium")
     username = fields.pop("username", None)
     if username and username.lower() != me.username.lower():
         # Accounts, channels and collectible handles share one namespace.
@@ -3867,6 +3937,91 @@ async def update_my_settings(
     return UserSettingsOut.model_validate(settings)
 
 
+FORBES_SIZE = 100
+# Titles by total wealth in Stars, richest first: the label the ranking hangs on each line.
+FORBES_TITLES: tuple[tuple[int, str], ...] = (
+    (250_000, "Олигарх"),
+    (100_000, "Магнат"),
+    (25_000, "Кит"),
+    (5_000, "Акула"),
+    (1_000, "Инвестор"),
+    (0, "Новичок"),
+)
+_SERIAL_SUFFIX = re.compile(r"-\d+$")
+
+
+def forbes_title(total: int) -> str:
+    return next(title for floor, title in FORBES_TITLES if total >= floor)
+
+
+@app.get("/api/forbes", response_model=ForbesOut, tags=["profiles"])
+async def forbes(session: SessionDep, me: CurrentUser) -> ForbesOut:
+    """
+    The wealth ranking: Stars on the wallet plus the collection at its market value.
+
+    A gift is worth its asking price while it is listed and its catalogue price otherwise, so the
+    number is something the owner could actually get. Only accounts that show their balance are
+    ranked — hiding the balance card hides the fortune too — and nobody blocked either way appears.
+    """
+    del me
+    prices = dict(
+        (await session.execute(select(GiftModel.slug, GiftModel.price_stars))).tuples().all()
+    )
+    hidden = select(UserSettings.user_id).where(UserSettings.show_balance.is_(False))
+    gift_rows = (await session.scalars(select(Gift).where(Gift.owner_id.not_in(hidden)))).all()
+    gifts_by_owner: dict[uuid.UUID, list[tuple[int, Gift]]] = defaultdict(list)
+    for gift in gift_rows:
+        value = gift.sale_price_stars or prices.get(_SERIAL_SUFFIX.sub("", gift.slug), 0)
+        gifts_by_owner[gift.owner_id].append((value, gift))
+    wallets = dict(
+        (
+            await session.execute(
+                select(StarWallet.user_id, StarWallet.balance).where(
+                    StarWallet.user_id.not_in(hidden)
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    totals: dict[uuid.UUID, tuple[int, int, int]] = {}
+    for user_id in set(wallets) | set(gifts_by_owner):
+        stars = int(wallets.get(user_id, 0) or 0)
+        owned = gifts_by_owner.get(user_id, [])
+        value = sum(price for price, _ in owned)
+        if stars + value > 0:
+            totals[user_id] = (stars + value, stars, value)
+    leaders = sorted(totals.items(), key=lambda item: item[1][0], reverse=True)[:FORBES_SIZE]
+    users = {
+        user.id: user
+        for user in (
+            await session.scalars(
+                select(User).where(User.id.in_([user_id for user_id, _ in leaders]))
+            )
+        ).all()
+    }
+    premium = await premium_user_ids(session, list(users))
+    entries: list[ForbesEntry] = []
+    for user_id, (total, stars, value) in leaders:
+        user = users.get(user_id)
+        if user is None or user.banned_at is not None:
+            continue
+        owned = sorted(gifts_by_owner.get(user_id, []), key=lambda pair: pair[0], reverse=True)
+        entries.append(
+            ForbesEntry(
+                rank=len(entries) + 1,
+                user=compact_user(user, is_premium=user_id in premium),
+                stars=stars,
+                gifts_value=value,
+                gifts_count=len(owned),
+                total=total,
+                title=forbes_title(total),
+                top_gifts=[compact_gift(gift) for _, gift in owned[:3]],
+            )
+        )
+    return ForbesOut(total_top=sum(entry.total for entry in entries), entries=entries)
+
+
 @app.get("/api/users/recommended", response_model=list[UserCompact], tags=["profiles"])
 async def recommended_users(
     session: SessionDep, me: CurrentUser, limit: Annotated[int, Query(ge=1, le=30)] = 8
@@ -3982,7 +4137,90 @@ async def read_public_profile(username: str, session: SessionDep, me: CurrentUse
     user = await resolve_user(session, username)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+    if user.id != me.id:
+        await _record_profile_view(session, user.id, me.id)
     return await render_profile(session, user, me)
+
+
+PROFILE_VIEW_WINDOW = timedelta(days=30)
+# A reload or a quick back-and-forth is one visit, not several.
+PROFILE_VIEW_DEBOUNCE = timedelta(minutes=10)
+
+
+async def _record_profile_view(
+    session: AsyncSession, owner_id: uuid.UUID, viewer_id: uuid.UUID
+) -> None:
+    view = await session.scalar(
+        select(ProfileView).where(
+            ProfileView.owner_id == owner_id, ProfileView.viewer_id == viewer_id
+        )
+    )
+    now = utcnow()
+    if view is None:
+        session.add(ProfileView(owner_id=owner_id, viewer_id=viewer_id, viewed_at=now))
+    elif now - _as_utc(view.viewed_at) >= PROFILE_VIEW_DEBOUNCE:
+        view.viewed_at = now
+        view.visits = (view.visits or 0) + 1
+    else:
+        return
+    await session.commit()
+
+
+async def profile_views_count(session: AsyncSession, owner_id: uuid.UUID) -> int:
+    return int(
+        await session.scalar(
+            select(func.count())
+            .select_from(ProfileView)
+            .where(
+                ProfileView.owner_id == owner_id,
+                ProfileView.viewed_at >= utcnow() - PROFILE_VIEW_WINDOW,
+            )
+        )
+        or 0
+    )
+
+
+@app.get(
+    "/api/users/me/profile-views", response_model=list[ProfileViewerOut], tags=["profiles"]
+)
+async def my_profile_views(session: SessionDep, me: CurrentUser) -> list[ProfileViewerOut]:
+    """
+    The people who opened my profile in the last 30 days, latest first.
+
+    Someone who hides their presence is listed without a name: they still count, but the switch
+    that keeps their "last seen" private keeps this private too.
+    """
+    rows = (
+        await session.execute(
+            select(ProfileView, User)
+            .join(User, User.id == ProfileView.viewer_id)
+            .where(
+                ProfileView.owner_id == me.id,
+                ProfileView.viewed_at >= utcnow() - PROFILE_VIEW_WINDOW,
+            )
+            .order_by(ProfileView.viewed_at.desc())
+            .limit(100)
+        )
+    ).all()
+    hidden = set(
+        (
+            await session.scalars(
+                select(UserSettings.user_id).where(
+                    UserSettings.user_id.in_([user.id for _, user in rows]),
+                    UserSettings.show_online.is_(False),
+                )
+            )
+        ).all()
+    )
+    premium = await premium_user_ids(session, [user.id for _, user in rows])
+    return [
+        ProfileViewerOut(
+            user=None if user.id in hidden else compact_user(user, is_premium=user.id in premium),
+            viewed_at=view.viewed_at,
+            visits=view.visits or 1,
+        )
+        for view, user in rows
+    ]
 
 
 @app.get("/api/users/{username}/stories", response_model=list[ProfileStoryOut], tags=["profiles"])
@@ -7159,7 +7397,8 @@ async def read_chat_info(chat_id: uuid.UUID, session: SessionDep, me: CurrentUse
             created_at=message.created_at,
         )
         for message, sender in messages
-        if message.media_url
+        # A voice message is something said, not a picture: it stays out of the media shelf.
+        if message.media_url and message.media_kind != "voice"
     ]
     files = [
         ChatAttachment(
@@ -7434,35 +7673,51 @@ async def read_messages(
     session: SessionDep,
     me: CurrentUser,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    before: Annotated[
+        uuid.UUID | None,
+        Query(description="Page backwards: only messages older than this one."),
+    ] = None,
 ) -> list[ChatMessage]:
     member = await require_chat_member(session, chat_id, me.id)
-    chat = await session.get(Chat, chat_id)
-    if chat is not None:
-        # Reading is the other moment a message could outlive its window, so it is enforced here.
-        await purge_expired_messages(session, chat)
-    hidden = set(
-        (
-            await session.scalars(
-                select(MessageHide.message_id)
-                .join(Message, Message.id == MessageHide.message_id)
-                .where(MessageHide.user_id == me.id, Message.chat_id == chat_id)
-            )
-        ).all()
+    if before is None:
+        chat = await session.get(Chat, chat_id)
+        if chat is not None:
+            # Reading is the other moment a message could outlive its window, so it is
+            # enforced here.
+            await purge_expired_messages(session, chat)
+    # Messages removed "for me" are filtered in the database. The list used to be loaded into
+    # Python and inlined as `NOT IN (...)`, which grew with every message anyone ever hid.
+    hidden_by_me = (
+        select(MessageHide.id)
+        .where(MessageHide.user_id == me.id, MessageHide.message_id == Message.id)
+        .exists()
     )
     window = (
         select(Message, User)
         .join(User, Message.sender_id == User.id)
-        .where(Message.chat_id == chat_id, Message.id.notin_(hidden) if hidden else true())
+        .where(Message.chat_id == chat_id, ~hidden_by_me)
     )
     if member.cleared_at is not None:
         window = window.where(Message.created_at > member.cleared_at)
+    if before is not None:
+        # History is paged by a message rather than a timestamp, so a client never has to
+        # round-trip the server's clock format; a message outside this chat pages nowhere.
+        anchor = await session.scalar(
+            select(Message.created_at).where(Message.id == before, Message.chat_id == chat_id)
+        )
+        if anchor is None:
+            return []
+        window = window.where(Message.created_at < anchor)
     rows = (
         await session.execute(window.order_by(Message.created_at.desc()).limit(limit))
     ).all()
-    # Opening the conversation is what marks it read; there is no separate "seen" call.
-    member.last_read_at = utcnow()
-    member.marked_unread = False
-    await session.commit()
+    if before is None:
+        # Opening the conversation is what marks it read; there is no separate "seen" call. An
+        # older page is the reader scrolling back, which says nothing new about the newest
+        # message, so it neither writes nor commits.
+        member.last_read_at = utcnow()
+        member.marked_unread = False
+        await session.commit()
     ordered = list(reversed(rows))
     quotes = await _message_quotes(
         session, [message.reply_to_id for message, _ in ordered if message.reply_to_id]
@@ -7483,6 +7738,9 @@ async def read_messages(
     stories = await _message_stories(
         session, [message.story_id for message, _ in ordered if message.story_id]
     )
+    offers = await _message_gift_offers(
+        session, [message.gift_offer_id for message, _ in ordered if message.gift_offer_id]
+    )
     peers_read_at = await _peers_read_at(session, chat_id, me.id)
     return [
         message_out(
@@ -7502,6 +7760,7 @@ async def read_messages(
             if message.forwarded_from_id
             else None,
             story=stories.get(message.story_id) if message.story_id else None,
+            gift_offer=offers.get(message.gift_offer_id) if message.gift_offer_id else None,
         )
         for message, sender in ordered
     ]
@@ -7542,6 +7801,27 @@ async def _message_gifts(
         return {}
     gifts = (await session.scalars(select(Gift).where(Gift.id.in_(set(gift_ids))))).all()
     return {gift.id: compact_gift(gift) for gift in gifts}
+
+
+def gift_offer_out(offer: GiftOffer) -> MessageGiftOffer:
+    return MessageGiftOffer(
+        id=offer.id,
+        amount_stars=offer.amount_stars,
+        status=offer.status,
+        resolved_at=offer.resolved_at,
+    )
+
+
+async def _message_gift_offers(
+    session: AsyncSession, offer_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, MessageGiftOffer]:
+    """Offer cards for a window of messages, in one query."""
+    if not offer_ids:
+        return {}
+    offers = (
+        await session.scalars(select(GiftOffer).where(GiftOffer.id.in_(set(offer_ids))))
+    ).all()
+    return {offer.id: gift_offer_out(offer) for offer in offers}
 
 
 async def _message_reactions(
@@ -7612,6 +7892,8 @@ async def create_chat_message(  # noqa: C901, PLR0913
     media_kind: str | None = None,
     document: tuple[str, str, int] | None = None,
     story_id: uuid.UUID | None = None,
+    dice_value: int | None = None,
+    voice: tuple[int, str] | None = None,
 ) -> ChatMessage:
     member = await require_chat_member(session, chat_id, me.id)
     if reply_to_id is not None:
@@ -7645,6 +7927,9 @@ async def create_chat_message(  # noqa: C901, PLR0913
         file_name=document[1] if document else None,
         file_size=document[2] if document else None,
         story_id=story_id,
+        dice_value=dice_value,
+        voice_duration_ms=voice[0] if voice else None,
+        voice_peaks=voice[1] if voice else None,
     )
     session.add(message)
     # Writing into a chat is the clearest possible sign it is not deleted or unread.
@@ -7662,7 +7947,9 @@ async def create_chat_message(  # noqa: C901, PLR0913
     ]
     # A wordless message still has to say something in the list and in the notification, so it
     # is named by what it carries.
-    if media_kind == "video":
+    if media_kind == "voice":
+        wordless = "Голосовое сообщение"
+    elif media_kind == "video":
         wordless = "Видео"
     elif media_url:
         wordless = "Фото"
@@ -7912,6 +8199,91 @@ async def send_message(
     return outgoing
 
 
+VOICE_MAX_MS = 10 * 60 * 1000
+VOICE_MAX_BARS = 64
+
+
+@app.post(
+    "/api/chats/{chat_id}/voice",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def send_voice(  # noqa: PLR0913
+    chat_id: uuid.UUID,
+    session: SessionDep,
+    me: CurrentUser,
+    *,
+    file: Annotated[UploadFile, File()],
+    duration_ms: Annotated[int, Form(ge=300, le=VOICE_MAX_MS)],
+    peaks: Annotated[str, Form(max_length=400)] = "",
+    reply_to_id: Annotated[uuid.UUID | None, Form()] = None,
+) -> ChatMessage:
+    """
+    A voice message: the recording as the browser made it (WEBM/Opus or MP4/AAC, checked from its
+    own bytes like every clip), its length and the waveform the recorder measured.
+
+    Refused in a secret chat: the recording would reach the server unencrypted.
+    """
+    await require_chat_member(session, chat_id, me.id)
+    chat = await session.get(Chat, chat_id)
+    if chat is not None and (chat.kind == "secret" or bool(chat.is_secret)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="В секретном чате голосовые пока недоступны",
+        )
+    bars = [
+        min(31, max(0, int(part)))
+        for part in peaks.split(",")[:VOICE_MAX_BARS]
+        if part.strip().isdigit()
+    ]
+    url = await _store_video(
+        file, "voice", me.id, await upload_ceiling(session, me, MAX_VIDEO_BYTES)
+    )
+    outgoing = await create_chat_message(
+        session,
+        chat_id,
+        me,
+        "",
+        reply_to_id=reply_to_id,
+        media_url=url,
+        media_kind="voice",
+        voice=(duration_ms, ",".join(str(bar) for bar in bars)),
+    )
+    await chat_connections.broadcast(
+        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    return outgoing
+
+
+@app.post(
+    "/api/chats/{chat_id}/dice",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def roll_dice(chat_id: uuid.UUID, session: SessionDep, me: CurrentUser) -> ChatMessage:
+    """
+    Throw a die into the chat, as in the reference: the face is rolled here, not by the client.
+
+    Refused in a secret chat, whose messages the server must never be able to read — a die is
+    plain text by nature.
+    """
+    chat = await session.get(Chat, chat_id)
+    if chat is not None and (chat.kind == "secret" or bool(chat.is_secret)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="В секретном чате кубик недоступен",
+        )
+    outgoing = await create_chat_message(
+        session, chat_id, me, "🎲", dice_value=secrets.randbelow(6) + 1
+    )
+    await chat_connections.broadcast(
+        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    return outgoing
+
+
 @app.post(
     "/api/chats/{chat_id}/messages/media",
     response_model=ChatMessage,
@@ -8016,6 +8388,16 @@ async def forward_messages(
                 original.content,
                 forwarded_from_id=original.forwarded_from_id or original.sender_id,
                 media_url=original.media_url,
+                # The copy is the same kind of thing: a clip stays a clip, a file a file, a voice
+                # message keeps its waveform and a die the face it landed on.
+                media_kind=original.media_kind,
+                document=(original.file_url, original.file_name or "file", original.file_size or 0)
+                if original.file_url
+                else None,
+                dice_value=original.dice_value,
+                voice=(original.voice_duration_ms, original.voice_peaks or "")
+                if original.voice_duration_ms
+                else None,
             )
             await chat_connections.broadcast(
                 target_id, {"type": "message", "message": broadcast_payload(outgoing)}
@@ -12915,10 +13297,24 @@ async def read_gift_design(slug: str, session: SessionDep, me: CurrentUser) -> G
         # renders one variant instead of an empty table.
         return list(stored) if stored else [{"name": fallback, "permille": 1000.0}]
 
+    source = giftart.BY_SLUG.get(model.slug)
+    palettes = {item.name: item for item in source.backdrops} if source else {}
+    backdrops = [
+        variant.model_copy(
+            update={
+                "center": palettes[variant.name].center,
+                "edge": palettes[variant.name].edge,
+                "pattern_color": palettes[variant.name].pattern,
+            }
+        )
+        if variant.name in palettes
+        else variant
+        for variant in _variants(pool(model.backdrops_pool, model.backdrop))
+    ]
     return GiftDesignOut(
         **base.model_dump(),
         models=_variants(pool(model.models_pool, model.model_name)),
-        backdrops=_variants(pool(model.backdrops_pool, model.backdrop)),
+        backdrops=backdrops,
         symbols=_variants(pool(model.symbols_pool, model.symbol)),
         resale=await listed_gifts(session, me, design=model.slug, limit=40),
     )
@@ -13163,8 +13559,8 @@ async def _apply_upgrade(
     return gift
 
 
-async def _gift_message(session: AsyncSession, sender: User, recipient: User, gift: Gift) -> None:
-    """Post a gift card into the sender's direct chat with the recipient, creating it if new."""
+async def _direct_chat_between(session: AsyncSession, sender: User, recipient: User) -> Chat:
+    """The one direct chat two people share, created (with both members) if they have none."""
     candidate_ids = (
         select(ChatMember.chat_id)
         .where(ChatMember.user_id.in_([sender.id, recipient.id]))
@@ -13186,6 +13582,12 @@ async def _gift_message(session: AsyncSession, sender: User, recipient: User, gi
                 ChatMember(chat_id=chat.id, user_id=recipient.id),
             ]
         )
+    return chat
+
+
+async def _gift_message(session: AsyncSession, sender: User, recipient: User, gift: Gift) -> None:
+    """Post a gift card into the sender's direct chat with the recipient, creating it if new."""
+    chat = await _direct_chat_between(session, sender, recipient)
     caption = f"🎁 Подарок «{gift.name}» #{gift.serial_number}"
     session.add(
         Message(
@@ -13688,6 +14090,115 @@ async def upgrade_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUser)
     return await render_gift(session, gift, me, me)
 
 
+# The odds of the anvil by how many gifts are on it, as on the reference: one gift is a long
+# shot, four is close to certain — but never certain, or crafting would just be a slower shop.
+CRAFT_CHANCES: tuple[int, ...] = (20, 45, 70, 95)
+
+
+def craft_chance(count: int) -> int:
+    return CRAFT_CHANCES[max(1, min(count, len(CRAFT_CHANCES))) - 1]
+
+
+def _craft_roll(chance: int) -> bool:
+    """One throw against the odds. Its own function so tests can decide it."""
+    return secrets.randbelow(100) < chance
+
+
+def _luckiest(pool: tuple[Any, ...], rolls: int) -> Any | None:
+    """Roll a trait `rolls` times and keep the rarest: more gifts on the anvil, better odds."""
+    drawn = [giftart.roll(pool) for _ in range(max(1, rolls))] if pool else []
+    drawn = [item for item in drawn if item is not None]
+    return min(drawn, key=lambda item: item.permille) if drawn else None
+
+
+@app.post(
+    "/api/gifts/craft",
+    response_model=GiftCraftOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["gifts"],
+)
+async def craft_gift(
+    payload: GiftCraftCreate, session: SessionDep, me: CurrentUser
+) -> GiftCraftOut:
+    """
+    Put one to four gifts on the anvil and try to make a collectible of the target design.
+
+    The chance grows with every gift (20 / 45 / 70 / 95%) and never reaches certainty. Either
+    way the gifts on the anvil are gone: success turns them into one new, already upgraded
+    collectible whose traits are each rolled once per gift with the rarest kept; failure leaves
+    nothing. A gift on sale cannot go on the anvil — a buyer could be paying for it right now.
+    """
+    ids = list(dict.fromkeys(payload.gift_ids))
+    if len(ids) != len(payload.gift_ids):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Подарки повторяются"
+        )
+    gifts = (
+        await session.scalars(select(Gift).where(Gift.id.in_(ids)).with_for_update())
+    ).all()
+    if len(gifts) != len(ids) or any(gift.owner_id != me.id for gift in gifts):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Крафтить можно только свои подарки"
+        )
+    if any(gift.sale_price_stars for gift in gifts):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Снимите подарки с продажи, прежде чем класть их на наковальню",
+        )
+    ordered = sorted(gifts, key=lambda gift: ids.index(gift.id))
+    target_slug = (payload.target or design_slug(ordered[0].slug)).strip().lower()
+    design = await session.scalar(
+        select(GiftModel).where(func.lower(GiftModel.slug) == target_slug)
+    )
+    if design is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Такого подарка нет")
+    chance = craft_chance(len(gifts))
+    success = _craft_roll(chance)
+    burned = [gift.id for gift in gifts]
+    result: Gift | None = None
+    if success:
+        # Minted before the gifts on the anvil are destroyed, so the new serial continues the
+        # run instead of reusing the number of one that just went into the fire.
+        result = await _mint_gift(session, design, owner=me, buyer=me, free=True)
+        source = giftart.BY_SLUG.get(design.slug)
+        rolls = len(gifts)
+        lucky = (
+            [
+                _luckiest(source.models, rolls),
+                _luckiest(source.backdrops, rolls),
+                _luckiest(source.symbols, rolls),
+            ]
+            if source
+            else [None, None, None]
+        )
+        await _apply_upgrade(
+            session,
+            result,
+            design,
+            pick_model=lucky[0].name if lucky[0] else None,
+            pick_backdrop=lucky[1].name if lucky[1] else None,
+            pick_symbol=lucky[2].name if lucky[2] else None,
+        )
+    await session.execute(delete(GiftShowcase).where(GiftShowcase.gift_id.in_(burned)))
+    await session.execute(
+        update(GiftOffer)
+        .where(GiftOffer.gift_id.in_(burned), GiftOffer.status == "pending")
+        .values(status="rejected", resolved_at=utcnow())
+    )
+    for gift in gifts:
+        await session.delete(gift)
+    await session.commit()
+    if result is None:
+        return GiftCraftOut(success=False, chance=chance, burned=burned)
+    await session.refresh(result)
+    return GiftCraftOut(
+        success=True,
+        chance=chance,
+        gift=await render_gift(session, result, me, me),
+        burned=burned,
+    )
+
+
 async def render_offer(session: AsyncSession, offer: GiftOffer) -> GiftOfferOut:
     buyer = await session.get(User, offer.buyer_id)
     seller = await session.get(User, offer.seller_id)
@@ -13737,6 +14248,31 @@ async def create_gift_offer(
         gift_id=gift.id, buyer_id=me.id, seller_id=gift.owner_id, amount_stars=payload.amount_stars
     )
     session.add(offer)
+    await session.flush()
+    # The bid is also a message: the seller answers it from the chat, the way an offer reads in
+    # the reference, and both sides watch the same card turn into "accepted" or "declined".
+    seller = await session.get(User, gift.owner_id)
+    offer_message: Message | None = None
+    if seller is not None:
+        chat = await _direct_chat_between(session, me, seller)
+        offer_message = Message(
+            chat_id=chat.id,
+            sender_id=me.id,
+            content=(
+                f"💫 Предложение {payload.amount_stars} ★ за «{gift.name}» #{gift.serial_number}"
+            ),
+            gift_id=gift.id,
+            gift_offer_id=offer.id,
+        )
+        session.add(offer_message)
+        await session.flush()
+        await enqueue_wire_chat_event(
+            session,
+            chat.id,
+            "chat.message_created",
+            {"message_id": str(offer_message.id)},
+            actor_id=me.id,
+        )
     # Without this the seller had no way to learn an offer arrived, so offers looked inert.
     session.add(
         Notification(
@@ -13752,7 +14288,62 @@ async def create_gift_offer(
     )
     await session.commit()
     await session.refresh(offer)
+    if offer_message is not None:
+        await session.refresh(offer_message)
+        premium, emblem = await _sender_marks(session, me.id)
+        outgoing = message_out(
+            offer_message,
+            me,
+            me.id,
+            gift=compact_gift(gift),
+            gift_offer=gift_offer_out(offer),
+            sender_premium=premium,
+            sender_name_gift=emblem,
+        )
+        await chat_connections.broadcast(
+            offer_message.chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+        )
+        await announce_chat_activity(session, offer_message.chat_id, actor_id=me.id)
     return await render_offer(session, offer)
+
+
+async def _refresh_offer_cards(session: AsyncSession, offer_ids: list[uuid.UUID]) -> None:
+    """
+    Redraw the chat cards of offers that were just answered.
+
+    The card is the only place most people see an offer, so once it is accepted, declined or
+    withdrawn both sides' open chats have to change with it rather than keep offering buttons
+    that now fail.
+    """
+    if not offer_ids:
+        return
+    rows = (
+        await session.execute(
+            select(Message, User)
+            .join(User, User.id == Message.sender_id)
+            .where(Message.gift_offer_id.in_(set(offer_ids)))
+        )
+    ).all()
+    if not rows:
+        return
+    offers = await _message_gift_offers(session, [message.gift_offer_id for message, _ in rows])
+    gifts = await _message_gifts(
+        session, [message.gift_id for message, _ in rows if message.gift_id]
+    )
+    for message, sender in rows:
+        premium, emblem = await _sender_marks(session, sender.id)
+        frame = message_out(
+            message,
+            sender,
+            sender.id,
+            gift=gifts.get(message.gift_id) if message.gift_id else None,
+            gift_offer=offers.get(message.gift_offer_id) if message.gift_offer_id else None,
+            sender_premium=premium,
+            sender_name_gift=emblem,
+        )
+        await chat_connections.broadcast(
+            message.chat_id, {"type": "message_edited", "message": broadcast_payload(frame)}
+        )
 
 
 @app.get("/api/gifts/offers/outgoing", response_model=list[GiftOfferOut], tags=["gifts"])
@@ -13927,6 +14518,7 @@ async def accept_gift_offer(offer_id: uuid.UUID, session: SessionDep, me: Curren
         .values(status="rejected", resolved_at=utcnow())
     )
     await session.commit()
+    await _refresh_offer_cards(session, [offer.id, *(losing.id for losing in losing_offers)])
     return await render_gift(session, gift, buyer, me)
 
 
@@ -13965,6 +14557,7 @@ async def decline_gift_offer(
     )
     await session.commit()
     await session.refresh(offer)
+    await _refresh_offer_cards(session, [offer.id])
     return await render_offer(session, offer)
 
 
@@ -13988,6 +14581,7 @@ async def cancel_gift_offer(
     offer.resolved_at = utcnow()
     await session.commit()
     await session.refresh(offer)
+    await _refresh_offer_cards(session, [offer.id])
     return await render_offer(session, offer)
 
 

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ArrowRight, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, ShieldCheck, Sparkles } from "@/components/icons";
 import Link from "next/link";
 
 import { FEATURE_GROUPS } from "@/components/public/features-data";

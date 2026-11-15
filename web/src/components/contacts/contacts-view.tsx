@@ -1,13 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { MessageSquare, RefreshCw, UserRoundPlus, UsersRound } from "lucide-react";
+import { MessageSquare, RefreshCw, UserRoundPlus, UsersRound } from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { User } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { UserAvatar } from "../user-avatar";
 import { PremiumMark } from "../premium-mark";
 import { AdminMark } from "../admin-mark";
@@ -128,7 +128,7 @@ export function ContactsView() {
                     <span className="flex items-center gap-1.5">
                       <span
                         className="truncate text-[15px] font-semibold"
-                        style={{ color: nameColor(user.profile_color) }}
+                        style={nickStyle(user)}
                       >
                         {user.display_name}
                       </span>

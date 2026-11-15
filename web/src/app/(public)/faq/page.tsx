@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { CircleHelp, LifeBuoy } from "lucide-react";
+import { CircleHelp, LifeBuoy } from "@/components/icons";
 import Link from "next/link";
 
 import { FAQ_ITEMS } from "@/components/public/help-data";

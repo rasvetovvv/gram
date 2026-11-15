@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Undo2, X } from "lucide-react";
+import { Check, Undo2, X } from "@/components/icons";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import type { GiftOffer } from "@/lib/types";

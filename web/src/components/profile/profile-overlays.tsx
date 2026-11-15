@@ -20,12 +20,12 @@ import {
   UserPlus,
   UsersRound,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import Link from "next/link";
 import { QRCodeCanvas } from "qrcode.react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import type { User } from "@/lib/types";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { UserAvatar } from "@/components/user-avatar";
@@ -487,7 +487,7 @@ function ConnectionsList({
               <UserAvatar src={user.avatar_url} name={user.display_name} online={user.is_online} size={44} ringColor="#121216" />
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <strong className="truncate text-sm" style={{ color: nameColor(user.profile_color) }}>{user.display_name}</strong>
+                  <strong className="truncate text-sm" style={nickStyle(user)}>{user.display_name}</strong>
                   {user.verified || user.is_verified ? <VerifiedMark label="Verified GRAM profile" /> : null}
                 </span>
                 <span className="mt-0.5 block truncate text-xs text-[var(--muted)]">@{username}</span>

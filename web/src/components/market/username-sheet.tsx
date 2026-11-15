@@ -17,7 +17,7 @@ import {
   Store,
   Tag,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { UsernameAsset } from "@/lib/types";

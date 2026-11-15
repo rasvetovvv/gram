@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Tabs from "@radix-ui/react-tabs";
-import { ArrowLeft, BadgeCheck, CalendarDays, Check, Copy, Crown, FileText, Flag, Gift, Hash, ImageIcon, Link2, MapPin, Share2, Sparkles, Star, Users } from "lucide-react";
+import { ArrowLeft, BadgeCheck, CalendarDays, Check, Copy, Crown, FileText, Flag, Gift, Hash, ImageIcon, Link2, MapPin, Share2, Sparkles, Star, Users } from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -339,7 +339,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
             <button type="button" onClick={() => posts.refetch()}>Retry</button>
           </div>
         ) : posts.data.length ? (
-          <div className="space-y-3 px-3 py-4 sm:px-5">
+          <div className="post-stream pb-4">
             {posts.data.map((post) => (
               <PostCard key={post.id} post={post} showPinned />
             ))}

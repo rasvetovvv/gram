@@ -22,7 +22,7 @@ import {
   ShieldAlert,
   Smile,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useToast } from "../ui/toast";

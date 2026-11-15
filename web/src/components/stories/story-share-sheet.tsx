@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowLeft, Check, Search } from "lucide-react";
+import { ArrowLeft, Check, Search } from "@/components/icons";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import type { Chat } from "@/lib/types";

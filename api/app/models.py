@@ -95,6 +95,26 @@ class User(Base):
     # reading is why a removed handle used to come straight back.
     usernames_auto: Mapped[bool] = mapped_column(Boolean, default=True)
     profile_color: Mapped[str] = mapped_column(String(24), default="default")
+    # The lettering and light of the display name, wherever the name appears. Premium, like the
+    # colour: the face is one of a fixed set the client ships, the effect a fixed treatment.
+    name_font: Mapped[str] = mapped_column(String(24), default="default")
+    name_effect: Mapped[str] = mapped_column(String(24), default="none")
+    # The profile page's own decorations: a live background (snow, rain, a starry sky…) and the
+    # trail a visitor's pointer leaves on it. Premium, like the name's lettering.
+    profile_effect: Mapped[str] = mapped_column(String(24), default="none")
+    profile_trail: Mapped[str] = mapped_column(String(24), default="none")
+    # How the profile card itself is drawn, as on the reference's "profile view": the layout,
+    # the style of the coloured icon tiles, a tint of the owner's colour behind the card, the
+    # colour of the level shield and a ring around the avatar. Premium beyond the defaults.
+    profile_layout: Mapped[str] = mapped_column(String(24), default="classic")
+    profile_icons: Mapped[str] = mapped_column(String(24), default="color")
+    profile_tint: Mapped[str] = mapped_column(String(24), default="none")
+    level_color: Mapped[str] = mapped_column(String(24), default="violet")
+    avatar_ring: Mapped[str] = mapped_column(String(24), default="none")
+    # The card's frame, the texture behind it and the plate under the name (Premium).
+    card_frame: Mapped[str] = mapped_column(String(24), default="none")
+    card_pattern: Mapped[str] = mapped_column(String(24), default="none")
+    name_plate: Mapped[str] = mapped_column(String(24), default="none")
     badges: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Which of the badges this account has earned it chooses to wear. Kept apart from `badges`
     # because that column is what staff granted: a person picks from what they have, and the
@@ -202,6 +222,9 @@ class UserSettings(Base):
     # of it costs the same work as receiving it did. Open by default — a present is normally welcome.
     accept_usernames: Mapped[bool] = mapped_column(Boolean, default=True)
     accept_gifts: Mapped[bool] = mapped_column(Boolean, default=True)
+    # The Stars balance on the profile card. Public by default, as on the reference — a balance is
+    # part of what a profile shows off — and one switch away from private.
+    show_balance: Mapped[bool] = mapped_column(Boolean, default=True)
     status_emoji: Mapped[str | None] = mapped_column(String(8), nullable=True)
     status_text: Mapped[str | None] = mapped_column(String(40), nullable=True)
     notify_likes: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -245,6 +268,28 @@ class UserProfileDetails(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class ProfileView(Base):
+    """
+    Who opened whose profile, and when last — the reference's "who viewed my profile".
+
+    One row per pair, its time moved forward on every visit, so the list is people rather than
+    page loads and the table cannot grow faster than the number of acquaintances.
+    """
+
+    __tablename__ = "profile_views"
+    __table_args__ = (UniqueConstraint("owner_id", "viewer_id", name="uq_profile_view_pair"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    viewer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    viewed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    visits: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class ProfileStory(Base):
@@ -815,6 +860,17 @@ class Message(Base):
     gift_claimed_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # An offer to buy one of the recipient's gifts, posted into the direct chat so the seller
+    # answers it where the conversation already is. The card reads the offer's live state.
+    gift_offer_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gift_offers.id", ondelete="SET NULL"), nullable=True
+    )
+    # A thrown die: the face the server rolled. Rolled on the server so nobody can pick a six.
+    dice_value: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # A voice message (media_kind "voice"): how long it runs and the shape of its waveform, as
+    # the recorder measured it — 0..31 per bar, comma-separated — so the bubble draws at once.
+    voice_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    voice_peaks: Mapped[str | None] = mapped_column(String(400), nullable=True)
     # A story shared into the chat points at the story itself, so the bubble shows what it is
     # now — expired, or deleted by its author — instead of a copy that outlives the original.
     story_id: Mapped[uuid.UUID | None] = mapped_column(

@@ -2,7 +2,7 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, History, LogOut, Phone, ShieldCheck, Star, Tag, X } from "lucide-react";
+import { Copy, History, LogOut, Phone, ShieldCheck, Star, Tag, X } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { AnonymousNumber } from "@/lib/types";

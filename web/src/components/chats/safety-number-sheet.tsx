@@ -1,7 +1,7 @@
 "use client";
 
 import { QRCodeCanvas } from "qrcode.react";
-import { AlertTriangle, Check, Copy, KeyRound, QrCode, RefreshCw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Check, Copy, KeyRound, QrCode, RefreshCw, ShieldCheck } from "@/components/icons";
 import { useState } from "react";
 import { formatSafetyNumber, type VerificationStatus } from "@/lib/e2ee/fingerprint";
 import type { KeyHealth } from "./use-secret-chat";

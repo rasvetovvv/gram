@@ -8,18 +8,20 @@ import {
   Ban,
   Copy,
   CornerUpRight,
+  Loader2,
   Pencil,
   Pin,
   Reply,
   Search,
   Trash2,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocale } from "@/lib/i18n";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { Chat, Message } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { presenceShort } from "@/lib/presence";
 import { plural } from "@/lib/utils";
 import { UserAvatar } from "../user-avatar";
@@ -31,6 +33,7 @@ import { useSocialEvents, type SocialEvent } from "../use-social-socket";
 import { ChatAppearanceSheet, ChatWallpaperSheet } from "./chat-appearance-sheet";
 import { ChatReportSheet } from "./report-sheets";
 import { ChatGiftSheet } from "./chat-gift-sheet";
+import type { VoiceTake } from "./voice";
 import { ChatInfoPanel } from "./chat-info-panel";
 import { ChatList } from "./chat-list";
 import { ChatMenu } from "./chat-menu";
@@ -38,12 +41,17 @@ import { ForwardPicker } from "./forward-picker";
 import { MessageThread } from "./message-thread";
 import { MessageComposer, type ComposerHandle } from "./message-composer";
 import { useChatSocket, mergeMessage } from "./use-chat-socket";
+import { reconcileWindow } from "./message-merge";
 import { useSecretChat } from "./use-secret-chat";
 import { useSecretGroup } from "./use-secret-group";
 import { SafetyNumberSheet } from "./safety-number-sheet";
 import { useVisualViewportHeight } from "./use-visual-viewport";
 
+/** How many older messages one scroll-back fetches. */
+const OLDER_PAGE = 60;
+
 export function ChatView() {
+  const { t } = useLocale();
   const router = useRouter();
   const params = useSearchParams();
   const queryClient = useQueryClient();
@@ -61,7 +69,9 @@ export function ChatView() {
   const { data: chats = [], isLoading } = useQuery({
     queryKey: ["chats"],
     queryFn: api.chats,
-    refetchInterval: 15_000,
+    // The social socket invalidates this list the moment any of my chats moves; the poll is only
+    // the net under a dropped connection, so it no longer needs to run every fifteen seconds.
+    refetchInterval: 60_000,
     refetchIntervalInBackground: false
   });
   const requested = params.get("chat") ?? undefined;
@@ -86,7 +96,14 @@ export function ChatView() {
 
   const { data: messages = [] } = useQuery({
     queryKey: ["messages", activeId],
-    queryFn: () => api.messages(activeId!),
+    /* The newest window is what the server refreshes. History the reader already scrolled back
+       through is kept in front of it: a refetch used to replace the whole list with the latest
+       hundred, throwing away every older page and the reader's place in it. */
+    queryFn: async () => {
+      const fresh = await api.messages(activeId!);
+      const cached = queryClient.getQueryData<Message[]>(["messages", activeId]) ?? [];
+      return reconcileWindow(cached, fresh);
+    },
     enabled: Boolean(activeId),
     // The socket carries new messages; the poll is only the net under a dropped connection.
     refetchInterval: 45_000,
@@ -171,6 +188,9 @@ export function ChatView() {
   const setReplyTo = useCallback(
     (message: Message | null) => {
       setDraftContext({ chatId: activeId, reply: message, edit: null });
+      // Choosing "Reply" means the next keystroke is the reply: the field takes focus, or the
+      // text typed straight after went nowhere.
+      if (message) requestAnimationFrame(() => composer.current?.focus());
     },
     [activeId]
   );
@@ -205,6 +225,24 @@ export function ChatView() {
     if (pendingFile) URL.revokeObjectURL(pendingFile.preview);
     setPendingFile(null);
   }
+
+  // A die is thrown by the server, so there is nothing to show optimistically: the cube
+  // arrives with its face already rolled, and tumbles in.
+  const dice = useMutation({
+    mutationFn: () => api.rollDice(activeId!),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["messages", activeId] }),
+    onError: (error: Error) => notify("Couldn't throw the die", { variant: "error", detail: error.message })
+  });
+
+  // A voice message goes up as a file; the bubble appears when the server has it.
+  const voiceNote = useMutation({
+    mutationFn: (take: VoiceTake) => api.sendVoice(activeId!, take.blob, take.durationMs, take.peaks, replyTo?.id),
+    onSuccess: () => {
+      setReplyTo(null);
+      return queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
+    },
+    onError: (error: Error) => notify("Couldn't send the voice message", { variant: "error", detail: error.message })
+  });
 
   const send = useMutation({
     /* The text arrives as the mutation's variable rather than from state up here — that is the
@@ -456,13 +494,72 @@ export function ChatView() {
   }>({ atBottom: true, unseen: 0 });
   const { atBottom, unseen } =
     scrollState.chatId === activeId ? scrollState : { atBottom: true, unseen: 0 };
+
+  /**
+   * History, a page at a time.
+   *
+   * The thread opens on the newest hundred messages and fetches the page above whenever the
+   * reader nears the top. Older pages are prepended into the same cache the socket merges into,
+   * and the reader's distance from the bottom is restored before paint, so the text they were
+   * reading does not jump when a page lands above it.
+   */
+  const [history, setHistory] = useState<{ chatId?: string; loading: boolean; done: boolean }>({
+    loading: false,
+    done: false
+  });
+  const loadingOlder = history.chatId === activeId && history.loading;
+  const historyRef = useRef<{ chatId?: string; busy: boolean; done: boolean }>({
+    busy: false,
+    done: false
+  });
+  const keepPlace = useRef<{ chatId: string; fromBottom: number } | null>(null);
+  const loadOlder = useCallback(async () => {
+    const chatId = activeId;
+    const node = scroller.current;
+    if (!chatId || !node) return;
+    if (historyRef.current.chatId !== chatId) {
+      historyRef.current = { chatId, busy: false, done: false };
+    }
+    if (historyRef.current.busy || historyRef.current.done) return;
+    const current = queryClient.getQueryData<Message[]>(["messages", chatId]) ?? [];
+    const oldest = current.find((item) => !item.pending && !item.service);
+    if (!oldest) return;
+    historyRef.current.busy = true;
+    setHistory({ chatId, loading: true, done: false });
+    try {
+      const page = await api.messages(chatId, { before: oldest.id, limit: OLDER_PAGE });
+      const done = page.length < OLDER_PAGE;
+      historyRef.current = { chatId, busy: false, done };
+      if (page.length) {
+        keepPlace.current = { chatId, fromBottom: node.scrollHeight - node.scrollTop };
+        queryClient.setQueryData<Message[]>(["messages", chatId], (list = []) => {
+          const known = new Set(list.map((item) => item.id));
+          return [...page.filter((item) => !known.has(item.id)), ...list];
+        });
+      }
+      setHistory({ chatId, loading: false, done });
+    } catch {
+      historyRef.current = { chatId, busy: false, done: false };
+      setHistory({ chatId, loading: false, done: false });
+    }
+  }, [activeId, queryClient]);
+
+  // Restores the reader's place after a page of history lands above them — before paint, so
+  // there is no frame where the thread visibly jumps.
+  useLayoutEffect(() => {
+    const anchor = keepPlace.current;
+    const node = scroller.current;
+    if (!anchor || !node || anchor.chatId !== activeId) return;
+    keepPlace.current = null;
+    node.scrollTop = node.scrollHeight - anchor.fromBottom;
+  }, [messages, activeId]);
   /* Mirrored into a ref so the viewport-resize callback can read it without being rebuilt on every
      scroll — a keyboard opening mid-flick must see the position as of that moment. */
   const atBottomRef = useRef(true);
   useEffect(() => {
     atBottomRef.current = atBottom;
   }, [atBottom]);
-  const lastCount = useRef<{ chatId?: string; count: number }>({ count: 0 });
+  const lastCount = useRef<{ chatId?: string; count: number; tail?: string }>({ count: 0 });
 
   // Both callbacks stamp the chat they belong to, or a scroll in a new conversation would be
   // filed against the previous one and derived away.
@@ -516,6 +613,8 @@ export function ChatView() {
     const node = scroller.current;
     if (!node) return;
     const bottom = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+    // Near the top of what is loaded: fetch the page above before the reader hits the edge.
+    if (node.scrollTop < 320) void loadOlder();
     setScrollState((current) => {
       const unseen = bottom || current.chatId !== activeId ? 0 : current.unseen;
       // Scroll fires on every frame, and this used to set state each time — re-rendering the
@@ -525,20 +624,35 @@ export function ChatView() {
       }
       return { chatId: activeId, atBottom: bottom, unseen };
     });
-  }, [activeId]);
+  }, [activeId, loadOlder]);
 
-  useEffect(() => {
+  /*
+   * Runs before paint (a layout effect), so a bubble that just joined the foot of the thread is
+   * already in view on the frame it first appears. This used to wait two animation frames and
+   * then smooth-scroll down to it: the message existed, but sat below the fold while the thread
+   * glided, which read as a lag between pressing send and seeing the message.
+   */
+  useLayoutEffect(() => {
     if (!activeId) return;
     // A new conversation starts from its newest message, with nothing yet missed.
     const switched = lastCount.current.chatId !== activeId;
     const previous = switched ? 0 : lastCount.current.count;
-    lastCount.current = { chatId: activeId, count: messages.length };
+    const last = messages[messages.length - 1];
+    const tail = last ? (last.client_key ?? last.id) : undefined;
+    const sameTail = !switched && lastCount.current.tail === tail;
+    lastCount.current = { chatId: activeId, count: messages.length, tail };
+    // Older history prepended above, or an edit somewhere: the foot of the thread did not move,
+    // so nothing is new to the reader and nothing should follow them down.
+    if (sameTail) return;
     const grew = messages.length - previous;
     if (grew <= 0) return;
     const mine = messages[messages.length - 1]?.is_mine;
     // Reading further up should not be yanked away; my own message always follows me down.
     if (switched || atBottom || mine) {
-      jumpToBottom(!switched);
+      const node = scroller.current;
+      if (node) node.scrollTop = node.scrollHeight;
+      // And once more after layout settles, for images and embeds that size themselves late.
+      jumpToBottom(false);
       return;
     }
     setScrollState((current) => ({
@@ -609,13 +723,24 @@ export function ChatView() {
       data-chat-shell="true"
       data-active-chat={Boolean(activeChat)}
     >
-      <div className="flex min-h-0 flex-1 flex-col">
-        <section className={`${activeChat ? "hidden" : "flex"} min-h-0 flex-1 flex-col overflow-y-auto`}>
+      <div className="chat-split flex min-h-0 flex-1 flex-col">
+        <section className={`chat-split-list ${activeChat ? "hidden" : "flex"} min-h-0 flex-1 flex-col overflow-y-auto`}>
           <ChatList chats={chats} isLoading={isLoading} activeId={activeId} />
         </section>
 
+        {/* Wide screens keep the list beside the conversation, as the reference does; until a
+            chat is picked, the right-hand pane says what it is for instead of sitting empty. */}
+        {activeChat ? null : (
+          <section className="chat-split-empty" aria-hidden>
+            <div className="chat-wallpaper" />
+            <span className="chat-date-pill relative z-10 !px-4 !py-1.5 !text-[13px]">
+              {t("Select a chat to start messaging")}
+            </span>
+          </section>
+        )}
+
         {activeChat ? (
-          <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <section className="chat-split-thread relative flex min-h-0 flex-1 flex-col overflow-hidden">
             {/* Wallpaper sits behind the whole conversation, as in the reference. */}
             <div className="chat-wallpaper" aria-hidden />
 
@@ -645,7 +770,7 @@ export function ChatView() {
                 </div>
               ) : (
               <div className="chat-topbar">
-                <button className="icon-button !size-10" onClick={() => router.push("/chats")} aria-label="Back to chat list"><ArrowLeft size={22} /></button>
+                <button className="chat-back icon-button !size-10" onClick={() => router.push("/chats")} aria-label="Back to chat list"><ArrowLeft size={22} /></button>
                 {/* The whole title block is the way into the info panel, as in the reference. */}
                 <button
                   type="button"
@@ -672,11 +797,7 @@ export function ChatView() {
                     <span className="flex items-center gap-1.5 text-[15px] font-bold">
                       <span
                         className="truncate"
-                        style={{
-                          color: activeChat.is_group
-                            ? "var(--ink)"
-                            : nameColor(activeChat.participant?.profile_color)
-                        }}
+                        style={activeChat.is_group ? { color: "var(--ink)" } : nickStyle(activeChat.participant)}
                       >
                         {activeChat.title ?? activeChat.participant?.display_name}
                       </span>
@@ -752,10 +873,18 @@ export function ChatView() {
                  padding is tighter on a phone where the wallpaper margin is wasted width. */
               className="relative z-10 min-h-0 flex-1 touch-pan-y overflow-y-auto overflow-x-clip overscroll-contain px-1.5 pb-1.5 sm:px-2.5 sm:pb-2"
             >
-              <div className="mx-auto flex min-h-full max-w-[600px] flex-col gap-1">
+              <div className="flex min-h-full flex-col gap-1 sm:px-2 min-[1000px]:px-4">
                 {/* An auto margin rather than `justify-end`: with justify-end a thread taller
                     than the viewport is clipped at the top and cannot be scrolled back to. */}
                 <div aria-hidden className="mt-auto" />
+                {loadingOlder ? (
+                  <div className="flex justify-center py-2" role="status">
+                    <span className="chat-date-pill inline-flex items-center gap-1.5">
+                      <Loader2 size={13} className="animate-spin" />
+                      {t("Loading history…")}
+                    </span>
+                  </div>
+                ) : null}
                 <MessageThread
                   messages={grouped}
                   chatId={activeChat.id}
@@ -803,22 +932,35 @@ export function ChatView() {
 
             <JumpToBottom show={!atBottom} unseen={unseen} onJump={() => jumpToBottom()} />
 
-            {replyTo || editing ? (
-              <div className="flex flex-none items-center gap-2 border-t border-[#27272a] bg-[#0a0e11] px-3 pt-2 text-xs">
-                <span className="grid size-7 flex-none place-items-center rounded-full bg-[var(--surface-raised)] text-[var(--muted)]">
-                  {editing ? <Pencil size={14} /> : <Reply size={14} />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[0.72rem] uppercase tracking-[.06em] text-[var(--faint)]">
-                    {editing ? "Editing message" : `Reply to ${replyTo?.is_mine ? "yourself" : (activeChat.participant?.display_name ?? "the group")}`}
-                  </strong>
-                  <span className="block truncate text-[var(--muted)]">{(editing ?? replyTo)?.content}</span>
-                </span>
-                <button type="button" className="icon-button !size-7" aria-label="Cancel" onClick={cancelDraftContext}>
-                  <X size={15} />
-                </button>
-              </div>
-            ) : null}
+            {/* The draft's context — a reply or an edit — floats over the wallpaper just above the
+                composer, as a glass card with the accent strip the quote will carry. It used to be a
+                static strip with no stacking context, which the absolutely positioned wallpaper
+                painted over: on screen the reply simply never appeared. */}
+            <AnimatePresence initial={false}>
+              {replyTo || editing ? (
+                <motion.div
+                  key={editing ? "edit" : "reply"}
+                  initial={reduceMotion ? undefined : { opacity: 0, y: 10 }}
+                  animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}
+                  exit={reduceMotion ? undefined : { opacity: 0, y: 10, transition: { duration: 0.12 } }}
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                  className="chat-draft-context relative z-20 mx-2 mb-1.5 flex flex-none items-center gap-2.5 sm:mx-2.5"
+                >
+                  <span className="grid size-8 flex-none place-items-center rounded-full text-[var(--chat-accent,var(--primary-strong))]">
+                    {editing ? <Pencil size={18} /> : <Reply size={18} />}
+                  </span>
+                  <span className="chat-draft-quote min-w-0 flex-1">
+                    <strong className="block truncate text-[13px] font-semibold text-[var(--chat-accent,var(--primary-strong))]">
+                      {editing ? t("Editing message") : `${t("Reply to")} ${replyTo?.is_mine ? t("yourself") : (replyTo?.sender?.display_name ?? activeChat.participant?.display_name ?? t("the group"))}`}
+                    </strong>
+                    <span className="block truncate text-[13px] text-[var(--muted)]">{(editing ?? replyTo)?.content}</span>
+                  </span>
+                  <button type="button" className="icon-button !size-8" aria-label="Cancel" onClick={cancelDraftContext}>
+                    <X size={17} />
+                  </button>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
 
             {ui.selecting ? (
               /* The reference's own three actions, pinned where the composer was. `z-20`
@@ -848,7 +990,7 @@ export function ChatView() {
             ) : activeChat.participant?.is_banned ? (
               /* Writing to a blocked account is refused by the server, so the composer says so
                  instead of collecting a message that cannot be delivered. */
-              <div className="flex flex-none items-center justify-center gap-2 border-t border-[var(--line-structural)] bg-[var(--surface)] px-4 py-3.5 text-center text-[14px] text-[var(--muted)]">
+              <div className="relative z-20 flex flex-none items-center justify-center gap-2 border-t border-[var(--line-structural)] bg-[var(--surface)] px-4 py-3.5 text-center text-[14px] text-[var(--muted)]">
                 <Ban size={16} className="shrink-0 text-[var(--danger)]" />
                 The account is blocked by administration — messaging is unavailable
               </div>
@@ -893,6 +1035,9 @@ export function ChatView() {
                 pending={send.isPending}
                 allowAttachments={!encryptsOutbound}
                 onTyping={notifyTyping}
+                onGift={() => setGiftOpen(true)}
+                onDice={encryptsOutbound ? undefined : () => dice.mutate()}
+                onVoice={encryptsOutbound ? undefined : (take) => voiceNote.mutate(take)}
               />
             )}
             <ChatGiftSheet chat={activeChat} open={giftOpen} onOpenChange={setGiftOpen} />

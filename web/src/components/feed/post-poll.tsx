@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check } from "lucide-react";
+import { Check } from "@/components/icons";
 import { api } from "@/lib/api";
 import type { Post, PostPoll as PollShape } from "@/lib/types";
 import { plural } from "@/lib/utils";

@@ -18,12 +18,12 @@ import {
   UserPlus,
   WalletCards,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import type { Chat, Notification } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { NotificationSettings } from "../profile/settings-switches";
 import { FollowRequests } from "./follow-requests";
 import { BottomSheet } from "../ui/bottom-sheet";
@@ -357,7 +357,7 @@ export function NotificationView() {
                         <span className="block text-[15px] leading-5">
                           <strong
                             className="font-semibold"
-                            style={{ color: nameColor(item.actor?.profile_color) }}
+                            style={nickStyle(item.actor)}
                           >
                             {name}
                           </strong>{" "}

@@ -20,13 +20,13 @@ import {
   UserPlus,
   Users,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { API_URL, api } from "@/lib/api";
 import type { Chat, User } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { UserAvatar } from "../user-avatar";
 import { PremiumMarkExplained } from "../premium-mark";
 import { VerifiedMark, VerifiedMarkExplained } from "../verified-mark";
@@ -321,7 +321,7 @@ export function ChatInfoPanel({
                   // button — which is also what frees the marks to be their own controls. Inside
                   // the old wrapper the outer button swallowed every tap on them.
                   <div className="flex items-center gap-2 text-[19px] font-bold">
-                    <span style={{ color: nameColor(peer?.profile_color) }}>
+                    <span style={nickStyle(peer)}>
                       {peer?.display_name ?? chat.title}
                     </span>
                     {peer?.verified ? (
@@ -421,7 +421,7 @@ export function ChatInfoPanel({
                         <span className="flex items-center gap-1.5">
                           <span
                             className="truncate text-[15px]"
-                            style={{ color: nameColor(entry.user.profile_color) }}
+                            style={nickStyle(entry.user)}
                           >
                             {entry.user.display_name}
                           </span>

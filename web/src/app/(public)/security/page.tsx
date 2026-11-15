@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ArrowRight, ShieldCheck } from "lucide-react";
+import { ArrowRight, ShieldCheck } from "@/components/icons";
 import Link from "next/link";
 
 import { SECURITY_FACTS, SECURITY_FAQ } from "@/components/public/security-data";

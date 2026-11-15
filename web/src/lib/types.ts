@@ -89,7 +89,30 @@ export type User = {
   featured_community_slugs?: string[];
   role_title?: string | null;
   profile_color?: string;
+  /** Display-name lettering and effect (Premium); see `lib/profile-color`. */
+  name_font?: string;
+  name_effect?: string;
+  /** The profile page's live background (snow, rain, a starry sky…), Premium. */
+  profile_effect?: string;
+  /** The trail a visitor's pointer leaves on the profile page, Premium. */
+  profile_trail?: string;
+  /** People who opened this profile in the last 30 days; only its owner is told. */
+  profile_views?: number | null;
+  /** How the profile card is drawn (lib/profile-looks.ts), all Premium beyond the defaults. */
+  profile_layout?: string;
+  profile_icons?: string;
+  profile_tint?: string;
+  level_color?: string;
+  avatar_ring?: string;
+  card_frame?: string;
+  card_pattern?: string;
+  name_plate?: string;
   streak_days?: number;
+  /** Spending rating (see RatingBadge). Points and the next threshold reach the owner only. */
+  rating_level?: number;
+  rating_progress?: number;
+  rating_points?: number | null;
+  rating_next_level_at?: number | null;
   is_official?: boolean;
   /** Moderation, visible wherever the account appears. The history stays; it is labelled. */
   is_banned?: boolean;
@@ -396,7 +419,10 @@ export type Message = {
   /** An attached picture or clip; `content` reads as its caption. */
   media_url?: string | null;
   /** Which of the two it is. Absent reads as a picture, which is what older rows hold. */
-  media_kind?: "image" | "video" | null;
+  media_kind?: "image" | "video" | "voice" | null;
+  /** A voice message: how long it runs and its waveform (0..31 per bar). */
+  voice_duration_ms?: number | null;
+  voice_peaks?: number[];
   /** An attached document, described before anyone downloads it. */
   file_url?: string | null;
   file_name?: string | null;
@@ -418,6 +444,10 @@ export type Message = {
   /** A gift dropped into a group waits for the first member who presses the button. */
   gift_claimable?: boolean;
   gift_claimed_by?: User | null;
+  /** An offer to buy the gift above; the card answers it in place. */
+  gift_offer?: MessageGiftOffer | null;
+  /** A thrown die: the face (1..6) the server rolled. */
+  dice_value?: number | null;
   reply_to?: MessageQuote | null;
   /** Set on a forwarded copy: whose words these originally were. */
   forwarded_from?: User | null;
@@ -596,7 +626,14 @@ export type GiftModel = {
   resale_floor_stars?: number | null;
 };
 
-export type GiftVariant = { name: string; rarity_percent: number };
+export type GiftVariant = {
+  name: string;
+  rarity_percent: number;
+  /** A backdrop's own colours, for the upgrade preview. */
+  center?: string | null;
+  edge?: string | null;
+  pattern_color?: string | null;
+};
 
 /** One purchase can mint a run of serials, so the result is always a list. */
 export type GiftPurchaseResult = { gifts: Gift[]; spent_stars: number };
@@ -648,7 +685,16 @@ export type GiftSummary = Pick<
   | "backdrop_edge"
   | "upgraded"
   | "message"
+  | "model_name"
 >;
+
+/** An offer to buy a gift, as the chat card that carries it shows it. */
+export type MessageGiftOffer = {
+  id: string;
+  amount_stars: number;
+  status: "pending" | "accepted" | "declined" | "rejected" | "cancelled";
+  resolved_at: string | null;
+};
 
 /** The account's own switches: who may see it, and what may interrupt it. */
 /** Who may open a direct chat with me. Enforced by the server, not merely hidden in the UI. */
@@ -664,6 +710,8 @@ export type AccountSettings = {
   accept_usernames: boolean;
   /** Whether anybody may send this account a gift. */
   accept_gifts: boolean;
+  /** Whether visitors see the Stars balance on the profile; the owner always does. */
+  show_balance: boolean;
   status_emoji: string | null;
   status_text: string | null;
   notify_likes: boolean;
@@ -741,6 +789,18 @@ export type ProfileUpdateInput = {
   featured_community_slugs?: string[];
   role_title?: string | null;
   profile_color?: string | null;
+  name_font?: string | null;
+  name_effect?: string | null;
+  profile_effect?: string | null;
+  profile_trail?: string | null;
+  profile_layout?: string | null;
+  profile_icons?: string | null;
+  profile_tint?: string | null;
+  level_color?: string | null;
+  avatar_ring?: string | null;
+  card_frame?: string | null;
+  card_pattern?: string | null;
+  name_plate?: string | null;
   streak_days?: number;
 };
 
@@ -938,6 +998,32 @@ export type StarRefund = {
   requested_at: string;
   decided_at?: string | null;
 };
+
+/** One line of the wealth ranking: Stars plus the collection at market value. */
+export type ForbesEntry = {
+  rank: number;
+  user: User;
+  stars: number;
+  gifts_value: number;
+  gifts_count: number;
+  total: number;
+  title: string;
+  top_gifts: GiftSummary[];
+};
+
+export type ForbesOut = { total_top: number; entries: ForbesEntry[] };
+
+/** What came out of the furnace, and which three gifts went in. */
+export type GiftCraftResult = {
+  success: boolean;
+  chance: number;
+  gift: Gift | null;
+  burned: string[];
+  spent_stars: number;
+};
+
+/** A visitor of my profile; `user` is null when they keep their presence hidden. */
+export type ProfileViewer = { user: User | null; viewed_at: string; visits: number };
 
 export type StarWallet = {
   balance: number;

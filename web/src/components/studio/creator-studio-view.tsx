@@ -12,7 +12,7 @@ import {
   Star,
   Users,
   WalletCards
-} from "lucide-react";
+} from "@/components/icons";
 import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";

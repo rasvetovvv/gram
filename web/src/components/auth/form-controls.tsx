@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, CheckCircle2, Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, EyeOff, LoaderCircle } from "@/components/icons";
 import { forwardRef, useState } from "react";
 
 import styles from "./auth.module.css";

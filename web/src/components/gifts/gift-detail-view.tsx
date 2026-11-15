@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Link as LinkIcon, Sparkles, Star } from "lucide-react";
+import { ArrowLeft, Link as LinkIcon, Sparkles, Star } from "@/components/icons";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/utils";

@@ -3,10 +3,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
-import { AtSign, RefreshCw, X } from "lucide-react";
+import { AtSign, RefreshCw, X } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { nameColor, nameStyle, profileTheme } from "@/lib/profile-color";
+import { nameStyle, profileTheme, nickStyle } from "@/lib/profile-color";
 import { UserAvatar } from "../user-avatar";
 
 const RARITY_LABEL: Record<string, string> = {
@@ -90,7 +90,7 @@ export function UsernameOwnershipDialog({
                     className="mx-auto mt-4 inline-flex items-center gap-2 rounded-full bg-[#27272a] py-1.5 pl-1.5 pr-4"
                   >
                     <UserAvatar src={asset.owner.avatar_url} name={asset.owner.display_name} size={30} ringColor="#27272a" />
-                    <strong className="text-[0.95rem]" style={{ color: nameColor(asset.owner.profile_color) }}>{asset.owner.display_name}</strong>
+                    <strong className="text-[0.95rem]" style={nickStyle(asset.owner)}>{asset.owner.display_name}</strong>
                   </a>
                 ) : (
                   <p className="mb-0 mt-4 text-sm text-[var(--muted)]">Name is available</p>

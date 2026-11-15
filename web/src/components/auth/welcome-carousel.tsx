@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowRight, MessagesSquare, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, MessagesSquare, ShieldCheck, Sparkles } from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";

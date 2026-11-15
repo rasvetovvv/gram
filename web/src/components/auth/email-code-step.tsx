@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import { ArrowLeft, MailCheck, RefreshCw } from "lucide-react";
+import { ArrowLeft, MailCheck, RefreshCw } from "@/components/icons";
 import { useEffect, useState } from "react";
 
 import { ApiError, api } from "@/lib/api";

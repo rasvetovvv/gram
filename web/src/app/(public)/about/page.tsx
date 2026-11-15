@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ArrowRight, CircleHelp, LifeBuoy, ShieldCheck } from "lucide-react";
+import { ArrowRight, CircleHelp, LifeBuoy, ShieldCheck } from "@/components/icons";
 import Link from "next/link";
 
 import { JsonLd } from "@/components/seo/json-ld";

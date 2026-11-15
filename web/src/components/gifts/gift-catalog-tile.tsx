@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Star } from "lucide-react";
+import { Star } from "@/components/icons";
 import type { GiftModel } from "@/lib/types";
 import { GiftImage, giftArtProps } from "./gift-image";
 

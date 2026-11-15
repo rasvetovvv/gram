@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Gavel, ShieldCheck, Trash2, Undo2 } from "lucide-react";
+import { Ban, Gavel, ShieldCheck, Trash2, Undo2 } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { User } from "@/lib/types";

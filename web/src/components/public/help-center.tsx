@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, LifeBuoy, Search } from "lucide-react";
+import { ArrowRight, LifeBuoy, Search } from "@/components/icons";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 

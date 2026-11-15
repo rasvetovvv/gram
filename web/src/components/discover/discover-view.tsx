@@ -1,13 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Hash, Plus, Search } from "lucide-react";
+import { ChevronRight, Hash, Plus, Search } from "@/components/icons";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import type { CommunityCompact, User } from "@/lib/types";
 import { compactNumber, plural } from "@/lib/utils";
 import { UserAvatar } from "../user-avatar";
@@ -202,7 +202,7 @@ function PersonRow({ user }: { user: User }) {
       </Link>
       <Link href={`/u/${user.username}`} className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
-          <strong className="truncate text-[0.95rem]" style={{ color: nameColor(user.profile_color) }}>
+          <strong className="truncate text-[0.95rem]" style={nickStyle(user)}>
             {user.display_name}
           </strong>
           {user.verified ? <VerifiedMark /> : null}

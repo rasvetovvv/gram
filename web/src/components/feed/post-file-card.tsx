@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileArchive, FileCode2, FileText } from "lucide-react";
+import { Download, FileArchive, FileCode2, FileText } from "@/components/icons";
 import { API_URL } from "@/lib/api";
 
 /**

@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock, Eye, Pin } from "lucide-react";
+import { Clock, Eye, Pin } from "@/components/icons";
 import { useState } from "react";
 import type { ProfileStory, StoryFeedEntry } from "@/lib/types";
 import { relativeTime } from "@/lib/utils";

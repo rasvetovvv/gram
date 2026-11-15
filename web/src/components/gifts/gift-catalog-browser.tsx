@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "framer-motion";
-import { Gift as GiftIcon, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { Gift as GiftIcon, RefreshCw, Search, SlidersHorizontal, X } from "@/components/icons";
 import { useState } from "react";
 import { api, type GiftCatalogScope, type GiftCatalogSort } from "@/lib/api";
 import type { GiftModel } from "@/lib/types";

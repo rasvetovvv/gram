@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Crown, Plus, Sparkles, X } from "lucide-react";
+import { Crown, Plus, Sparkles, X } from "@/components/icons";
 import Link from "next/link";
 import { useState } from "react";
 import { api, type ShowcaseSlot } from "@/lib/api";

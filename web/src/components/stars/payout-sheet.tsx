@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownToLine, Check, Clock, Send, X } from "lucide-react";
+import { ArrowDownToLine, Check, Clock, Send, X } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { StarPayout } from "@/lib/types";

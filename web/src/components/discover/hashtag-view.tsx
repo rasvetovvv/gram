@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Hash, RefreshCw } from "lucide-react";
+import { ArrowLeft, Hash, RefreshCw } from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
@@ -32,7 +32,7 @@ export function HashtagView({ tag }: { tag: string }) {
         </span>
       </header>
 
-      <div className="space-y-3 px-3 py-4 sm:px-5">
+      <div className="post-stream pb-6">
         {posts.isLoading ? (
           <>
             <div className="skeleton h-40 rounded-[22px]" />

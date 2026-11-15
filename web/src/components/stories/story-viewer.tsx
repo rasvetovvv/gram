@@ -3,11 +3,11 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
-import { ChevronLeft, ChevronRight, Eye, Send, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, Send, Trash2, X } from "@/components/icons";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import type { StoryFeedEntry } from "@/lib/types";
 import { relativeTime } from "@/lib/utils";
 import { useToast } from "../ui/toast";
@@ -181,7 +181,7 @@ export function StoryViewer({
                 <span className="flex items-center gap-1">
                   <span
                     className="truncate text-[15px] font-bold text-white"
-                    style={{ color: nameColor(author.profile_color) }}
+                    style={nickStyle(author)}
                   >
                     {author.display_name}
                   </span>

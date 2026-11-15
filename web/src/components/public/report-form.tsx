@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, FileWarning, LockKeyhole, Scale, Send } from "lucide-react";
+import { Check, FileWarning, LockKeyhole, Scale, Send } from "@/components/icons";
 import Link from "next/link";
 import { type FormEvent, useState } from "react";
 

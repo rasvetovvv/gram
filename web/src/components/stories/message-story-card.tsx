@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Clock, Sparkles } from "lucide-react";
+import { Clock, Sparkles } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { MessageStory, StoryFeedEntry } from "@/lib/types";

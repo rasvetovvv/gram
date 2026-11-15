@@ -8,7 +8,6 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
-  CalendarDays,
   Check,
   Clock,
   Copy,
@@ -20,6 +19,7 @@ import {
   EyeOff,
   Flame,
   Gift as GiftIcon,
+  Globe,
   Code2,
   Grid3X3,
   ImageIcon,
@@ -37,12 +37,13 @@ import {
   RefreshCw,
   Reply,
   Send,
+  Share2,
   ShieldCheck,
   Sparkles,
   Star,
   UsersRound,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -50,7 +51,7 @@ import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react"
 import { API_URL, ApiError, api } from "@/lib/api";
 import type { Community, Post, ProfileReply, User } from "@/lib/types";
 import { presenceText, statusLine } from "@/lib/presence";
-import { nameStyle, numberDigitStyle, profileTheme, themeGradient } from "@/lib/profile-color";
+import { numberDigitStyle, profileTheme, themeGradient, nickStyle } from "@/lib/profile-color";
 import { compactNumber, isVideoUrl, relativeTime } from "@/lib/utils";
 import { GiftCard, GiftDetailTrigger, type RichGift } from "../gifts/gift-gallery";
 import { UserReportSheet } from "./user-report-sheet";
@@ -72,9 +73,15 @@ import { BadgePickerSheet } from "./badge-picker-sheet";
 import { CoverGiftsSheet } from "./cover-gifts-sheet";
 import { GiftContextMenu } from "./gift-context-menu";
 import { ProfileEditSheet } from "./profile-edit-sheet";
+import { BalanceCard, BalancePill } from "./balance-card";
+import { ProfileViewsButton } from "./profile-views";
+import { AmbientEffect, CursorTrail } from "./profile-effects";
+import { avatarRing, cardFrame, cardPattern, levelColor, namePlate, profileIcons, profileLayout, profileTint } from "@/lib/profile-looks";
 import { ConnectionsDialog, ProfileQrDialog } from "./profile-overlays";
 import { RelatedUsernames } from "./username-ownership";
+import { RatingBadge } from "./rating-badge";
 import { useUiStore } from "@/store/ui";
+import { useLocale } from "@/lib/i18n";
 
 type RichProfile = User & {
   featured_gift_id?: string | null;
@@ -97,6 +104,7 @@ export function ProfileView({ username }: { username: string }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [feedback, setFeedback] = useState("");
   const [qrOpen, setQrOpen] = useState(false);
+  const [balanceOpen, setBalanceOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [connectionTab, setConnectionTab] = useState<ConnectionTab>("followers");
   const [storyComposerOpen, setStoryComposerOpen] = useState(false);
@@ -319,8 +327,16 @@ export function ProfileView({ username }: { username: string }) {
        * the "online" line reads `--online`, so overriding it here themes them together. Scoped
        * to the page on purpose — a green dot still means "online" everywhere else.
        */
-      style={theme.slug === "default" ? undefined : ({ "--online": theme.accent } as CSSProperties)}
+      style={pageLook(profile, theme)}
+      data-layout={profileLayout(profile.profile_layout)}
+      data-icons={profileIcons(profile.profile_icons)}
+      data-tint={profileTint(profile.profile_tint)}
+      data-themed={theme.slug === "default" ? "false" : "true"}
+      data-plate={namePlate(profile.name_plate)}
     >
+      {/* The owner's weather over their page, and the trail a visitor's pointer leaves on it. */}
+      <AmbientEffect kind={profile.profile_effect} />
+      <CursorTrail kind={profile.profile_trail} />
       <header
         className={`sticky top-0 z-40 flex min-h-[56px] items-center gap-3 border-b border-[var(--line-structural)] bg-[var(--header)] px-3 backdrop-blur-xl transition duration-200 sm:px-4 max-[899px]:fixed max-[899px]:inset-x-0 ${scrolled ? "" : "max-[899px]:pointer-events-none max-[899px]:-translate-y-full max-[899px]:opacity-0"}`}
       >
@@ -330,13 +346,15 @@ export function ProfileView({ username }: { username: string }) {
           {/* Both marks are tappable here too: this header replaces the identity block on
               scroll, and a mark that explains itself in one place but not the other reads
               as broken rather than as a different affordance. */}
-          <div className="flex items-center gap-1.5"><strong className="truncate text-[15px] font-black leading-tight" style={nameStyle(profile.profile_color)}>{profile.display_name}</strong>{profile.is_admin ? <AdminMark size={14} /> : null}{profile.verified ? <VerifiedMarkExplained name={profile.display_name} label="Identity verified by GRAM" /> : null}{profile.is_premium ? <button type="button" onClick={() => openPremium()} className="inline-grid place-items-center border-0 bg-transparent p-0 transition-transform hover:scale-110 active:scale-95" aria-label="Open GRAM Premium"><PremiumMark size={14} profileColor={profile.profile_color} /></button> : null}</div>
+          <div className="flex items-center gap-1.5"><strong className="truncate text-[15px] font-black leading-tight" style={nickStyle(profile, { gradient: true })}>{profile.display_name}</strong>{profile.is_admin ? <AdminMark size={14} /> : null}{profile.verified ? <VerifiedMarkExplained name={profile.display_name} label="Identity verified by GRAM" /> : null}{profile.is_premium ? <button type="button" onClick={() => openPremium()} className="inline-grid place-items-center border-0 bg-transparent p-0 transition-transform hover:scale-110 active:scale-95" aria-label="Open GRAM Premium"><PremiumMark size={14} profileColor={profile.profile_color} /></button> : null}</div>
           <span className="block truncate text-xs text-[var(--dim)]">{compactNumber(profile.posts_count ?? posts.length)} posts</span>
         </div>
         <button onClick={() => setQrOpen(true)} className="icon-button" aria-label="Profile QR code"><QrCode size={18} /></button>
       </header>
 
-      <section className="relative h-[176px] overflow-hidden bg-[#121216] sm:h-[208px]">
+      {/* The card: cover and identity together, so a frame and a texture can wrap both. */}
+      <div className="profile-card" data-frame={cardFrame(profile.card_frame)} data-pattern={cardPattern(profile.card_pattern)}>
+      <section className="profile-cover relative h-[176px] overflow-hidden bg-[#121216] sm:h-[208px]">
         {isVideoUrl(profile.cover_url) ? (
           /* A living cover: the clip the owner uploaded, looping and silent, exactly as an
              image would sit here. */
@@ -348,12 +366,12 @@ export function ProfileView({ username }: { username: string }) {
             playsInline
             preload="metadata"
             aria-label={`${profile.display_name}'s live cover`}
-            className="absolute inset-0 h-full w-full object-cover"
+            className="profile-cover-media absolute inset-0 h-full w-full object-cover"
           />
         ) : profile.cover_url ? (
-          <Image src={profile.cover_url} alt={`${profile.display_name}'s profile cover`} fill priority unoptimized={profile.cover_url.startsWith(API_URL)} sizes="(max-width: 900px) 100vw, 780px" className="object-cover" />
+          <Image src={profile.cover_url} alt={`${profile.display_name}'s profile cover`} fill priority unoptimized={profile.cover_url.startsWith(API_URL)} sizes="(max-width: 900px) 100vw, 780px" className="profile-cover-media object-cover" />
         ) : (
-          <div className="h-full w-full bg-[radial-gradient(circle_at_72%_18%,#1f3a63_0,transparent_28%),radial-gradient(circle_at_22%_110%,#17384d_0,transparent_42%),#0d0d11]" />
+          <div className="profile-cover-media h-full w-full bg-[radial-gradient(circle_at_72%_18%,#1f3a63_0,transparent_28%),radial-gradient(circle_at_22%_110%,#17384d_0,transparent_42%),#0d0d11]" />
         )}
         <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between bg-gradient-to-b from-black/60 to-transparent px-3 pb-7 pt-[max(0.6rem,env(safe-area-inset-top))] min-[900px]:hidden">
           <button type="button" onClick={() => router.back()} className="pointer-events-auto grid size-11 place-items-center rounded-full border-0 bg-black/50 text-white backdrop-blur-sm transition-colors hover:bg-black/70 active:scale-95" aria-label="Back"><ArrowLeft size={21} /></button>
@@ -377,22 +395,25 @@ export function ProfileView({ username }: { username: string }) {
             <button type="button" onClick={() => setQrOpen(true)} className="grid size-11 place-items-center rounded-full border-0 bg-black/50 text-white backdrop-blur-sm transition-colors hover:bg-black/70 active:scale-95" aria-label="Profile QR code"><QrCode size={19} /></button>
           </div>
         </div>
-        {profile.note || isMe ? <div className="absolute bottom-3 left-[122px] z-10 max-w-[42%] sm:left-[136px] sm:max-w-[50%]"><NoteDialog username={profile.username} note={profile.note} canEdit={Boolean(profile.can_edit_note ?? isMe)} variant="bubble" /></div> : null}
-        <CoverGifts
-          gifts={coverGifts}
-          me={meQuery.data?.username}
-          onArrange={isMe ? () => setCoverSheet(true) : undefined}
-        />
+        {/* Beside the avatar — and further out when gifts orbit it, so they never cover the note. */}
+        {profile.note || isMe ? <div className="profile-note absolute bottom-3 z-10" data-orbit={coverGifts.length ? "true" : "false"}><NoteDialog username={profile.username} note={profile.note} canEdit={Boolean(profile.can_edit_note ?? isMe)} variant="bubble" /></div> : null}
+        {/* The arranged gifts now orbit the avatar (below); the cover keeps only the way to
+            arrange them. */}
+        <CoverGifts gifts={[]} me={meQuery.data?.username} onArrange={isMe ? () => setCoverSheet(true) : undefined} />
       </section>
 
-      <section className="relative px-4 pb-5 sm:px-6">
-        <div className="-mt-[54px] flex items-end justify-between gap-3 sm:-mt-[64px]">
-          <motion.div initial={{ scale: 0.94 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 260, damping: 24 }} className="rounded-full bg-[var(--canvas)] p-[3px]">
+      <section className="profile-identity relative px-4 pb-5 sm:px-6">
+        <div className="profile-avatar-row -mt-[54px] flex items-end justify-between gap-3 sm:-mt-[64px]">
+          <div className="profile-avatar-slot relative z-20">
+          <AvatarOrbit gifts={coverGifts} me={meQuery.data?.username} />
+          <motion.div initial={{ scale: 0.94 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 260, damping: 24 }} className="avatar-halo relative rounded-full p-[3px]" data-ring={avatarRing(profile.avatar_ring)} style={{ ["--halo" as string]: (profile.profile_color ?? "default") === "default" ? "linear-gradient(160deg, #3a3a44, #141419)" : themeGradient(profile.profile_color), ["--halo-glow" as string]: (profile.profile_color ?? "default") === "default" ? "rgba(255,255,255,.14)" : `${theme.to}66` } as CSSProperties}>
             <UserAvatar src={profile.avatar_url} name={profile.display_name} online={profile.is_online} size={104} ringColor="var(--canvas)" />
           </motion.div>
-          <div className="relative z-20 mb-1 flex flex-wrap items-center justify-end gap-2">
+          </div>
+          <div className="profile-actions relative z-20 mb-1 flex flex-wrap items-center justify-end gap-2">
             {isMe ? (
               <>
+                {typeof profile.profile_views === "number" ? <ProfileViewsButton count={profile.profile_views} /> : null}
                 <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
                 <button className="profile-primary-action" onClick={() => setEditOpen(true)}><Edit3 size={16} />Edit</button>
               </>
@@ -402,8 +423,6 @@ export function ProfileView({ username }: { username: string }) {
               <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
             ) : (
               <>
-                <button className={OUTLINE_ACTION} onClick={() => directChat.mutate()} disabled={directChat.isPending} aria-label="Message"><MessageCircle size={16} /></button>
-                <button className={OUTLINE_ACTION} onClick={() => setGiftSheetOpen(true)} aria-label="Send a gift"><GiftIcon size={16} /></button>
                 <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
                 <button className={profile.is_following || profile.follow_requested ? "quiet-button" : "profile-primary-action"} onClick={() => follow.mutate()} disabled={follow.isPending} title={profile.follow_requested ? "Tap to cancel your request" : undefined}>{profile.is_following ? <><Check size={16} />Following</> : profile.follow_requested ? <><Clock size={15} />Requested</> : "Follow"}</button>
               </>
@@ -447,10 +466,10 @@ export function ProfileView({ username }: { username: string }) {
             context the panel would make them rebuild. Renders for admins only. */}
         <StaffUserControls profile={profile} />
 
-        <div className="mt-3.5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <div className="profile-name-block mt-3.5">
+          <div className="profile-name-row flex flex-wrap items-center gap-x-2 gap-y-1.5">
             {profile.is_admin ? <AdminMarkExplained name={profile.display_name} size={20} /> : null}
-            <h1 className="m-0 inline-block min-w-0 break-words text-xl font-extrabold leading-tight" style={nameStyle(profile.profile_color)}>{profile.display_name}</h1>
+            <h1 className="m-0 inline-block min-w-0 break-words text-[1.55rem] font-extrabold leading-tight tracking-[-0.02em]" style={nickStyle(profile, { gradient: true })}>{profile.display_name}</h1>
             {profile.verified ? <VerifiedMarkExplained name={profile.display_name} label="Identity verified by GRAM" size={20} /> : null}
             {profile.is_premium ? <button type="button" onClick={() => openPremium()} className="inline-grid place-items-center border-0 bg-transparent p-0 transition-transform hover:scale-110 active:scale-95" aria-label="Open GRAM Premium"><PremiumMark size={18} profileColor={profile.profile_color} /></button> : null}
             {identityGift ? <GiftDetailTrigger gift={identityGift} me={meQuery.data?.username} className="inline-grid size-7 place-items-center rounded-full border-0 bg-transparent p-0 transition-transform duration-150 hover:scale-[1.08] active:scale-95"><GiftImage {...giftArtProps(identityGift)} size={26} bare animate="hover" /></GiftDetailTrigger> : null}
@@ -489,27 +508,39 @@ export function ProfileView({ username }: { username: string }) {
               )}
             </AnimatePresence>
           </button>
-          {profile.anonymous_number ? (
-            <motion.p
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-              className="number-badge mb-0 mt-0.5 flex items-center gap-1.5 px-1 text-sm font-bold"
-              style={numberDigitStyle(profile.profile_color)}
-              data-themed={(profile.profile_color ?? "default") !== "default"}
-              title="Anonymous +888 number"
-            >
-              <Phone size={13} className="flex-none opacity-80" />
-              {profile.anonymous_number}
-            </motion.p>
-          ) : null}
-          <p className={`mb-0 mt-0.5 text-sm ${profile.is_online ? "font-medium text-[var(--online)]" : "text-[var(--dim)]"}`}>{presenceText(profile)}</p>
+          <div className="profile-presence mt-1 flex items-center gap-2">
+            <RatingBadge profile={profile} isMe={isMe} />
+            <p className={`m-0 text-sm ${profile.is_online ? "font-medium text-[var(--online)]" : "text-[var(--dim)]"}`}>{presenceText(profile)}</p>
+          </div>
           {statusLine(profile) ? (
             <p className="mb-0 mt-1 inline-flex max-w-full items-center gap-1.5 truncate rounded-full bg-[var(--surface-raised)] px-2.5 py-1 text-[13px] text-[var(--muted)]">
               {statusLine(profile)}
             </p>
           ) : null}
         </div>
+
+        {/* Layouts with the avatar in the middle have no room beside it: the note sits under the name. */}
+        {profile.note || isMe ? (
+          <div className="profile-note-inline">
+            <NoteDialog username={profile.username} note={profile.note} canEdit={Boolean(profile.can_edit_note ?? isMe)} variant="bubble" />
+          </div>
+        ) : null}
+
+        {/* A visitor's ways to reach this person, as one row of tiles: icon over label. */}
+        {!isMe && !profile.blocked_me ? (
+          <div className="profile-tiles mt-4 grid grid-cols-3 gap-2">
+            <ActionTile icon={MessageCircle} label="Message" onClick={() => directChat.mutate()} disabled={directChat.isPending} />
+            <ActionTile icon={GiftIcon} label="Gift" onClick={() => setGiftSheetOpen(true)} />
+            <ActionTile icon={Share2} label="Share" onClick={shareProfile} />
+          </div>
+        ) : null}
+
+        {/* The balance, public unless its owner hides it, opens as a card. */}
+        {typeof profile.stars_balance === "number" && !profile.blocked_me ? (
+          <div className="profile-balance mt-3 flex">
+            <BalancePill balance={profile.stars_balance} onOpen={() => setBalanceOpen(true)} />
+          </div>
+        ) : null}
 
         {profile.related_usernames?.length ? <RelatedUsernames handles={profile.related_usernames} profileColor={profile.profile_color} /> : null}
         {profile.bio ? <p className="mb-0 mt-3 max-w-[70ch] whitespace-pre-wrap break-words text-[15px] leading-6 text-[var(--ink)]">{profile.bio}</p> : null}
@@ -552,6 +583,7 @@ export function ProfileView({ username }: { username: string }) {
           </button>
         ) : null}
       </section>
+      </div>
 
       {/* One label over the group: repeating «CHANNEL» above each card read as three headings. */}
       {communityQueries.some((query) => query.data) ? (
@@ -590,7 +622,7 @@ export function ProfileView({ username }: { username: string }) {
           <ProfileTab value="gifts" label="Gifts" accent={tabAccent} emblems={tabGifts} me={meQuery.data?.username} />
         </Tabs.List>
 
-        <Tabs.Content value="posts" className="panel-enter space-y-3 px-3 py-4 outline-none sm:px-5">
+        <Tabs.Content value="posts" className="panel-enter post-stream pb-4 outline-none">
           {feedQuery.isLoading ? <ProfileFeedSkeleton /> : feedQuery.isError ? <SectionError text={feedQuery.error.message} retry={() => feedQuery.refetch()} /> : posts.length ? posts.map((post) => <PostCard key={post.id} post={post} showPinned />) : <EmptySection icon={Grid3X3} title="No posts yet" text="New posts will show up here." />}
         </Tabs.Content>
 
@@ -615,6 +647,18 @@ export function ProfileView({ username }: { username: string }) {
       ) : null}
 
       <ProfileQrDialog open={qrOpen} onOpenChange={setQrOpen} profile={profile} />
+      <BalanceCard
+        open={balanceOpen}
+        onOpenChange={setBalanceOpen}
+        profile={profile}
+        isMe={isMe}
+        stickers={[...coverGifts, ...(featuredGift ? [featuredGift] : [])].filter((gift) => gift.upgraded !== false).slice(0, 2)}
+        onGift={() => setGiftSheetOpen(true)}
+        onQr={() => {
+          setBalanceOpen(false);
+          setQrOpen(true);
+        }}
+      />
       <ConnectionsDialog open={connectionsOpen} onOpenChange={setConnectionsOpen} username={profile.username} initialTab={connectionTab} />
       <StoryComposerDialog open={storyComposerOpen} onOpenChange={setStoryComposerOpen} posts={mediaPosts} username={profile.username} />
       {/* The upload path, next to the one that reuses a published picture. */}
@@ -829,21 +873,133 @@ function ProfileMoreMenu({ profile, isMe, shareProfile }: { profile: User; isMe:
   );
 }
 
+/**
+ * The profile's facts as a list of rows, each led by a small coloured tile.
+ *
+ * A wrapped line of grey icon-and-text pairs read as footnotes; the facts somebody chose to share
+ * deserve a row each, and a tile of its own colour lets the eye find "where" or "since when"
+ * without reading every label. The colours are the tiles' own, drawn from a fixed set — they are
+ * not the profile scheme, which stays reserved for the name and the identity marks.
+ */
+const INFO_TILES = {
+  location: "linear-gradient(160deg, #5ee08c, #22b35e)",
+  website: "linear-gradient(160deg, #5ab8ff, #1f7cf0)",
+  joined: "linear-gradient(160deg, #ff7aa2, #e6386a)",
+  birthday: "linear-gradient(160deg, #ffc35a, #ff8a1f)",
+  github: "linear-gradient(160deg, #8a8f9c, #4a4e59)",
+  telegram: "linear-gradient(160deg, #6ccdff, #229ed9)",
+  number: "linear-gradient(160deg, #b9a8ff, #6d5fc4)"
+} as const;
+
+/** The same tiles as one flat colour, for the styles that tint, outline or colour only the glyph. */
+const INFO_SOLID: Record<keyof typeof INFO_TILES, string> = {
+  location: "#34c771",
+  website: "#3b9bff",
+  joined: "#f2557f",
+  birthday: "#ffa53a",
+  github: "#9aa0ad",
+  telegram: "#3bb3ee",
+  number: "#9583f0"
+};
+
+/**
+ * The page's colours as variables: the owner's scheme (for tints, accent icons and rings) and
+ * the level shield's fill. Scoped to the page, so a themed "online" never leaks elsewhere.
+ */
+function pageLook(profile: User, theme: ReturnType<typeof profileTheme>): CSSProperties {
+  const level = levelColor(profile.level_color);
+  const themed = theme.slug !== "default";
+  return {
+    ...(themed ? { "--online": theme.accent } : {}),
+    "--theme-from": themed ? theme.from : "#c9c9d6",
+    "--theme-to": themed ? theme.to : "#7c7c8c",
+    "--theme-accent": themed ? theme.accent : "#a3a3b5",
+    "--theme-on": themed ? theme.onAccent : "#111114",
+    "--level-from": level.from,
+    "--level-to": level.to,
+    "--level-ink": level.ink
+  } as CSSProperties;
+}
+
+function InfoRow({
+  tile,
+  icon: Icon,
+  value,
+  label,
+  href
+}: {
+  tile: keyof typeof INFO_TILES;
+  icon: typeof MapPin;
+  value: React.ReactNode;
+  label: string;
+  href?: string;
+}) {
+  const { t } = useLocale();
+  const body = (
+    <>
+      <span
+        className="info-tile grid size-[34px] flex-none place-items-center rounded-[10px] text-white"
+        style={{ "--tile": INFO_TILES[tile], "--tile-solid": INFO_SOLID[tile] } as CSSProperties}
+        aria-hidden
+      >
+        <Icon size={18} weight="fill" />
+      </span>
+      <span className="min-w-0">
+        <span className={`block truncate text-[15px] leading-5 ${href ? "text-[var(--link)]" : "text-[var(--ink)]"}`}>{value}</span>
+        <span className="block text-[12.5px] leading-4 text-[var(--muted)]">{t(label)}</span>
+      </span>
+    </>
+  );
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer" className="info-row group">
+      {body}
+      <ExternalLink size={14} className="ml-auto flex-none text-[var(--faint)] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+    </a>
+  ) : (
+    <div className="info-row">{body}</div>
+  );
+}
+
+/** A social link reads as the handle it points at (`@leon`), falling back to its host. */
+function socialHandle(url: string): string {
+  try {
+    const segment = new URL(url).pathname.split("/").filter(Boolean)[0];
+    return segment ? `@${segment.replace(/^@/, "")}` : websiteLabel(url);
+  } catch {
+    return websiteLabel(url);
+  }
+}
+
 function ProfileMeta({ profile }: { profile: User }) {
+  const { t, locale } = useLocale();
   const birthday = profile.birthday ? formatBirthday(profile.birthday) : null;
-  const hasSocials = Boolean(profile.github_url || profile.telegram_url);
-  return <>
-    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[15px] text-[var(--dim)]">
-      {profile.location ? <span className="inline-flex items-center gap-1.5"><MapPin size={15} className="flex-none" />{profile.location}</span> : null}
-      {profile.website_url ? <a href={profile.website_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-[var(--link)]"><Link2 size={15} className="flex-none" />{websiteLabel(profile.website_url)}<ExternalLink size={12} /></a> : null}
-      <span className="inline-flex items-center gap-1.5"><CalendarDays size={15} className="flex-none" />On GRAM since {new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", year: "numeric" }).format(new Date(profile.joined_at))}</span>
-      {birthday ? <span className="inline-flex items-center gap-1.5"><CalendarDays size={15} className="flex-none" />{birthday}</span> : null}
+  const since = new Intl.DateTimeFormat(locale === "ru" ? "ru-RU" : "en-US", { day: "numeric", month: "short", year: "numeric" }).format(new Date(profile.joined_at));
+  return (
+    <div className="profile-meta mt-4 grid gap-1">
+      {profile.anonymous_number ? (
+        <InfoRow
+          tile="number"
+          icon={Phone}
+          value={
+            <span
+              className="number-badge font-bold"
+              style={numberDigitStyle(profile.profile_color)}
+              data-themed={(profile.profile_color ?? "default") !== "default"}
+            >
+              {profile.anonymous_number}
+            </span>
+          }
+          label="Anonymous number"
+        />
+      ) : null}
+      {profile.location ? <InfoRow tile="location" icon={MapPin} value={profile.location} label="Location" /> : null}
+      {profile.website_url ? <InfoRow tile="website" icon={Globe} value={websiteLabel(profile.website_url)} label="Website" href={profile.website_url} /> : null}
+      {birthday ? <InfoRow tile="birthday" icon={GiftIcon} value={birthday} label="Birthday" /> : null}
+      {profile.github_url ? <InfoRow tile="github" icon={Code2} value={socialHandle(profile.github_url)} label="GitHub" href={profile.github_url} /> : null}
+      {profile.telegram_url ? <InfoRow tile="telegram" icon={Send} value={socialHandle(profile.telegram_url)} label="Telegram" href={profile.telegram_url} /> : null}
+      <InfoRow tile="joined" icon={Clock} value={`${t("On GRAM since")} ${since}`} label="Joined" />
     </div>
-    {hasSocials ? <div className="mt-3 flex flex-wrap gap-2">
-      {profile.github_url ? <a href={profile.github_url} target="_blank" rel="noreferrer" className="icon-button bg-[var(--surface-raised)]" aria-label="GitHub"><Code2 size={17} /></a> : null}
-      {profile.telegram_url ? <a href={profile.telegram_url} target="_blank" rel="noreferrer" className="icon-button bg-[var(--surface-raised)] text-[var(--verified)]" aria-label="Telegram"><Send size={16} /></a> : null}
-    </div> : null}
-  </>;
+  );
 }
 
 /**
@@ -878,6 +1034,89 @@ const COVER_SPOTS = [
   { size: 32, style: { right: "38%", bottom: "24%" } },
   { size: 28, style: { right: "53%", top: "28%" } }
 ] as const;
+
+/**
+ * The gifts the owner arranged, orbiting the avatar instead of scattered over the cover photo.
+ *
+ * Placed on an arc over the top and the right of the picture — the left side is the screen edge
+ * and the space below belongs to the name — the first and largest at the top, each with a glow in
+ * its own colour and a slow bob, with a few sparks twinkling between them.
+ */
+const ORBIT_SPOTS = [
+  { angle: -90, radius: 80, size: 42 },
+  { angle: -128, radius: 78, size: 34 },
+  { angle: -54, radius: 82, size: 34 },
+  { angle: -158, radius: 74, size: 28 },
+  { angle: -76, radius: 124, size: 30 },
+  { angle: -106, radius: 124, size: 26 }
+] as const;
+const ORBIT_SPARKS = [
+  { angle: -112, radius: 96, delay: 0 },
+  { angle: -70, radius: 100, delay: 0.7 },
+  { angle: -142, radius: 100, delay: 1.3 },
+  { angle: -40, radius: 70, delay: 1.9 },
+  { angle: -92, radius: 140, delay: 2.4 }
+] as const;
+
+function AvatarOrbit({ gifts, me }: { gifts: RichGift[]; me?: string }) {
+  if (!gifts.length) return null;
+  // Centre of the 110px avatar (104 + its 3px ring on each side).
+  const centre = 55;
+  const at = (angle: number, radius: number) => ({
+    left: centre + Math.cos((angle * Math.PI) / 180) * radius,
+    top: centre + Math.sin((angle * Math.PI) / 180) * radius
+  });
+  return (
+    <div className="pointer-events-none absolute left-0 top-0 size-[110px]" aria-hidden={false}>
+      {ORBIT_SPARKS.slice(0, Math.min(ORBIT_SPARKS.length, gifts.length + 2)).map((spark, index) => {
+        const point = at(spark.angle, spark.radius);
+        return <span key={`spark-${index}`} className="orbit-spark" style={{ left: point.left, top: point.top, animationDelay: `${spark.delay}s` }} aria-hidden />;
+      })}
+      {gifts.slice(0, ORBIT_SPOTS.length).map((gift, index) => {
+        const spot = ORBIT_SPOTS[index];
+        const point = at(spot.angle, spot.radius);
+        return (
+          <GiftDetailTrigger
+            key={gift.id}
+            gift={gift}
+            me={me}
+            className="orbit-gift pointer-events-auto absolute border-0 bg-transparent p-0 transition-transform duration-200 hover:scale-[1.14] active:scale-95"
+            style={{
+              left: point.left - spot.size / 2,
+              top: point.top - spot.size / 2,
+              animationDelay: `${index * 0.45}s`,
+              filter: `drop-shadow(0 0 10px ${gift.accent ?? "#8b5cf6"}99) drop-shadow(0 6px 10px rgba(0,0,0,.5))`
+            }}
+            label={`Show gift ${gift.name} #${gift.serial_number}`}
+          >
+            <GiftImage {...giftArtProps(gift)} size={spot.size} bare rounded="rounded-none" />
+          </GiftDetailTrigger>
+        );
+      })}
+    </div>
+  );
+}
+
+/** One of a visitor's actions on a profile: a rounded tile, icon over label. */
+function ActionTile({
+  icon: Icon,
+  label,
+  onClick,
+  disabled
+}: {
+  icon: typeof MessageCircle;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  const { t } = useLocale();
+  return (
+    <button type="button" className="action-tile" onClick={onClick} disabled={disabled}>
+      <Icon size={22} weight="fill" />
+      <span>{t(label)}</span>
+    </button>
+  );
+}
 
 function CoverGifts({
   gifts,

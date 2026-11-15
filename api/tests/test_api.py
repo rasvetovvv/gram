@@ -1503,18 +1503,69 @@ async def test_security_sessions_password_change_and_account_deletion(
     refused = await client.patch("/api/users/me", json={"profile_color": "ice_blue"})
     assert refused.status_code == 402
     assert "Premium" in refused.json()["detail"]
+    # So are the name's lettering and effect; plain stays free.
+    for styling in (
+        {"name_font": "literata"},
+        {"name_effect": "glow"},
+        {"profile_effect": "snow"},
+        {"profile_trail": "hearts"},
+    ):
+        refused_style = await client.patch("/api/users/me", json=styling)
+        assert refused_style.status_code == 402, styling
+        assert "Premium" in refused_style.json()["detail"]
+    plain = await client.patch(
+        "/api/users/me", json={"name_font": "default", "name_effect": "none"}
+    )
+    assert plain.status_code == 200, plain.text
     await client.post("/api/stars/top-up", json={"amount": 1000})
     assert (await client.post("/api/premium/purchase", json={"plan": "monthly"})).status_code == 200
     appearance = await client.patch("/api/users/me", json={"profile_color": "ice_blue"})
     assert appearance.status_code == 200, appearance.text
     assert appearance.json()["profile_color"] == "ice_blue"
     assert (await client.patch("/api/users/me", json={"profile_color": "Ice Blue"})).status_code == 422
+    styled = await client.patch(
+        "/api/users/me", json={"name_font": "pixel", "name_effect": "shimmer"}
+    )
+    assert styled.status_code == 200, styled.text
+    assert styled.json()["name_font"] == "pixel"
+    assert styled.json()["name_effect"] == "shimmer"
+    # Only faces the client ships are accepted.
+    assert (await client.patch("/api/users/me", json={"name_font": "comic"})).status_code == 422
+    # The page's live background and pointer trail, and the newer name effects.
+    decorated = await client.patch(
+        "/api/users/me",
+        json={"profile_effect": "rain", "profile_trail": "sparks", "name_effect": "rainbow"},
+    )
+    assert decorated.status_code == 200, decorated.text
+    assert decorated.json()["profile_effect"] == "rain"
+    assert decorated.json()["profile_trail"] == "sparks"
+    assert (await client.get("/api/users/leaving")).json()["profile_effect"] == "rain"
+    assert (await client.patch("/api/users/me", json={"profile_effect": "lava"})).status_code == 422
+    restyled = await client.patch("/api/users/me", json={"name_effect": "shimmer"})
+    assert restyled.status_code == 200, restyled.text
+    # The card itself: layout, icon tiles, tint, level colour and avatar ring.
+    looks = {
+        "profile_layout": "telegram",
+        "profile_icons": "outline",
+        "profile_tint": "strip",
+        "level_color": "gold",
+        "avatar_ring": "spin",
+        "card_frame": "circuit",
+        "card_pattern": "aurora",
+        "name_plate": "engraved",
+    }
+    styled_card = await client.patch("/api/users/me", json=looks)
+    assert styled_card.status_code == 200, styled_card.text
+    assert {key: styled_card.json()[key] for key in looks} == looks
+    assert (await client.patch("/api/users/me", json={"profile_layout": "myspace"})).status_code == 422
     # The scheme travels with every compact user, so names are tinted wherever they appear.
     post = await client.post("/api/feed", json={"content": "Цветной ник в ленте"})
     assert post.status_code == 201, post.text
     assert post.json()["author"]["profile_color"] == "ice_blue"
+    assert post.json()["author"]["name_font"] == "pixel"
     feed = await client.get("/api/feed", params={"author": "leaving"})
     assert feed.json()[0]["author"]["profile_color"] == "ice_blue"
+    assert feed.json()[0]["author"]["name_effect"] == "shimmer"
 
     wrong = await client.post(
         "/api/auth/password",
@@ -2165,6 +2216,59 @@ async def test_gift_offer_notifies_owner_and_supports_decline(client: AsyncClien
     assert any("отклонил" in item["text"] for item in buyer_notifications)
 
 
+async def _offer_card(client: AsyncClient) -> dict:
+    """The offer card in whichever of my chats carries one."""
+    for chat in (await client.get("/api/chats")).json():
+        for message in (await client.get(f"/api/chats/{chat['id']}/messages")).json():
+            if message.get("gift_offer"):
+                return message
+    raise AssertionError("no offer card in any chat")
+
+
+async def test_a_gift_offer_lands_in_the_sellers_chat_and_follows_the_answer(
+    client: AsyncClient,
+) -> None:
+    """The bid is a chat card both sides watch, as in the reference, not only a notification."""
+    await login_demo(client)
+    gift_id = (await client.get("/api/gifts", params={"owner": "leon"})).json()[0]["id"]
+    await client.post("/api/auth/logout")
+    registered = await client.post(
+        "/api/auth/register",
+        json={
+            "email": "chatbidder@gram.local",
+            "password": "ChatBidder!2026",
+            "username": "chatbidder",
+            "display_name": "Покупатель",
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    await client.post("/api/stars/top-up", json={"amount": 500})
+    offer = await client.post(f"/api/gifts/{gift_id}/offers", json={"amount_stars": 120})
+    assert offer.status_code == 201, offer.text
+    offer_id = offer.json()["id"]
+
+    mine = await _offer_card(client)
+    assert mine["is_mine"] is True
+    assert mine["gift"]["id"] == gift_id
+    assert mine["gift_offer"] == {
+        "id": offer_id,
+        "amount_stars": 120,
+        "status": "pending",
+        "resolved_at": None,
+    }
+
+    await client.post("/api/auth/logout")
+    await login_demo(client)
+    theirs = await _offer_card(client)
+    assert theirs["id"] == mine["id"]
+    assert theirs["is_mine"] is False
+    accepted = await client.post(f"/api/gifts/offers/{offer_id}/accept")
+    assert accepted.status_code == 200, accepted.text
+    settled = await _offer_card(client)
+    assert settled["gift_offer"]["status"] == "accepted"
+    assert settled["gift_offer"]["resolved_at"] is not None
+
+
 async def test_buyer_can_cancel_pending_gift_offer(client: AsyncClient) -> None:
     await login_demo(client)
     gift_id = (await client.get("/api/gifts", params={"owner": "leon"})).json()[0]["id"]
@@ -2416,6 +2520,49 @@ async def test_message_reply_edit_pin_and_two_scoped_deletes(client: AsyncClient
     assert (
         await client.patch(f"/api/chats/{chat_id}/messages/{reply_id}", json={"content": "Снова"})
     ).status_code == 404
+
+
+async def test_message_history_pages_backwards(client: AsyncClient) -> None:
+    """A long conversation is read in pages: newest first, then older ones by cursor."""
+    await login_demo(client)
+    chat_id = (await client.post("/api/chats/direct/maya")).json()["id"]
+    sent = []
+    for index in range(7):
+        created = await client.post(
+            f"/api/chats/{chat_id}/messages", json={"content": f"Сообщение {index}"}
+        )
+        assert created.status_code == 201, created.text
+        sent.append(created.json()["id"])
+
+    newest = await client.get(f"/api/chats/{chat_id}/messages", params={"limit": 3})
+    assert [item["id"] for item in newest.json()] == sent[-3:]
+
+    older = await client.get(
+        f"/api/chats/{chat_id}/messages", params={"limit": 3, "before": sent[-3]}
+    )
+    assert older.status_code == 200, older.text
+    assert [item["id"] for item in older.json()] == sent[-6:-3]
+
+    oldest = await client.get(
+        f"/api/chats/{chat_id}/messages", params={"limit": 3, "before": sent[-6]}
+    )
+    assert [item["id"] for item in oldest.json()][-1] == sent[0]
+
+    # Hidden-for-me messages stay out of every page.
+    hidden = await client.request(
+        "DELETE", f"/api/chats/{chat_id}/messages/{sent[1]}", params={"scope": "me"}
+    )
+    assert hidden.status_code == 200, hidden.text
+    paged = await client.get(
+        f"/api/chats/{chat_id}/messages", params={"limit": 10, "before": sent[-1]}
+    )
+    assert sent[1] not in [item["id"] for item in paged.json()]
+
+    # A cursor from another chat pages nowhere rather than leaking anything.
+    other = (await client.post("/api/chats/direct/artem")).json()["id"]
+    assert (
+        await client.get(f"/api/chats/{other}/messages", params={"before": sent[0]})
+    ).json() == []
 
 
 async def test_deleting_a_quoted_message_keeps_the_reply(client: AsyncClient) -> None:
@@ -5862,3 +6009,247 @@ async def test_anonymous_number_list_unlist_and_release(client: AsyncClient) -> 
     # A number nobody else owns is not for sale, so buy-listed on it is refused.
     only_owner = await client.get("/api/numbers", params={"status": "reserved"})
     assert only_owner.status_code == 200
+
+
+def test_rating_levels_follow_the_thresholds() -> None:
+    from app.rating import LEVEL_THRESHOLDS, level_for
+
+    assert level_for(0).level == 0
+    assert level_for(1).level == 1
+    assert level_for(LEVEL_THRESHOLDS[1]).level == 2
+    halfway = level_for((LEVEL_THRESHOLDS[1] + LEVEL_THRESHOLDS[2]) // 2)
+    assert halfway.level == 2
+    assert 0.4 < halfway.progress < 0.6
+    assert halfway.next_level_at == LEVEL_THRESHOLDS[2]
+    # Selling more than one bought leaves the account in the red, shown as its own state.
+    assert level_for(-5).level == -1
+    top = level_for(LEVEL_THRESHOLDS[-1] * 2)
+    assert top.next_level_at is None
+    assert top.progress == 1.0
+
+
+async def test_rating_grows_with_store_gifts_and_hides_points_from_others(
+    client: AsyncClient,
+) -> None:
+    await login_demo(client)
+    before = (await client.get("/api/users/me")).json()
+    assert before["rating_points"] is not None
+    bought = await client.post(
+        "/api/gifts/purchase", json={"slug": "santa-hat", "to_username": "leon", "quantity": 1}
+    )
+    assert bought.status_code in {200, 201}, bought.text
+    after = (await client.get("/api/users/me")).json()
+    # A store gift counts in full, so the points grow by at least its price.
+    assert after["rating_points"] > before["rating_points"]
+    assert after["rating_level"] >= 1
+    # Another account sees the level, never the spending behind it.
+    seen = (await client.get("/api/users/maya")).json()
+    assert seen["rating_points"] is None
+    assert seen["rating_next_level_at"] is None
+    assert "rating_level" in seen
+
+
+async def test_the_profile_balance_is_public_until_its_owner_hides_it(client: AsyncClient) -> None:
+    """The balance card shows a visitor the Stars, as the reference does, unless switched off."""
+    await login_demo(client)
+    wallet = (await client.get("/api/stars/wallet")).json()
+    me = (await client.get("/api/users/me")).json()
+    assert me["stars_balance"] == wallet["balance"]
+    await client.post("/api/auth/logout")
+    registered = await client.post(
+        "/api/auth/register",
+        json={
+            "email": "visitor@gram.local",
+            "password": "VisitorPass!2026",
+            "username": "visitor",
+            "display_name": "Гость",
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    assert (await client.get("/api/users/leon")).json()["stars_balance"] == wallet["balance"]
+
+    await client.post("/api/auth/logout")
+    await login_demo(client)
+    hidden = await client.patch("/api/users/me/settings", json={"show_balance": False})
+    assert hidden.status_code == 200, hidden.text
+    assert hidden.json()["show_balance"] is False
+    # The owner keeps seeing their own.
+    assert (await client.get("/api/users/me")).json()["stars_balance"] == wallet["balance"]
+    await client.post("/api/auth/logout")
+    login = await client.post(
+        "/api/auth/login", json={"identifier": "visitor@gram.local", "password": "VisitorPass!2026"}
+    )
+    assert login.status_code == 200, login.text
+    assert (await client.get("/api/users/leon")).json()["stars_balance"] is None
+
+
+async def test_forbes_ranks_wallets_and_collections_and_respects_hidden_balances(
+    client: AsyncClient,
+) -> None:
+    await login_demo(client)
+    ranking = await client.get("/api/forbes")
+    assert ranking.status_code == 200, ranking.text
+    entries = ranking.json()["entries"]
+    assert entries, "the seeded accounts hold Stars and gifts"
+    totals = [entry["total"] for entry in entries]
+    assert totals == sorted(totals, reverse=True)
+    assert [entry["rank"] for entry in entries] == list(range(1, len(entries) + 1))
+    for entry in entries:
+        assert entry["total"] == entry["stars"] + entry["gifts_value"]
+        assert entry["title"]
+    assert ranking.json()["total_top"] == sum(totals)
+    leon = next(entry for entry in entries if entry["user"]["username"] == "leon")
+    assert leon["gifts_count"] >= 1
+    # Hiding the balance card takes the account out of the ranking.
+    assert (
+        await client.patch("/api/users/me/settings", json={"show_balance": False})
+    ).status_code == 200
+    hidden = (await client.get("/api/forbes")).json()["entries"]
+    assert all(entry["user"]["username"] != "leon" for entry in hidden)
+
+
+async def test_a_die_is_rolled_by_the_server_and_kept_in_the_thread(client: AsyncClient) -> None:
+    await login_demo(client)
+    chat = next(
+        item for item in (await client.get("/api/chats")).json() if item.get("kind") == "direct"
+    )
+    faces = set()
+    for _ in range(12):
+        thrown = await client.post(f"/api/chats/{chat['id']}/dice")
+        assert thrown.status_code == 201, thrown.text
+        body = thrown.json()
+        assert body["content"] == "🎲"
+        assert 1 <= body["dice_value"] <= 6
+        faces.add(body["dice_value"])
+    # Twelve throws landing on one face would mean the server is not rolling at all.
+    assert len(faces) > 1
+    thread = (await client.get(f"/api/chats/{chat['id']}/messages")).json()
+    assert thread[-1]["dice_value"] == body["dice_value"]
+
+
+async def test_a_voice_message_keeps_its_length_and_waveform(client: AsyncClient) -> None:
+    await login_demo(client)
+    chat = next(
+        item for item in (await client.get("/api/chats")).json() if item.get("kind") == "direct"
+    )
+    # A WEBM container starts with the EBML magic; the rest stands in for Opus frames.
+    recording = bytes.fromhex("1a45dfa3") + b"\x00" * 2048
+    sent = await client.post(
+        f"/api/chats/{chat['id']}/voice",
+        files={"file": ("voice.webm", recording, "audio/webm")},
+        data={"duration_ms": "4200", "peaks": "3,8,31,40,12,-1,x,0"},
+    )
+    assert sent.status_code == 201, sent.text
+    body = sent.json()
+    assert body["media_kind"] == "voice"
+    assert body["voice_duration_ms"] == 4200
+    # Out-of-range bars are clamped and garbage is dropped.
+    assert body["voice_peaks"] == [3, 8, 31, 31, 12, 0]
+    assert body["media_url"].startswith("/media/voice/")
+    # It stays out of the chat's media shelf, and a forwarded copy is still a voice message.
+    info = await client.get(f"/api/chats/{chat['id']}/info")
+    assert info.status_code == 200, info.text
+    assert all(item["message_id"] != body["id"] for item in info.json()["media"])
+    forwarded = await client.post(
+        f"/api/chats/{chat['id']}/messages/forward",
+        json={"message_ids": [body["id"]], "chat_ids": [chat["id"]]},
+    )
+    assert forwarded.status_code == 201, forwarded.text
+    copy = (await client.get(f"/api/chats/{chat['id']}/messages")).json()[-1]
+    assert copy["media_kind"] == "voice"
+    assert copy["voice_peaks"] == [3, 8, 31, 31, 12, 0]
+    # Not audio at all: refused from its bytes, whatever it claims to be.
+    refused = await client.post(
+        f"/api/chats/{chat['id']}/voice",
+        files={"file": ("voice.webm", b"MZ" + b"\x00" * 64, "audio/webm")},
+        data={"duration_ms": "1000"},
+    )
+    assert refused.status_code == 415
+
+
+async def test_profile_views_are_counted_once_per_visitor_and_shown_to_the_owner(
+    client: AsyncClient,
+) -> None:
+    await client.post(
+        "/api/auth/register",
+        json={
+            "email": "watcher@gram.local",
+            "password": "WatcherPass!2026",
+            "username": "watcher",
+            "display_name": "Наблюдатель",
+        },
+    )
+    for _ in range(3):
+        assert (await client.get("/api/users/leon")).status_code == 200
+    # Visitors are not told how many people viewed someone else's profile.
+    assert (await client.get("/api/users/leon")).json()["profile_views"] is None
+    await client.post("/api/auth/logout")
+    await login_demo(client)
+    mine = (await client.get("/api/users/me")).json()
+    assert mine["profile_views"] >= 1
+    viewers = (await client.get("/api/users/me/profile-views")).json()
+    watcher = [row for row in viewers if row["user"] and row["user"]["username"] == "watcher"]
+    assert len(watcher) == 1
+    assert watcher[0]["visits"] == 1
+
+
+async def test_the_anvil_odds_grow_with_each_gift_and_never_reach_certainty(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import main as main_module
+
+    assert [main_module.craft_chance(count) for count in (1, 2, 3, 4)] == [20, 45, 70, 95]
+    await login_demo(client)
+    await client.post("/api/stars/top-up", json={"amount": 3000})
+    bought = await client.post(
+        "/api/gifts/purchase", json={"slug": "santa-hat", "to_username": "leon", "quantity": 5}
+    )
+    assert bought.status_code in {200, 201}, bought.text
+    ids = [gift["id"] for gift in bought.json()["gifts"]]
+    serials = [gift["serial_number"] for gift in bought.json()["gifts"]]
+    wallet_before = (await client.get("/api/stars/wallet")).json()["balance"]
+
+    # Duplicates and other people's gifts do not go on the anvil.
+    assert (
+        await client.post("/api/gifts/craft", json={"gift_ids": [ids[0], ids[0]]})
+    ).status_code == 422
+    maya_gift = (await client.get("/api/gifts", params={"owner": "maya"})).json()[0]["id"]
+    assert (
+        await client.post("/api/gifts/craft", json={"gift_ids": [ids[0], maya_gift]})
+    ).status_code == 403
+
+    # A failed throw burns the gifts and gives nothing back.
+    monkeypatch.setattr(main_module, "_craft_roll", lambda chance: False)
+    failed = await client.post("/api/gifts/craft", json={"gift_ids": [ids[0]]})
+    assert failed.status_code == 201, failed.text
+    assert failed.json()["success"] is False
+    assert failed.json()["chance"] == 20
+    assert failed.json()["gift"] is None
+
+    # A lucky one turns four gifts into one upgraded collectible with a fresh serial.
+    monkeypatch.setattr(main_module, "_craft_roll", lambda chance: True)
+    crafted = await client.post("/api/gifts/craft", json={"gift_ids": ids[1:]})
+    assert crafted.status_code == 201, crafted.text
+    body = crafted.json()
+    assert body["success"] is True
+    assert body["chance"] == 95
+    assert sorted(body["burned"]) == sorted(ids[1:])
+    assert body["gift"]["upgraded"] is True
+    assert body["gift"]["slug"].startswith("santa-hat-")
+    assert body["gift"]["serial_number"] > max(serials)
+    # The gifts are the price: no Stars are charged.
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == wallet_before
+    mine = {
+        gift["id"] for gift in (await client.get("/api/gifts", params={"owner": "leon"})).json()
+    }
+    assert not mine & set(ids)
+    assert body["gift"]["id"] in mine
+
+
+async def test_the_design_lists_backdrop_colours_for_the_upgrade_preview(
+    client: AsyncClient,
+) -> None:
+    await login_demo(client)
+    design = (await client.get("/api/gifts/catalog/santa-hat")).json()
+    coloured = [item for item in design["backdrops"] if item["center"] and item["edge"]]
+    assert coloured, design["backdrops"][:2]

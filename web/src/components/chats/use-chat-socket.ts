@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API_URL, api } from "@/lib/api";
+import { API_URL, api, normalizeApiPayload } from "@/lib/api";
 import type { Message } from "@/lib/types";
 import { mergeMessage } from "./message-merge";
 
@@ -139,7 +139,9 @@ export function useChatSocket(chatId: string | undefined) {
       };
       socket.onmessage = (event) => {
         try {
-          const frame = JSON.parse(event.data) as {
+          // Zone-less timestamps and relative media paths get the same treatment HTTP responses
+          // do, or a live message showed its time shifted by the reader's own UTC offset.
+          const frame = normalizeApiPayload(JSON.parse(event.data)) as {
             type: string;
             message?: Message;
             message_id?: string;

@@ -68,3 +68,48 @@ export function mergeMessage(current: Message[], incoming: Message): Message[] {
   }
   return [...current, { ...incoming, pending: false }];
 }
+
+/**
+ * Lay a freshly fetched window of the newest messages over the cached thread, without changing
+ * the identity of any bubble already on screen.
+ *
+ * A refetch answers with plain server rows: no `client_key`, and none of the pages of history the
+ * reader already scrolled back through. Swapping the cache for that answer re-keyed every bubble
+ * that started optimistic — an unmount plus a remount, so a just-sent message faded out and slid
+ * back in, which read as lag after pressing send — and threw older pages away. Here:
+ * - pages above the window are kept;
+ * - a row the cache already knows keeps its `client_key` (and its decrypted body);
+ * - a row still pending is folded onto its server copy by text, or kept at the foot if the
+ *   server has not answered for it yet.
+ */
+export function reconcileWindow(cached: Message[], fresh: Message[]): Message[] {
+  const firstFresh = fresh[0]?.created_at;
+  const older = firstFresh
+    ? cached.filter((item) => !item.pending && item.created_at < firstFresh)
+    : [];
+  const known = new Map(
+    cached.filter((item) => !item.pending && item.client_key).map((item) => [item.id, item])
+  );
+  let next = fresh.map((item) => {
+    const before = known.get(item.id);
+    if (!before) return item;
+    const keepBody = isCiphertextBody(item.content) && !isCiphertextBody(before.content);
+    return {
+      ...item,
+      client_key: before.client_key,
+      content: keepBody ? before.content : item.content
+    };
+  });
+  for (const pending of cached.filter((item) => item.pending)) {
+    const text = pending.content.trim();
+    const match = next.findIndex(
+      (item) => item.is_mine && !item.client_key && item.content.trim() === text
+    );
+    if (match >= 0) {
+      next[match] = { ...next[match], client_key: pending.client_key };
+    } else {
+      next = [...next, pending];
+    }
+  }
+  return older.length ? [...older, ...next] : next;
+}

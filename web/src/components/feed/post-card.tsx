@@ -23,13 +23,13 @@ import {
   Send,
   Star,
   Trash2
-} from "lucide-react";
+} from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { Post } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { cn, relativeTime } from "@/lib/utils";
 import { GiftDetailTrigger, type RichGift } from "../gifts/gift-gallery";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
@@ -288,7 +288,7 @@ export function PostCard({
       ref={viewRef}
       onClick={openPost}
       className={cn(
-        "surface flex gap-3 px-4 py-4 md:gap-3.5 md:px-5 md:py-5",
+        "post-row flex gap-3 px-4 py-4 md:gap-3.5 md:px-5 md:py-5",
         openOnClick && "cursor-pointer"
       )}
     >
@@ -368,7 +368,7 @@ export function PostCard({
                 className="inline-flex min-w-0 items-center text-[15px] font-semibold hover:underline"
                 href={`/u/${post.author.username}`}
               >
-                <span className="truncate" style={{ color: nameColor(post.author.profile_color) }}>
+                <span className="truncate" style={nickStyle(post.author)}>
                   {post.author.display_name}
                 </span>
               </Link>
@@ -567,7 +567,7 @@ export function PostCard({
           <div className="-ml-1.5 flex items-center gap-0.5 sm:gap-1.5">
             <PostAction
               label={post.is_liked ? "Remove like" : "Like"}
-              icon={<Heart size={19} fill={post.is_liked ? "currentColor" : "none"} />}
+              icon={<Heart size={20} fill={post.is_liked ? "currentColor" : "none"} />}
               count={post.likes_count}
               tone="like"
               active={post.is_liked}
@@ -577,14 +577,14 @@ export function PostCard({
             />
             <PostAction
               label="Comments"
-              icon={<MessageCircle size={19} />}
+              icon={<MessageCircle size={20} />}
               count={post.comments_count}
               tone="comment"
               href={`/post/${post.id}`}
             />
             <PostAction
               label="Repost"
-              icon={<Repeat2 size={19} />}
+              icon={<Repeat2 size={20} fill={post.is_reposted ? "currentColor" : "none"} />}
               count={post.reposts_count}
               tone="repost"
               active={post.is_reposted}
@@ -763,8 +763,10 @@ export function PostAction({
         className={cn(
           "grid size-9 place-items-center rounded-full transition-all duration-200 group-active:scale-90 [&>svg]:transition-transform [&>svg]:duration-200 group-hover:[&>svg]:scale-110",
           palette.hover,
-          active && palette.active
+          active && palette.active,
+          "glyph-pop"
         )}
+        data-on={active ? "true" : "false"}
       >
         {icon}
       </span>

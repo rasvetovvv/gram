@@ -1,12 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search } from "lucide-react";
+import { Search } from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import type { User } from "@/lib/types";
 import { compactNumber } from "@/lib/utils";
 import { useToast } from "./ui/toast";
@@ -145,7 +145,7 @@ function SuggestedRow({ person }: { person: User }) {
           <span className="flex items-center gap-1">
             <span
               className="truncate text-[15px] font-bold"
-              style={{ color: nameColor(person.profile_color) }}
+              style={nickStyle(person)}
             >
               {person.display_name}
             </span>

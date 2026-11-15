@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeMessage } from "./message-merge";
+import { mergeMessage, reconcileWindow } from "./message-merge";
 import type { Message } from "@/lib/types";
 
 function msg(partial: Partial<Message>): Message {
@@ -62,5 +62,41 @@ describe("mergeMessage reconciliation", () => {
     const out = mergeMessage([mine], theirs);
     expect(out).toHaveLength(2);
     expect(out[1].id).toBe("srv-5");
+  });
+});
+
+
+describe("reconcileWindow", () => {
+  it("keeps the client key of a sent bubble when the refetch returns the plain server row", () => {
+    const cached = [msg({ id: "srv-1", client_key: "ck1", content: "hello" })];
+    const fresh = [msg({ id: "srv-1", content: "hello" })];
+    const out = reconcileWindow(cached, fresh);
+    expect(out).toHaveLength(1);
+    expect(out[0].client_key).toBe("ck1");
+  });
+
+  it("folds a still-pending bubble onto its server copy instead of drawing both", () => {
+    const cached = [msg({ id: "pending-1", client_key: "ck2", pending: true, content: "ping" })];
+    const fresh = [msg({ id: "srv-2", content: "ping" })];
+    const out = reconcileWindow(cached, fresh);
+    expect(out).toHaveLength(1);
+    expect(out[0].id).toBe("srv-2");
+    expect(out[0].client_key).toBe("ck2");
+  });
+
+  it("keeps a pending bubble the server has not answered for yet", () => {
+    const cached = [msg({ id: "pending-3", client_key: "ck3", pending: true, content: "later" })];
+    const fresh = [msg({ id: "srv-0", content: "earlier", created_at: "2026-01-01T10:00:00Z" })];
+    const out = reconcileWindow(cached, fresh);
+    expect(out.map((item) => item.id)).toEqual(["srv-0", "pending-3"]);
+  });
+
+  it("keeps history pages above the refreshed window", () => {
+    const cached = [
+      msg({ id: "old", content: "old", created_at: "2026-01-01T09:00:00Z" }),
+      msg({ id: "srv-0", content: "new", created_at: "2026-01-01T10:00:00Z" })
+    ];
+    const fresh = [msg({ id: "srv-0", content: "new", created_at: "2026-01-01T10:00:00Z" })];
+    expect(reconcileWindow(cached, fresh).map((item) => item.id)).toEqual(["old", "srv-0"]);
   });
 });

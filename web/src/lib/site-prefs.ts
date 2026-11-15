@@ -8,6 +8,7 @@
  */
 export type ChatAccent = "violet" | "blue" | "teal" | "green" | "rose" | "orange" | "purple";
 export type ChatWallpaper =
+  | "graphite"
   | "aurora"
   | "dusk"
   | "forest"
@@ -28,7 +29,7 @@ export type SitePrefs = {
 export const DEFAULT_PREFS: SitePrefs = {
   theme: "dark",
   chatAccent: "violet",
-  chatWallpaper: "aurora",
+  chatWallpaper: "graphite",
   chatPattern: true
 };
 
@@ -54,6 +55,11 @@ export const CHAT_WALLPAPERS: {
   preview: string;
   premium?: boolean;
 }[] = [
+  {
+    value: "graphite",
+    label: "Graphite",
+    preview: "radial-gradient(120% 80% at 85% 0%,#221b3a 0%,transparent 55%),radial-gradient(90% 70% at 0% 100%,#10232b 0%,transparent 60%),#0c0c10"
+  },
   {
     value: "aurora",
     label: "Aurora",

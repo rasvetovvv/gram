@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   Sparkles,
   Users
-} from "lucide-react";
+} from "@/components/icons";
 import Link from "next/link";
 
 import { FEATURE_GROUPS } from "@/components/public/features-data";

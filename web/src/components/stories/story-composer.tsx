@@ -2,7 +2,7 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Clock, ImagePlus, Loader2, Pin, X } from "lucide-react";
+import { Clock, ImagePlus, Loader2, Pin, X } from "@/components/icons";
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useToast } from "../ui/toast";

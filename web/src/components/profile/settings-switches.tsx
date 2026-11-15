@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Crown, Eye, Lock, Smile } from "lucide-react";
+import { Crown, Eye, Lock, Smile } from "@/components/icons";
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/api";
@@ -200,6 +200,13 @@ export function PrivacySettings() {
             checked={settings.accept_gifts}
             disabled={update.isPending}
             onChange={(next) => update.mutate({ accept_gifts: next })}
+          />
+          <Toggle
+            label="Show balance on profile"
+            hint="Off — visitors no longer see your Stars balance card. You always see your own."
+            checked={settings.show_balance ?? true}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ show_balance: next })}
           />
           <p className="m-0 flex items-start gap-2 rounded-[14px] bg-white/[0.04] p-3 text-[0.8rem] leading-5 text-[var(--muted)]">
             <Lock size={14} className="mt-0.5 flex-none" />

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Copy, Link2, Lock, RefreshCw, Users } from "lucide-react";
+import { Copy, Link2, Lock, RefreshCw, Users } from "@/components/icons";
 import { api } from "@/lib/api";
 import type { Chat } from "@/lib/types";
 import { useToast } from "../ui/toast";

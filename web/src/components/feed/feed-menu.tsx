@@ -16,7 +16,7 @@ import {
   Star,
   Users,
   UsersRound
-} from "lucide-react";
+} from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";

@@ -1,7 +1,7 @@
 "use client";
 
 import * as Popover from "@radix-ui/react-popover";
-import { Smile } from "lucide-react";
+import { Smile } from "@/components/icons";
 import { memo, useState } from "react";
 
 /**

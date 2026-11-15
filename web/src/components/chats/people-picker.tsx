@@ -2,11 +2,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowLeft, Check, Search, X } from "lucide-react";
+import { ArrowLeft, Check, Search, X } from "@/components/icons";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import type { User } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { UserAvatar } from "../user-avatar";
 import { PremiumMark } from "../premium-mark";
 import { AdminMark } from "../admin-mark";
@@ -245,7 +245,7 @@ function PickerBody({
                 <span className="flex items-center gap-1.5">
                   <span
                     className="truncate text-[15px]"
-                    style={{ color: nameColor(user.profile_color) }}
+                    style={nickStyle(user)}
                   >
                     {user.display_name}
                   </span>

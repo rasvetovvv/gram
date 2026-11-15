@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AtSign, Hash, Sparkles, Star, X } from "lucide-react";
+import { AtSign, Hash, Sparkles, Star, X } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { socialApi } from "@/lib/social-api";

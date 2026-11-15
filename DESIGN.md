@@ -37,37 +37,37 @@ colors:
   dock-glass: "rgba(19, 19, 23, 0.94)"
 typography:
   display:
-    fontFamily: '"Onest Variable", "Segoe UI", sans-serif'
+    fontFamily: '"Rubik Variable", "Segoe UI", sans-serif'
     fontSize: "clamp(2.7rem, 5.1vw, 4.8rem)"
     fontWeight: 770
     lineHeight: 0.98
     letterSpacing: "-0.04em"
   headline:
-    fontFamily: '"Onest Variable", "Segoe UI", sans-serif'
+    fontFamily: '"Rubik Variable", "Segoe UI", sans-serif'
     fontSize: "clamp(1.65rem, 5vw, 2.35rem)"
     fontWeight: 810
     lineHeight: 1.04
     letterSpacing: "-0.035em"
   title:
-    fontFamily: '"Onest Variable", "Segoe UI", sans-serif'
+    fontFamily: '"Rubik Variable", "Segoe UI", sans-serif'
     fontSize: "1.05rem"
     fontWeight: 700
     lineHeight: 1.25
     letterSpacing: "-0.03em"
   body:
-    fontFamily: '"Onest Variable", "Segoe UI", sans-serif'
+    fontFamily: '"Rubik Variable", "Segoe UI", sans-serif'
     fontSize: "0.98rem"
     fontWeight: 480
     lineHeight: 1.62
     letterSpacing: "normal"
   label:
-    fontFamily: '"Onest Variable", "Segoe UI", sans-serif'
+    fontFamily: '"Rubik Variable", "Segoe UI", sans-serif'
     fontSize: "0.78rem"
     fontWeight: 700
     lineHeight: 1.45
     letterSpacing: "normal"
   action:
-    fontFamily: '"Onest Variable", "Segoe UI", sans-serif'
+    fontFamily: '"Rubik Variable", "Segoe UI", sans-serif'
     fontSize: "1rem"
     fontWeight: 730
     lineHeight: 1
@@ -223,9 +223,9 @@ components:
 
 ## Typography
 
-**Display Font:** Onest Variable с fallback Segoe UI и sans-serif.  
-**Body Font:** Onest Variable с тем же fallback.  
-**Label/Mono Font:** отдельного семейства нет; коды, номера выпусков и суммы также набираются Onest.
+**Display Font:** Rubik Variable с fallback system-ui и Segoe UI.  
+**Body Font:** Rubik Variable с тем же fallback.  
+**Label/Mono Font:** отдельного семейства нет; коды, номера выпусков и суммы набираются Rubik с `tabular-nums` (`.tabular`).
 
 **Character.** Onest даёт крупным заголовкам компактную современную массу, не ломая кириллицу и плотные служебные подписи. Весь продукт говорит одним типографическим голосом; `.display-font` намеренно указывает на то же семейство.
 
@@ -240,7 +240,11 @@ components:
 
 Рабочий диапазон весов: 480 для основного текста, 550–650 для вторичного UI, 680–730 для controls, 760–830 для имён, wordmark и headline. У крупных заголовков трекинг сжат до −0.03…−0.04em; body и labels остаются с normal tracking. Uppercase зарезервирован для короткого wordmark/канального ярлыка и компактных badges, но не для длинных действий или сообщений.
 
-**The One-Family Rule.** Не вводить второй display-шрифт: текущая сборка импортирует и использует только Onest Variable.
+**The One-Family Rule.** Интерфейс говорит одним семейством — Rubik Variable. Единственное исключение — шрифты имени (Premium): Literata, Comfortaa, Pixelify Sans, Unbounded, Caveat, Stalinist One и Rubik Wet Paint, все OFL, self-hosted через fontsource и загружаемые только когда имя на экране ими набрано. Они применяются только к display name (через `nickStyle` в `lib/profile-color.ts`) и никогда — к chrome, кнопкам или тексту постов.
+
+**Name Style.** Имя несёт цвет схемы, шрифт (`name_font`) и эффект (`name_effect`: none / glow / shimmer). Glow — двойной мягкий text-shadow в цвете схемы; shimmer — блик, проходящий по заливке имени раз в ~4 секунды и выключаемый `prefers-reduced-motion`. Стиль едет вместе с compact user, поэтому имя выглядит одинаково в ленте, чатах, комментариях и шапке профиля.
+
+**Icons.** Phosphor через адаптер `components/icons.tsx`: в покое — regular-контур, включённое состояние (лайк, закладка, активный пункт навигации) — fill того же глифа; 14px и меньше — bold. Unicode/emoji не заменяют иконки.
 
 **The Readable Density Rule.** Чем меньше кегль, тем короче строка и яснее роль: метаданные не заменяют body, а body не растягивается шире 72ch.
 

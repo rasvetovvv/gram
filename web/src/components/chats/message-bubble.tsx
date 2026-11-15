@@ -2,11 +2,11 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
-import { Check, CheckCheck, Clock, CornerUpRight, Gift, Pin, Sparkles } from "lucide-react";
+import { Check, CheckCheck, Clock, CornerUpRight, Gift, Pin, Sparkles } from "@/components/icons";
 import Link from "next/link";
 import { memo } from "react";
 import { api } from "@/lib/api";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import type { GiftSummary, Message, User } from "@/lib/types";
 import { AdminMark } from "../admin-mark";
 import { GiftDetailTrigger, type RichGift } from "../gifts/gift-gallery";
@@ -21,7 +21,10 @@ import {
   MessageContextMenu,
   useMessageActions,
 } from "./message-actions";
+import { DiceCube } from "./dice-cube";
+import { GiftActionCard, GiftOfferCard } from "./gift-action-cards";
 import { MessageFile, MessageMedia } from "./message-attachments";
+import { VoiceMessage } from "./voice";
 import { MessageText } from "./message-text";
 import { ReactionChips, useReaction } from "./message-reactions";
 
@@ -192,7 +195,7 @@ function SenderLine({ author }: { author: User }) {
         href={`/u/${author.username}`}
         onClick={(event) => event.stopPropagation()}
         className="min-w-0 truncate text-[13px] font-bold leading-4 hover:underline"
-        style={{ color: nameColor(author.profile_color) }}
+        style={nickStyle(author)}
       >
         {author.display_name}
       </Link>
@@ -232,6 +235,8 @@ function MessageBubbleRow({
   showSender = false,
   showAvatar = false,
   showGutter = false,
+  runStart = true,
+  runEnd = true,
 }: {
   message: Message;
   chatId: string;
@@ -257,6 +262,10 @@ function MessageBubbleRow({
    * person's own messages did not line up with each other.
    */
   showGutter?: boolean;
+  /** First bubble of a sender's run: keeps its full top corner on the sender's side. */
+  runStart?: boolean;
+  /** Last bubble of a run: carries the tail. */
+  runEnd?: boolean;
 }) {
   const actions = useMessageActions({
     message,
@@ -294,12 +303,90 @@ function MessageBubbleRow({
     );
   }
 
+  // A gift, and an offer for one, are events in the conversation rather than somebody's words:
+  // they sit in the middle of the thread the way the reference draws them, with the time below.
+  // A forwarded gift and a group drop keep their bubble — the first quotes someone, the second
+  // carries a claim button that belongs to whoever posted it.
+  const giftEvent =
+    Boolean(message.gift_offer) ||
+    Boolean(message.gift && !message.gift_claimable && !message.gift_claimed_by && !message.forwarded_from);
+  if (giftEvent && message.gift) {
+    return (
+      <motion.div
+        {...motionProps}
+        id={`message-${message.id}`}
+        onClick={selectable && onToggleSelect ? () => onToggleSelect(message.id) : undefined}
+        className={`flex justify-center px-0.5 py-2 ${selectable ? "cursor-pointer rounded-[12px]" : ""} ${
+          selected ? "bg-[var(--primary)]/12" : ""
+        }`}
+      >
+        <div className="flex max-w-full flex-col items-center">
+          <MessageContextMenu
+            actions={actions}
+            onReact={(emoji) => reaction.mutate(emoji)}
+            disabled={selectable || Boolean(message.pending)}
+          >
+            <div className="max-w-full">
+              {message.gift_offer ? (
+                <GiftOfferCard message={message} chatId={chatId} />
+              ) : (
+                <GiftActionCard message={message} />
+              )}
+            </div>
+          </MessageContextMenu>
+          <span className="gift-action-time">
+            {time}
+            {message.is_mine ? (
+              message.read ? <CheckCheck size={12} aria-label="Read" /> : <Check size={12} aria-label="Sent" />
+            ) : null}
+          </span>
+          {message.reactions?.length ? <ReactionChips message={message} chatId={chatId} /> : null}
+        </div>
+      </motion.div>
+    );
+  }
+
+  // A die is a thing on the table, not a line of text: no bubble, just the cube on its sender's
+  // side with the time under it.
+  if (message.dice_value) {
+    return (
+      <motion.div
+        {...motionProps}
+        id={`message-${message.id}`}
+        onClick={selectable && onToggleSelect ? () => onToggleSelect(message.id) : undefined}
+        className={`flex px-0.5 py-1.5 ${message.is_mine ? "justify-end" : "justify-start"} ${
+          selectable ? "cursor-pointer rounded-[12px]" : ""
+        } ${selected ? "bg-[var(--primary)]/12" : ""}`}
+      >
+        <div className={`flex flex-col gap-1 ${message.is_mine ? "items-end" : "items-start"}`}>
+          {showSender ? <SenderLine author={message.sender} /> : null}
+          <MessageContextMenu
+            actions={actions}
+            onReact={(emoji) => reaction.mutate(emoji)}
+            disabled={selectable || Boolean(message.pending)}
+          >
+            <div className="px-2 pt-2">
+              <DiceCube value={message.dice_value} createdAt={message.created_at} />
+            </div>
+          </MessageContextMenu>
+          <span className="gift-action-time">
+            {time}
+            {message.is_mine ? (
+              message.read ? <CheckCheck size={12} aria-label="Read" /> : <Check size={12} aria-label="Sent" />
+            ) : null}
+          </span>
+          {message.reactions?.length ? <ReactionChips message={message} chatId={chatId} /> : null}
+        </div>
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div
       {...motionProps}
       id={`message-${message.id}`}
       onClick={selectable && onToggleSelect ? () => onToggleSelect(message.id) : undefined}
-      className={`flex items-center gap-2 px-0.5 py-[3px] ${
+      className={`flex items-center gap-2 px-0.5 ${runEnd ? "pb-[5px]" : "pb-[1px]"} pt-[1px] ${
         message.is_mine ? "justify-end" : "justify-start"
       } ${selectable ? "cursor-pointer rounded-[12px]" : ""} ${
         selected ? "bg-[var(--primary)]/12" : ""
@@ -339,7 +426,7 @@ function MessageBubbleRow({
         </span>
       ) : null}
       <div
-        className={`flex max-w-[86%] min-w-0 flex-col ${message.is_mine ? "items-end" : "items-start"}`}
+        className={`flex min-w-0 max-w-[min(86%,560px)] flex-col ${message.is_mine ? "items-end" : "items-start"}`}
       >
         <div
           className={`group flex min-w-0 max-w-full items-center gap-1 ${message.is_mine ? "flex-row" : "flex-row-reverse"}`}
@@ -359,11 +446,14 @@ function MessageBubbleRow({
             disabled={selectable || Boolean(message.pending)}
           >
             <div
-              className={`min-w-0 max-w-full rounded-[15px] px-2 pb-[5px] pt-1 text-[16px] leading-6 ${
+              className={`msg-bubble min-w-0 max-w-full px-[11px] pb-[6px] pt-[6px] text-[16px] leading-[1.35] ${
                 message.is_mine
-                  ? "rounded-br-[5px] rounded-tr-[5px] bg-[var(--bubble-out)] text-white"
-                  : "rounded-bl-[5px] rounded-tl-[5px] bg-[var(--bubble-in)] text-[var(--ink)]"
+                  ? "bg-[var(--bubble-out)] text-white"
+                  : "bg-[var(--bubble-in)] text-[var(--ink)]"
               }`}
+              data-mine={message.is_mine ? "true" : "false"}
+              data-run-start={runStart ? "true" : "false"}
+              data-tail={runEnd ? "true" : "false"}
             >
               {showSender ? <SenderLine author={message.sender} /> : null}
               {message.forwarded_from ? (
@@ -386,7 +476,14 @@ function MessageBubbleRow({
                   </span>
                 </span>
               ) : null}
-              {message.media_url ? (
+              {message.media_url && message.media_kind === "voice" ? (
+                <VoiceMessage
+                  url={message.media_url}
+                  durationMs={message.voice_duration_ms}
+                  peaks={message.voice_peaks}
+                  mine={message.is_mine}
+                />
+              ) : message.media_url ? (
                 <MessageMedia
                   url={message.media_url}
                   kind={message.media_kind === "video" ? "video" : "image"}

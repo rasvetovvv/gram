@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { BookOpen } from "lucide-react";
+import { BookOpen } from "@/components/icons";
 import Link from "next/link";
 
 import { GLOSSARY_TERMS } from "@/components/public/glossary-data";

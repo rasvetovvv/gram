@@ -21,6 +21,38 @@ from app.models import GiftRarity, NotificationKind, UsernameStatus
 
 MIN_USERNAME_LENGTH = 3
 MAX_USERNAME_LENGTH = 32
+# The display-name faces and effects the web client ships. A closed set, so a stored value can
+# never name a font the client cannot draw.
+NameFont = Literal[
+    "default", "literata", "comfortaa", "pixel", "unbounded", "caveat", "stalinist", "wetpaint"
+]
+NameEffect = Literal["none", "glow", "shimmer", "flow", "rainbow", "gold", "neon"]
+# The profile's own decorations, as the reference offers them: a live background behind the page
+# and a trail that follows a visitor's pointer. Closed sets for the same reason as the faces.
+ProfileEffect = Literal[
+    "none",
+    "snow",
+    "rain",
+    "stars",
+    "fireflies",
+    "embers",
+    "sakura",
+    "hearts",
+    "confetti",
+    "bubbles",
+    "aurora",
+]
+ProfileTrail = Literal["none", "petals", "hearts", "sparks", "confetti", "snow", "bubbles", "stars"]
+ProfileLayout = Literal["classic", "centered", "telegram", "discord", "steam"]
+ProfileIcons = Literal["color", "accent", "tinted", "outline", "mono", "plain"]
+ProfileTint = Literal["none", "strip", "card"]
+LevelColor = Literal[
+    "violet", "white", "red", "orange", "yellow", "green", "teal", "blue", "pink", "gray", "gold"
+]
+AvatarRing = Literal["none", "spin", "rainbow", "gold", "neon", "double", "dashed"]
+CardFrame = Literal["none", "baguette", "vine", "frost", "circuit", "pixel", "neon"]
+CardPattern = Literal["none", "grid", "dots", "flow", "aurora"]
+NamePlate = Literal["none", "line", "plate", "engraved"]
 Username = Annotated[
     str,
     Field(
@@ -90,6 +122,10 @@ class UserCompact(ApiModel):
     verification_tier: str | None = None
     is_online: bool
     profile_color: str = "default"
+    # Name lettering and effect travel with the colour, so a styled name reads the same in a
+    # feed row, a chat list and the profile header.
+    name_font: str = "default"
+    name_effect: str = "none"
     # Premium travels with the compact user so the mark can sit beside a name in a feed or
     # a chat, not only on a profile. Populated from one batched lookup per list.
     is_premium: bool = False
@@ -210,6 +246,25 @@ class UserProfile(UserCompact):
     featured_community_slugs: list[str] = Field(default_factory=list)
     role_title: str | None = None
     streak_days: int = 0
+    # Rating (app/rating.py). Everyone sees the level and how far into it the account is; only the
+    # owner sees the points behind them, which would otherwise publish what somebody spends.
+    rating_level: int = 0
+    rating_progress: float = 0.0
+    rating_points: int | None = None
+    rating_next_level_at: int | None = None
+    # The page's live background and the pointer trail visitors leave on it (Premium).
+    profile_effect: str = "none"
+    profile_trail: str = "none"
+    # How many people opened this profile in the last 30 days; only its owner is told.
+    profile_views: int | None = None
+    profile_layout: str = "classic"
+    profile_icons: str = "color"
+    profile_tint: str = "none"
+    level_color: str = "violet"
+    avatar_ring: str = "none"
+    card_frame: str = "none"
+    card_pattern: str = "none"
+    name_plate: str = "none"
     last_seen_at: datetime | None = None
     # Presence the viewer is allowed to know about: hidden by the owner's own setting, in which
     # case the client says "recently" rather than inventing a time.
@@ -243,6 +298,8 @@ class UserSettingsOut(ApiModel):
     # Whether anybody may hand this account a collectible handle, or a gift, without being asked.
     accept_usernames: bool = True
     accept_gifts: bool = True
+    # Whether visitors see the Stars balance on the profile; the owner always does.
+    show_balance: bool = True
     status_emoji: str | None = None
     status_text: str | None = None
     notify_likes: bool = True
@@ -259,6 +316,7 @@ class UserSettingsUpdate(BaseModel):
     who_can_message: Literal["everyone", "following", "nobody"] | None = None
     accept_usernames: bool | None = None
     accept_gifts: bool | None = None
+    show_balance: bool | None = None
     status_emoji: Annotated[str | None, Field(max_length=8)] = None
     status_text: Annotated[str | None, Field(max_length=40)] = None
     notify_likes: bool | None = None
@@ -358,6 +416,18 @@ class ProfileUpdate(BaseModel):
     featured_community_slug: CommunitySlug | None = None
     role_title: Annotated[str | None, Field(max_length=100)] = None
     profile_color: Annotated[str | None, Field(max_length=24, pattern=r"^[a-z_]+$")] = None
+    name_font: NameFont | None = None
+    name_effect: NameEffect | None = None
+    profile_effect: ProfileEffect | None = None
+    profile_trail: ProfileTrail | None = None
+    profile_layout: ProfileLayout | None = None
+    profile_icons: ProfileIcons | None = None
+    profile_tint: ProfileTint | None = None
+    level_color: LevelColor | None = None
+    avatar_ring: AvatarRing | None = None
+    card_frame: CardFrame | None = None
+    card_pattern: CardPattern | None = None
+    name_plate: NamePlate | None = None
     streak_days: Annotated[int | None, Field(ge=0, le=100_000)] = None
 
     @field_validator("username")
@@ -898,6 +968,15 @@ class MessageReactionOut(ApiModel):
     users: list[UserCompact]
 
 
+class MessageGiftOffer(ApiModel):
+    """The offer a chat card stands for, as it is now — the card follows its answer."""
+
+    id: uuid.UUID
+    amount_stars: int
+    status: str
+    resolved_at: datetime | None = None
+
+
 class ChatMessage(ApiModel):
     id: uuid.UUID
     chat_id: uuid.UUID
@@ -907,7 +986,7 @@ class ChatMessage(ApiModel):
     # An attached image; the text beside it reads as its caption.
     media_url: str | None = None
     # Whether that attachment is a picture or a clip. Absent reads as a picture.
-    media_kind: Literal["image", "video"] | None = None
+    media_kind: Literal["image", "video", "voice"] | None = None
     # An attached document, described before it is downloaded.
     file_url: str | None = None
     file_name: str | None = None
@@ -928,6 +1007,13 @@ class ChatMessage(ApiModel):
     # A gift dropped into a group waits for the first member who presses the button.
     gift_claimable: bool = False
     gift_claimed_by: UserCompact | None = None
+    # An offer to buy the gift above, with the state that decides which buttons it shows.
+    gift_offer: MessageGiftOffer | None = None
+    # A thrown die and the face it landed on (1..6), drawn as a die rather than as text.
+    dice_value: int | None = None
+    # A voice message's length and waveform (0..31 per bar).
+    voice_duration_ms: int | None = None
+    voice_peaks: list[int] = Field(default_factory=list)
     # Set on a forwarded copy, so the bubble can name where the text came from.
     forwarded_from: UserCompact | None = None
 
@@ -1771,6 +1857,10 @@ class GiftModelOut(ApiModel):
 class GiftVariantOut(ApiModel):
     name: str
     rarity_percent: float
+    # A backdrop's own colours, so the upgrade preview can paint each candidate it cycles through.
+    center: str | None = None
+    edge: str | None = None
+    pattern_color: str | None = None
 
 
 class GiftMarketOut(ApiModel):
@@ -2080,6 +2170,52 @@ class ProfileShowcaseUpdate(BaseModel):
 
 class GiftOfferCreate(BaseModel):
     amount_stars: Annotated[int, Field(ge=1, le=1_000_000)]
+
+
+class GiftCraftCreate(BaseModel):
+    """
+    One to four of my gifts put on the anvil to make a collectible of `target` (a design slug;
+    the first gift's own design when left out).
+    """
+
+    gift_ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=4)]
+    target: Annotated[str | None, Field(max_length=80)] = None
+
+
+class GiftCraftOut(ApiModel):
+    """What the anvil gave: a new collectible on success, nothing but ashes on failure."""
+
+    success: bool
+    chance: int
+    gift: GiftOut | None = None
+    burned: list[uuid.UUID]
+    spent_stars: int = 0
+
+
+class ProfileViewerOut(ApiModel):
+    """One visitor of my profile. `user` is None when they keep their presence hidden."""
+
+    user: UserCompact | None = None
+    viewed_at: datetime
+    visits: int
+
+
+class ForbesEntry(ApiModel):
+    """One line of the wealth ranking: Stars in the wallet plus what the collection is worth."""
+
+    rank: int
+    user: UserCompact
+    stars: int
+    gifts_value: int
+    gifts_count: int
+    total: int
+    title: str
+    top_gifts: list[GiftCompact] = Field(default_factory=list)
+
+
+class ForbesOut(ApiModel):
+    total_top: int
+    entries: list[ForbesEntry]
 
 
 class GiftOfferOut(ApiModel):

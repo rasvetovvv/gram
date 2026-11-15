@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Star } from "lucide-react";
+import { Star } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { Post } from "@/lib/types";

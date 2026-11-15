@@ -16,7 +16,7 @@ import {
   UserRound,
   Users,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,10 +27,15 @@ import { API_URL, api } from "@/lib/api";
 import { isVideoUrl } from "@/lib/utils";
 import { AccountSwitcher, MAX_DEVICE_ACCOUNTS } from "../auth/account-switcher";
 import { useLogout } from "../auth/use-logout";
-import { PROFILE_THEMES } from "@/lib/profile-color";
+import { NAME_EFFECTS, NAME_FONTS, PROFILE_THEMES, nameFace, nickStyle } from "@/lib/profile-color";
+import { useLocale } from "@/lib/i18n";
 import { BottomSheet } from "../ui/bottom-sheet";
 import { UserAvatar } from "../user-avatar";
 import { NotificationSettings, PrivacySettings, StatusSettings } from "./settings-switches";
+import { AmbientEffect, CursorTrail, PROFILE_EFFECTS, PROFILE_TRAILS } from "./profile-effects";
+import { AVATAR_RINGS, CARD_FRAMES, CARD_PATTERNS, LEVEL_COLORS, NAME_PLATES, PROFILE_ICON_STYLES, PROFILE_LAYOUTS, PROFILE_TINTS, levelColor } from "@/lib/profile-looks";
+import { Gift as GiftGlyph, Globe, MapPin } from "@/components/icons";
+import { profileTheme } from "@/lib/profile-color";
 
 const TABS = [
   { value: "account", label: "Account", icon: UserRound },
@@ -60,6 +65,18 @@ const schema = z.object({
   role_title: z.string().trim().max(100, "No more than 100 characters"),
   interests: z.string().max(240, "That list is too long"),
   profile_color: z.string(),
+  name_font: z.string(),
+  name_effect: z.string(),
+  profile_effect: z.string(),
+  profile_trail: z.string(),
+  profile_layout: z.string(),
+  profile_icons: z.string(),
+  profile_tint: z.string(),
+  level_color: z.string(),
+  avatar_ring: z.string(),
+  card_frame: z.string(),
+  card_pattern: z.string(),
+  name_plate: z.string(),
   website_url: z.string().trim().max(500, "That link is too long"),
   birthday: z.string().max(10),
   github_url: z.string().trim().max(500, "That link is too long"),
@@ -205,6 +222,18 @@ export function ProfileEditSheet({
       role_title: "",
       interests: "",
       profile_color: "default",
+      name_font: "default",
+      name_effect: "none",
+      profile_effect: "none",
+      profile_trail: "none",
+      profile_layout: "classic",
+      profile_icons: "color",
+      profile_tint: "none",
+      level_color: "violet",
+      avatar_ring: "none",
+      card_frame: "none",
+      card_pattern: "none",
+      name_plate: "none",
       website_url: "",
       birthday: "",
       github_url: "",
@@ -248,6 +277,18 @@ export function ProfileEditSheet({
       role_title: profile.role_title ?? "",
       interests: (profile.interests ?? []).join(", "),
       profile_color: profile.profile_color ?? "default",
+      name_font: profile.name_font ?? "default",
+      name_effect: profile.name_effect ?? "none",
+      profile_effect: profile.profile_effect ?? "none",
+      profile_trail: profile.profile_trail ?? "none",
+      profile_layout: profile.profile_layout ?? "classic",
+      profile_icons: profile.profile_icons ?? "color",
+      profile_tint: profile.profile_tint ?? "none",
+      level_color: profile.level_color ?? "violet",
+      avatar_ring: profile.avatar_ring ?? "none",
+      card_frame: profile.card_frame ?? "none",
+      card_pattern: profile.card_pattern ?? "none",
+      name_plate: profile.name_plate ?? "none",
       website_url: profile.website_url ?? "",
       birthday: profile.birthday ?? "",
       github_url: profile.github_url ?? "",
@@ -275,6 +316,18 @@ export function ProfileEditSheet({
         location: values.location || null,
         role_title: values.role_title || null,
         profile_color: values.profile_color,
+        name_font: values.name_font,
+        name_effect: values.name_effect,
+        profile_effect: values.profile_effect,
+        profile_trail: values.profile_trail,
+        profile_layout: values.profile_layout,
+        profile_icons: values.profile_icons,
+        profile_tint: values.profile_tint,
+        level_color: values.level_color,
+        avatar_ring: values.avatar_ring,
+        card_frame: values.card_frame,
+        card_pattern: values.card_pattern,
+        name_plate: values.name_plate,
         interests: values.interests
           .split(",")
           .map((item) => item.trim())
@@ -335,6 +388,19 @@ export function ProfileEditSheet({
   });
 
   const color = useWatch({ control: form.control, name: "profile_color" });
+  const face = useWatch({ control: form.control, name: "name_font" });
+  const effect = useWatch({ control: form.control, name: "name_effect" });
+  const backdrop = useWatch({ control: form.control, name: "profile_effect" });
+  const trail = useWatch({ control: form.control, name: "profile_trail" });
+  const layout = useWatch({ control: form.control, name: "profile_layout" });
+  const icons = useWatch({ control: form.control, name: "profile_icons" });
+  const tint = useWatch({ control: form.control, name: "profile_tint" });
+  const level = useWatch({ control: form.control, name: "level_color" });
+  const ring = useWatch({ control: form.control, name: "avatar_ring" });
+  const frame = useWatch({ control: form.control, name: "card_frame" });
+  const pattern = useWatch({ control: form.control, name: "card_pattern" });
+  const plate = useWatch({ control: form.control, name: "name_plate" });
+  const previewName = useWatch({ control: form.control, name: "display_name" });
   // What Premium unlocks on this sheet: a name colour, and twice the description.
   const premium = Boolean(me.data?.is_premium);
   const error = save.error?.message || upload.error?.message;
@@ -649,6 +715,36 @@ export function ProfileEditSheet({
                       </button>
                     ))}
                   </div>
+                  {/* The card itself, as the reference's "profile view": the layout, the icon
+                      tiles, a tint behind it, the level shield and the avatar ring. */}
+                  <ProfileLookPicker
+                    color={color}
+                    avatarUrl={profile?.avatar_url ?? null}
+                    name={previewName || profile?.display_name || "GRAM"}
+                    premium={premium}
+                    value={{ layout, icons, tint, level, ring, frame, pattern, plate }}
+                    onChange={(field, slug) => form.setValue(field, slug, { shouldDirty: true })}
+                  />
+                  {/* Name style: the lettering and the light of the name, previewed live on the
+                      name itself so the choice is made by looking, not by reading labels. */}
+                  <NameStylePicker
+                    name={previewName || profile?.display_name || "GRAM"}
+                    color={color}
+                    face={face}
+                    effect={effect}
+                    premium={premium}
+                    onFace={(slug) => form.setValue("name_font", slug, { shouldDirty: true })}
+                    onEffect={(slug) => form.setValue("name_effect", slug, { shouldDirty: true })}
+                  />
+                  {/* The page's own weather and the trail a visitor leaves on it: each tile plays
+                      its effect, and the chosen trail follows the pointer right here. */}
+                  <ProfileEffectsPicker
+                    effect={backdrop}
+                    trail={trail}
+                    premium={premium}
+                    onEffect={(slug) => form.setValue("profile_effect", slug, { shouldDirty: true })}
+                    onTrail={(slug) => form.setValue("profile_trail", slug, { shouldDirty: true })}
+                  />
                   <Field
                     label="Communities on your profile"
                     hint="Up to three of your own communities — as cards under the header. You can’t add others’."
@@ -1004,5 +1100,517 @@ function DangerZone() {
         </button>
       )}
     </div>
+  );
+}
+
+
+function NameStylePicker({
+  name,
+  color,
+  face,
+  effect,
+  premium,
+  onFace,
+  onEffect
+}: {
+  name: string;
+  color: string;
+  face: string;
+  effect: string;
+  premium: boolean;
+  onFace: (slug: string) => void;
+  onEffect: (slug: string) => void;
+}) {
+  const { t } = useLocale();
+  const styled = { profile_color: color, name_font: face, name_effect: effect };
+  return (
+    <section className="grid gap-3" aria-label={t("Name style")}>
+      <div className="relative grid min-h-[92px] place-items-center overflow-hidden rounded-[20px] bg-[radial-gradient(120%_90%_at_50%_0%,#1b1a26_0%,#0b0b0e_70%)] px-4 shadow-[inset_0_0_0_1px_var(--line)]">
+        <span className="max-w-full truncate text-[1.7rem] font-extrabold leading-tight" style={nickStyle(styled, { gradient: true })}>
+          {name}
+        </span>
+      </div>
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Name font")}</p>
+        <div className="grid grid-cols-4 gap-2">
+          {NAME_FONTS.map((option) => {
+            const selected = face === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                disabled={!premium && option.slug !== "default" && option.slug !== face}
+                onClick={() => onFace(option.slug)}
+                aria-pressed={selected}
+                aria-label={option.label}
+                className="grid min-h-[64px] place-items-center gap-0.5 rounded-[14px] border-0 px-1 pb-1.5 pt-2 transition-[box-shadow,background-color,transform] duration-200 active:scale-95 disabled:opacity-40"
+                style={{
+                  background: selected ? "#16152a" : "#121216",
+                  boxShadow: `inset 0 0 0 ${selected ? 1.5 : 1}px ${selected ? "var(--primary-strong)" : "var(--line)"}`
+                }}
+              >
+                <span className="text-[1.25rem] leading-none text-[var(--ink)]" style={nameFace(option.slug).style}>Aa</span>
+                <span className="max-w-full truncate text-[10.5px] font-semibold text-[var(--muted)]">{option.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Name effect")}</p>
+        <div className="grid grid-cols-4 gap-2" role="radiogroup">
+          {NAME_EFFECTS.map((option) => {
+            const selected = effect === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={!premium && option.slug !== "none" && option.slug !== effect}
+                onClick={() => onEffect(option.slug)}
+                className="grid min-h-[60px] place-items-center gap-0.5 rounded-[14px] border-0 px-1 pb-1.5 pt-2 transition-[box-shadow,background-color,transform] duration-200 active:scale-95 disabled:opacity-40"
+                style={{
+                  background: selected ? "#16152a" : "#121216",
+                  boxShadow: `inset 0 0 0 ${selected ? 1.5 : 1}px ${selected ? "var(--primary-strong)" : "var(--line)"}`
+                }}
+              >
+                <span className="text-[1.15rem] font-extrabold leading-none" style={nickStyle({ profile_color: color, name_font: face, name_effect: option.slug }, { gradient: true })}>Aa</span>
+                <span className="max-w-full truncate text-[10.5px] font-semibold text-[var(--muted)]">{t(option.label)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+
+/**
+ * The profile's live background and pointer trail, chosen by watching them.
+ *
+ * Every background tile runs its own effect at a lighter density, so the choice is made by
+ * looking rather than by reading a label. The trail cannot be shown in a tile (it belongs to
+ * the pointer), so the chosen one simply follows the pointer while the sheet is open.
+ */
+function ProfileEffectsPicker({
+  effect,
+  trail,
+  premium,
+  onEffect,
+  onTrail
+}: {
+  effect: string;
+  trail: string;
+  premium: boolean;
+  onEffect: (slug: string) => void;
+  onTrail: (slug: string) => void;
+}) {
+  const { t } = useLocale();
+  return (
+    <section className="grid gap-4" aria-label={t("Profile effects")}>
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Animated background")}</p>
+        <div className="grid grid-cols-3 gap-2" role="radiogroup">
+          {PROFILE_EFFECTS.map((option) => {
+            const selected = effect === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={!premium && option.slug !== "none" && option.slug !== effect}
+                onClick={() => onEffect(option.slug)}
+                className="effect-tile border-0"
+                style={{ boxShadow: `inset 0 0 0 ${selected ? 1.5 : 1}px ${selected ? "var(--primary-strong)" : "var(--line)"}` }}
+              >
+                <AmbientEffect kind={option.slug} dense={false} className="effect-preview-layer" />
+                <span className="effect-tile-label">{t(option.label)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Pointer trail for visitors")}</p>
+        <div className="grid grid-cols-4 gap-2" role="radiogroup">
+          {PROFILE_TRAILS.map((option) => {
+            const selected = trail === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={!premium && option.slug !== "none" && option.slug !== trail}
+                onClick={() => onTrail(option.slug)}
+                className="min-h-11 rounded-[14px] border-0 px-1 text-[0.8rem] font-bold transition-[box-shadow,background-color,transform] duration-200 active:scale-95 disabled:opacity-40"
+                style={{
+                  background: selected ? "#16152a" : "#121216",
+                  color: selected ? "var(--ink)" : "var(--muted)",
+                  boxShadow: `inset 0 0 0 ${selected ? 1.5 : 1}px ${selected ? "var(--primary-strong)" : "var(--line)"}`
+                }}
+              >
+                {t(option.label)}
+              </button>
+            );
+          })}
+        </div>
+        {trail !== "none" ? (
+          <p className="mb-0 mt-2 text-[0.78rem] text-[var(--dim)]">{t("Move the pointer: this is what visitors will see.")}</p>
+        ) : null}
+        <CursorTrail kind={trail} />
+      </div>
+    </section>
+  );
+}
+
+
+type LookField =
+  | "profile_layout"
+  | "profile_icons"
+  | "profile_tint"
+  | "level_color"
+  | "avatar_ring"
+  | "card_frame"
+  | "card_pattern"
+  | "name_plate";
+
+/** A wireframe of each layout, drawn in the owner's colours, so a layout is chosen by its shape. */
+function LayoutMini({ slug, from, to }: { slug: string; from: string; to: string }) {
+  const band = `linear-gradient(135deg, ${from}, ${to})`;
+  const avatar = { background: `linear-gradient(160deg, ${from}, ${to})`, boxShadow: "0 0 0 3px #0d0d11" };
+  switch (slug) {
+    case "centered":
+      return (
+        <span className="layout-mini">
+          <i style={{ ...avatar, left: "50%", top: 14, width: 34, height: 34, marginLeft: -17 }} />
+          <i style={{ left: "30%", right: "30%", top: 56, height: 6 }} />
+          {[0, 1, 2].map((n) => <i key={n} style={{ left: `${14 + n * 25}%`, width: "21%", top: 72, height: 16, borderRadius: 5 }} />)}
+          <i style={{ left: "14%", right: "14%", top: 96, height: 4 }} />
+        </span>
+      );
+    case "telegram":
+      return (
+        <span className="layout-mini">
+          <i style={{ left: 0, right: 0, top: 0, height: 84, borderRadius: 0, background: `radial-gradient(70% 60% at 50% 30%, ${from}, ${to} 75%, #0d0d11)` }} />
+          <i style={{ ...avatar, left: "50%", top: 12, width: 32, height: 32, marginLeft: -16, background: "rgba(255,255,255,.85)", boxShadow: "none" }} />
+          <i style={{ left: "32%", right: "32%", top: 50, height: 6, background: "rgba(255,255,255,.85)" }} />
+          {[0, 1, 2].map((n) => <i key={n} style={{ left: `${14 + n * 25}%`, width: "21%", top: 64, height: 14, borderRadius: 5, background: "rgba(255,255,255,.25)" }} />)}
+          <i style={{ left: "14%", right: "14%", top: 96, height: 4 }} />
+        </span>
+      );
+    case "discord":
+      return (
+        <span className="layout-mini">
+          <i style={{ left: 0, right: 0, top: 0, height: 34, borderRadius: 0, background: band }} />
+          <i style={{ ...avatar, left: 12, top: 18, width: 32, height: 32, boxShadow: "0 0 0 4px #0d0d11" }} />
+          <i style={{ left: 12, width: "40%", top: 58, height: 6 }} />
+          <i style={{ left: 12, width: "46%", top: 70, height: 14, borderRadius: 5, background: band }} />
+          <i style={{ left: "56%", width: "16%", top: 70, height: 14, borderRadius: 5 }} />
+          <i style={{ left: "76%", width: "16%", top: 70, height: 14, borderRadius: 5 }} />
+          <i style={{ left: 12, right: 12, top: 90, height: 14, borderRadius: 5, background: "rgba(255,255,255,.08)" }} />
+        </span>
+      );
+    case "steam":
+      return (
+        <span className="layout-mini" style={{ background: "linear-gradient(180deg, #2a475e, #1b2838)" }}>
+          <i style={{ left: 12, top: 14, width: 34, height: 34, borderRadius: 7, background: `linear-gradient(160deg, ${from}, ${to})` }} />
+          <i style={{ left: 54, right: 16, top: 20, height: 6, background: "rgba(255,255,255,.75)" }} />
+          <i style={{ left: 54, width: "30%", top: 32, height: 4 }} />
+          {[0, 1, 2].map((n) => <i key={n} style={{ left: `${8 + n * 29}%`, width: "26%", top: 60, height: 16, borderRadius: 5, background: "rgba(103,193,245,.22)" }} />)}
+          <i style={{ left: 12, right: 12, top: 88, height: 12, borderRadius: 4, background: "rgba(0,0,0,.25)" }} />
+        </span>
+      );
+    default:
+      return (
+        <span className="layout-mini">
+          <i style={{ left: 0, right: 0, top: 0, height: 40, borderRadius: 0, background: "linear-gradient(135deg, #2b3550, #141822)" }} />
+          <i style={{ ...avatar, left: 12, top: 24, width: 32, height: 32 }} />
+          <i style={{ right: 12, width: "24%", top: 46, height: 10, background: "rgba(255,255,255,.75)" }} />
+          <i style={{ left: 12, width: "42%", top: 66, height: 6 }} />
+          <i style={{ left: 12, width: "28%", top: 78, height: 4 }} />
+          <i style={{ left: 12, right: 12, top: 94, height: 4 }} />
+        </span>
+      );
+  }
+}
+
+/**
+ * The profile card's look: layout, icon tiles, tint, level shield and avatar ring.
+ *
+ * Each option is drawn rather than named — a wireframe of the layout, a row of tiles in the
+ * icon style, the shield in its colour, a small avatar inside the ring — and everything beyond
+ * the default is Premium, keeping whatever was chosen before.
+ */
+function ProfileLookPicker({
+  color,
+  avatarUrl,
+  name,
+  premium,
+  value,
+  onChange
+}: {
+  color: string;
+  avatarUrl: string | null;
+  name: string;
+  premium: boolean;
+  value: {
+    layout: string;
+    icons: string;
+    tint: string;
+    level: string;
+    ring: string;
+    frame: string;
+    pattern: string;
+    plate: string;
+  };
+  onChange: (field: LookField, slug: string) => void;
+}) {
+  const { t } = useLocale();
+  const theme = profileTheme(color);
+  const themed = theme.slug !== "default";
+  const from = themed ? theme.from : "#9aa0ff";
+  const to = themed ? theme.to : "#5b4bc9";
+  const vars = {
+    "--theme-from": themed ? theme.from : "#c9c9d6",
+    "--theme-to": themed ? theme.to : "#7c7c8c",
+    "--theme-accent": themed ? theme.accent : "#a3a3b5",
+    "--theme-on": themed ? theme.onAccent : "#111114"
+  } as React.CSSProperties;
+  const locked = (slug: string, plain: string, current: string) => !premium && slug !== plain && slug !== current;
+  const tile = (selected: boolean) => ({
+    background: selected ? "#16152a" : "#121216",
+    boxShadow: `inset 0 0 0 ${selected ? 1.5 : 1}px ${selected ? "var(--primary-strong)" : "var(--line)"}`
+  });
+  const level = levelColor(value.level);
+  return (
+    <section className="grid gap-4" aria-label={t("Profile look")} style={vars}>
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Profile layout")}</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup">
+          {PROFILE_LAYOUTS.map((option) => {
+            const selected = value.layout === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={locked(option.slug, "classic", value.layout)}
+                onClick={() => onChange("profile_layout", option.slug)}
+                className="grid gap-1.5 rounded-[16px] border-0 p-1.5 pb-2 text-left transition-[box-shadow,transform] duration-200 active:scale-[0.97] disabled:opacity-40"
+                style={tile(selected)}
+              >
+                <LayoutMini slug={option.slug} from={from} to={to} />
+                <span className="px-1 text-[12.5px] font-bold text-[var(--ink)]">{t(option.label)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Profile icons")}</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup">
+          {PROFILE_ICON_STYLES.map((option) => {
+            const selected = value.icons === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={locked(option.slug, "color", value.icons)}
+                onClick={() => onChange("profile_icons", option.slug)}
+                className="grid gap-2 rounded-[16px] border-0 p-2.5 text-left transition-[box-shadow,transform] duration-200 active:scale-[0.97] disabled:opacity-40"
+                style={tile(selected)}
+              >
+                <span className="flex gap-1.5" data-icons={option.slug}>
+                  {([
+                    ["#34c771", "linear-gradient(160deg, #5ee08c, #22b35e)", MapPin],
+                    ["#3b9bff", "linear-gradient(160deg, #5ab8ff, #1f7cf0)", Globe],
+                    ["#ffa53a", "linear-gradient(160deg, #ffc35a, #ff8a1f)", GiftGlyph]
+                  ] as const).map(([solid, gradient, Icon]) => (
+                    <span
+                      key={solid}
+                      className="info-tile grid size-[28px] place-items-center rounded-[8px] text-white"
+                      style={{ "--tile": gradient, "--tile-solid": solid } as React.CSSProperties}
+                    >
+                      <Icon size={15} weight="fill" />
+                    </span>
+                  ))}
+                </span>
+                <span className="text-[12px] font-bold text-[var(--ink)]">{t(option.label)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Card background")}</p>
+        <div className="grid grid-cols-3 gap-1 rounded-full bg-[var(--surface)] p-1 shadow-[inset_0_0_0_1px_var(--line)]" role="radiogroup">
+          {PROFILE_TINTS.map((option) => {
+            const selected = value.tint === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={locked(option.slug, "none", value.tint)}
+                onClick={() => onChange("profile_tint", option.slug)}
+                className="min-h-10 rounded-full border-0 text-[0.84rem] font-bold transition-colors duration-200 disabled:opacity-40"
+                style={selected ? { background: "var(--selection-surface, #26232f)", color: "var(--ink)", boxShadow: "inset 0 0 0 1px rgba(143,125,255,.35)" } : { background: "transparent", color: "var(--muted)" }}
+              >
+                {t(option.label)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <p className="mb-2 mt-0 flex items-center gap-2 text-[0.8rem] font-bold text-[var(--muted)]">
+          {t("Level badge colour")}
+          <span
+            className="rating-badge"
+            style={{ "--level-from": level.from, "--level-to": level.to, "--level-ink": level.ink, cursor: "default" } as React.CSSProperties}
+          >
+            7
+          </span>
+        </p>
+        <div className="flex flex-wrap gap-2" role="radiogroup">
+          {LEVEL_COLORS.map((option) => {
+            const selected = value.level === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                aria-label={option.slug}
+                disabled={locked(option.slug, "violet", value.level)}
+                onClick={() => onChange("level_color", option.slug)}
+                className="size-9 rounded-full border-0 transition-transform duration-200 active:scale-90 disabled:opacity-40"
+                style={{
+                  background: `linear-gradient(160deg, ${option.from}, ${option.to})`,
+                  boxShadow: selected ? "0 0 0 2px var(--canvas), 0 0 0 4px var(--primary-strong)" : "inset 0 0 0 1px rgba(255,255,255,.15)"
+                }}
+              />
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Card frame")}</p>
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" role="radiogroup">
+          {CARD_FRAMES.map((option) => {
+            const selected = value.frame === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={locked(option.slug, "none", value.frame)}
+                onClick={() => onChange("card_frame", option.slug)}
+                className="grid gap-2 rounded-[16px] border-0 p-2.5 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
+                style={tile(selected)}
+              >
+                <span className="profile-card frame-mini" data-frame={option.slug} data-pattern="none" />
+                <span className="truncate text-[11.5px] font-bold text-[var(--ink)]">{t(option.label)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Card pattern")}</p>
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5" role="radiogroup">
+          {CARD_PATTERNS.map((option) => {
+            const selected = value.pattern === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={locked(option.slug, "none", value.pattern)}
+                onClick={() => onChange("card_pattern", option.slug)}
+                className="grid gap-2 rounded-[16px] border-0 p-2 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
+                style={tile(selected)}
+              >
+                <span className="profile-card pattern-mini" data-frame="none" data-pattern={option.slug} />
+                <span className="truncate text-[11.5px] font-bold text-[var(--ink)]">{t(option.label)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Name plate")}</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup">
+          {NAME_PLATES.map((option) => {
+            const selected = value.plate === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={locked(option.slug, "none", value.plate)}
+                onClick={() => onChange("name_plate", option.slug)}
+                className="grid min-h-[72px] place-items-center gap-1 rounded-[16px] border-0 p-2 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
+                style={tile(selected)}
+              >
+                <span data-plate={option.slug} className="plate-mini">
+                  <span className="profile-name-row inline-flex">
+                    <span className="text-[15px] font-extrabold">{name.split(" ")[0]}</span>
+                  </span>
+                </span>
+                <span className="truncate text-[11px] font-semibold text-[var(--muted)]">{t(option.label)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Avatar ring")}</p>
+        <div className="grid grid-cols-4 gap-2" role="radiogroup">
+          {AVATAR_RINGS.map((option) => {
+            const selected = value.ring === option.slug;
+            return (
+              <button
+                key={option.slug}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={locked(option.slug, "none", value.ring)}
+                onClick={() => onChange("avatar_ring", option.slug)}
+                className="grid min-h-[84px] place-items-center gap-1 rounded-[16px] border-0 px-1 pb-1.5 pt-2.5 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
+                style={tile(selected)}
+              >
+                <span
+                  className="avatar-halo relative rounded-full p-[3px]"
+                  data-ring={option.slug}
+                  style={{ "--halo": "linear-gradient(160deg, #3a3a44, #141419)", "--halo-glow": "rgba(0,0,0,0)" } as React.CSSProperties}
+                >
+                  <UserAvatar src={avatarUrl} name={name} size={40} ringColor="var(--canvas)" />
+                </span>
+                <span className="max-w-full truncate text-[10.5px] font-semibold text-[var(--muted)]">{t(option.label)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </section>
   );
 }

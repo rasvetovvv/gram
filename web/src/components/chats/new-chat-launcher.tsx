@@ -2,7 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowLeft, Camera, Check, MessageSquarePlus, Pencil, Users } from "lucide-react";
+import { ArrowLeft, Camera, Check, MessageSquarePlus, Pencil, Users } from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
@@ -99,7 +99,7 @@ export function NewChatLauncher() {
         aria-label="New chat"
         aria-expanded={step === "menu"}
         onClick={() => setStep((current) => (current === "menu" ? "closed" : "menu"))}
-        className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-5 z-40 inline-flex size-[52px] items-center justify-center rounded-[26px] text-white shadow-[0_2px_8px_rgba(0,0,0,0.18)] transition active:scale-95 md:bottom-8"
+        className="chat-fab fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-5 z-40 inline-flex size-[52px] items-center justify-center rounded-[26px] text-white shadow-[0_2px_8px_rgba(0,0,0,0.18)] transition active:scale-95 md:bottom-8"
         style={{ background: "var(--chat-accent, var(--primary))" }}
       >
         <Pencil size={22} />
@@ -122,7 +122,7 @@ export function NewChatLauncher() {
               animate={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
               exit={reduceMotion ? undefined : { opacity: 0, y: 8, scale: 0.97 }}
               transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
-              className="fixed bottom-[calc(9rem+env(safe-area-inset-bottom))] right-5 z-40 w-56 origin-bottom-right overflow-hidden rounded-2xl border border-[var(--sheet-line)] bg-[var(--surface-raised)] py-1 shadow-[0_8px_28px_rgba(0,0,0,0.5)] md:bottom-[7.5rem]"
+              className="chat-fab-menu fixed bottom-[calc(9rem+env(safe-area-inset-bottom))] right-5 z-40 w-56 origin-bottom-right overflow-hidden rounded-2xl border border-[var(--sheet-line)] bg-[var(--surface-raised)] py-1 shadow-[0_8px_28px_rgba(0,0,0,0.5)] md:bottom-[7.5rem]"
             >
               {items.map((item) => (
                 <button

@@ -16,7 +16,7 @@ import {
   Pin,
   PinOff,
   Trash2
-} from "lucide-react";
+} from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";

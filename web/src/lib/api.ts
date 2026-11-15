@@ -36,6 +36,9 @@ import type {
   GiftMarketItem,
   GiftModel,
   GiftPurchaseResult,
+  ForbesOut,
+  GiftCraftResult,
+  ProfileViewer,
   GiftOffer,
   GroupInvitePreview,
   GiftProvenanceEvent,
@@ -232,6 +235,11 @@ function errorMessage(body: ApiErrorShape): string {
  * reader's own offset.
  */
 const NAIVE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/;
+
+/** The same clean-up for frames that arrive over a socket rather than through `request`. */
+export function normalizeApiPayload<T>(value: T): T {
+  return normalizePayload(value) as T;
+}
 
 function normalizePayload(value: unknown): unknown {
   if (typeof value === "string" && NAIVE_TIMESTAMP.test(value)) return `${value}Z`;
@@ -734,7 +742,14 @@ export const api = {
    */
   markChatRead: (chatId: string) =>
     request<{ detail: string }>(`/api/chats/${chatId}/read`, { method: "POST" }),
-  messages: (chatId: string) => request<Message[]>(`/api/chats/${chatId}/messages`),
+  /** The newest window, or — with `before` — the page of history just above that message. */
+  messages: (chatId: string, page?: { before?: string; limit?: number }) => {
+    const query = new URLSearchParams();
+    if (page?.before) query.set("before", page.before);
+    if (page?.limit) query.set("limit", String(page.limit));
+    const suffix = query.size ? `?${query}` : "";
+    return request<Message[]>(`/api/chats/${chatId}/messages${suffix}`);
+  },
   sendMessage: (chatId: string, content: string, replyToId?: string | null) =>
     request<Message>(`/api/chats/${chatId}/messages`, {
       method: "POST",
@@ -787,6 +802,18 @@ export const api = {
     request<Message>(`/api/chats/${chatId}/messages/${messageId}/claim-gift`, { method: "POST" }),
 
   starsWallet: () => request<StarWallet>("/api/stars/wallet"),
+  forbes: () => request<ForbesOut>("/api/forbes"),
+  profileViews: () => request<ProfileViewer[]>("/api/users/me/profile-views"),
+  rollDice: (chatId: string) => request<Message>(`/api/chats/${chatId}/dice`, { method: "POST" }),
+  sendVoice: (chatId: string, blob: Blob, durationMs: number, peaks: number[], replyToId?: string | null) => {
+    const body = new FormData();
+    const extension = blob.type.includes("mp4") ? "m4a" : "webm";
+    body.append("file", blob, `voice.${extension}`);
+    body.append("duration_ms", String(Math.min(600_000, Math.max(300, durationMs))));
+    body.append("peaks", peaks.join(","));
+    if (replyToId) body.append("reply_to_id", replyToId);
+    return request<Message>(`/api/chats/${chatId}/voice`, { method: "POST", body });
+  },
   starTransactions: (limit = 100) =>
     request<StarTransaction[]>(`/api/stars/transactions?limit=${encodeURIComponent(limit)}`),
   topUpStars: (amount: number) =>
@@ -997,6 +1024,11 @@ export const api = {
     request<Gift>(`/api/gifts/${id}/pin`, { method: pinned ? "POST" : "DELETE" }),
   gift: (id: string) => request<Gift>(`/api/gifts/${id}`),
   upgradeGift: (id: string) => request<Gift>(`/api/gifts/${id}/upgrade`, { method: "POST" }),
+  craftGifts: (giftIds: string[], target?: string) =>
+    request<GiftCraftResult>("/api/gifts/craft", {
+      method: "POST",
+      body: JSON.stringify({ gift_ids: giftIds, target: target ?? null })
+    }),
   setGiftListing: (id: string, priceStars: number | null) =>
     request<Gift>(`/api/gifts/${id}/listing`, {
       method: "PUT",

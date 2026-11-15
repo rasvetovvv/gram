@@ -90,6 +90,11 @@ function MessageThreadList({
            gutter so the column of bubbles stays straight. */
         const attributed = Boolean(group) && !message.is_mine && !message.service;
         const opening = attributed && opensRun(messages[index - 1], message);
+        /* Every sender's run is shaped as one object: the first bubble keeps its full top corner,
+           the bubbles inside it tuck towards the sender, and the last carries the tail. */
+        const runStart = opensRun(messages[index - 1], message);
+        const next = messages[index + 1];
+        const runEnd = !next || next.service || opensRun(message, next);
         return (
           /* Keyed by the client key when there is one: an optimistic bubble and the server's row
              that replaces it are the same bubble to the reader, and a changing key would unmount
@@ -115,6 +120,8 @@ function MessageThreadList({
               showSender={opening}
               showAvatar={opening}
               showGutter={attributed}
+              runStart={runStart}
+              runEnd={runEnd}
             />
           </Fragment>
         );

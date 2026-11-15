@@ -13,7 +13,7 @@ import {
   Send,
   Star,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import { useEffect, useRef, useMemo, useState } from "react";
 import { socialApi } from "@/lib/social-api";
 import type { StarTransaction } from "@/lib/social-types";

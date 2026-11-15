@@ -11,6 +11,7 @@ import {
   Crown,
   Eye,
   EyeOff,
+  Flame,
   Gem,
   Gift,
   History,
@@ -24,7 +25,7 @@ import {
   Star,
   Tag,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
@@ -40,6 +41,7 @@ import { GiftBackdrop } from "./gift-art";
 import { GiftArtCredit } from "./gift-art-credit";
 import { GiftMarketPanel } from "./gift-market-panel";
 import { GiftPurchaseSheet } from "./gift-purchase-sheet";
+import { GiftCraftSheet, GiftUpgradeCeremony } from "./gift-forge";
 import { GiftUpgrade } from "./gift-upgrade";
 import { OffersPanel } from "./offers-panel";
 
@@ -83,6 +85,7 @@ const labels: Record<GiftType["rarity"], string> = {
 export function GiftGallery({ recipient, inSheet = false }: { recipient?: string; inSheet?: boolean } = {}) {
   const [scope, setScope] = useState<"all" | "mine">(recipient ? "mine" : "all");
   const [buyOpen, setBuyOpen] = useState(false);
+  const [craftOpen, setCraftOpen] = useState(false);
   const { data: gifts = [], isLoading } = useQuery({
     queryKey: ["gifts"],
     queryFn: () => api.gifts(),
@@ -154,8 +157,15 @@ export function GiftGallery({ recipient, inSheet = false }: { recipient?: string
           <ShoppingBag size={18} />
           {recipient ? `Buy a gift for @${recipient}` : "Buy a gift for yourself or someone else"}
         </button>
+        {recipient ? null : (
+          <button type="button" className="forge-entry mt-2 w-full" onClick={() => setCraftOpen(true)}>
+            <Flame size={18} weight="fill" />
+            Craft a gift on the anvil: up to 4 gifts, the more the likelier
+          </button>
+        )}
       </div>
       <GiftPurchaseSheet recipient={recipient} open={buyOpen} onOpenChange={setBuyOpen} />
+      <GiftCraftSheet open={craftOpen} onOpenChange={setCraftOpen} />
       {recipient ? (
         <section className="mx-3 mb-3 sm:mx-5">
           <div className="flex items-center gap-3 rounded-[20px] bg-[#121216] p-3 shadow-[inset_0_0_0_1px_#2a2a33]">
@@ -512,6 +522,9 @@ function GiftDialog({
     name: "to_username",
   });
   const [askPrice, setAskPrice] = useState(String(Math.max(gift.value_stars ?? 100, 1)));
+  const [ceremonyOpen, setCeremonyOpen] = useState(false);
+  const [craftOpen, setCraftOpen] = useState(false);
+  const [justUpgraded, setJustUpgraded] = useState(false);
   const upgrade = useMutation({
     mutationFn: () => api.upgradeGift(gift.id),
     onSuccess: async (updated) => {
@@ -649,21 +662,40 @@ function GiftDialog({
           patternColor={gift.pattern_color}
           className="flex min-h-[300px] flex-col items-center justify-center p-8 text-center"
         >
-          <GiftUpgrade
-            gift={gift}
-            size={190}
-            canUpgrade={mine}
-            pending={upgrade.isPending}
-            justUpgraded={upgrade.isSuccess}
-            bare
-            onUpgrade={() => upgrade.mutate()}
-          />
+          <span className="gift-hero-float relative">
+            <GiftUpgrade
+              gift={gift}
+              size={190}
+              canUpgrade={mine}
+              pending={upgrade.isPending}
+              justUpgraded={upgrade.isSuccess || justUpgraded}
+              bare
+              onUpgrade={() => setCeremonyOpen(true)}
+            />
+          </span>
           <h2 className="relative mb-0 mt-4 text-2xl font-extrabold">
             {gift.name} #{gift.serial_number}
           </h2>
-          <p className="relative mb-0 mt-1 text-sm text-white/80">
-            {gift.model ?? labels[gift.rarity]}
-          </p>
+          {gift.upgraded === false ? (
+            <p className="relative mb-0 mt-1 text-sm text-white/80">{labels[gift.rarity]}</p>
+          ) : (
+            /* The three rolled traits and their odds, under the name, as the reference shows them. */
+            <div className="relative mt-3 flex flex-wrap justify-center gap-1.5">
+              {[
+                ["Model", gift.model ?? gift.model_name, traitNumber(gift, "model_rarity_percent", gift.model_rarity_percent)],
+                ["Backdrop", gift.backdrop ?? gift.background, traitNumber(gift, "backdrop_rarity_percent", gift.background_rarity_percent)],
+                ["Symbol", gift.symbol ?? gift.pattern, traitNumber(gift, "symbol_rarity_percent", gift.symbol_rarity_percent)]
+              ]
+                .filter(([, value]) => value)
+                .map(([label, value, percent]) => (
+                  <span key={String(label)} className="gift-trait-chip">
+                    <span className="opacity-70">{String(label)}</span>
+                    <strong>{String(value)}</strong>
+                    {typeof percent === "number" ? <em>{percent}%</em> : null}
+                  </span>
+                ))}
+            </div>
+          )}
           {gift.message ? (
             <p className="relative mb-0 mt-3 max-w-[34ch] rounded-[16px] bg-black/45 px-3.5 py-2 text-sm leading-5 text-white/90">
               «{gift.message}»
@@ -678,7 +710,7 @@ function GiftDialog({
           ) : null}
           {/* The owner's three moves, on the backdrop where the reference puts them. */}
           {mine ? (
-            <div className="relative mt-5 grid w-full max-w-[420px] grid-cols-3 gap-2">
+            <div className="relative mt-5 grid w-full max-w-[460px] grid-cols-4 gap-2">
               <HeroAction icon={<Send size={16} />} label="transfer" onClick={() => jumpTo("gift-transfer")} />
               <HeroAction
                 icon={<Crown size={16} />}
@@ -689,8 +721,19 @@ function GiftDialog({
                 pending={showcase.isPending || unpin.isPending}
               />
               <HeroAction icon={<Tag size={16} />} label="sell" onClick={() => jumpTo("gift-sale")} />
+              <HeroAction icon={<Flame size={16} weight="fill" />} label="craft" onClick={() => setCraftOpen(true)} />
             </div>
           ) : null}
+          <GiftUpgradeCeremony
+            gift={gift}
+            open={ceremonyOpen}
+            onOpenChange={setCeremonyOpen}
+            onUpgraded={(updated) => {
+              setJustUpgraded(true);
+              setFeedback(`Rolled model "${updated.model ?? updated.model_name}"`);
+            }}
+          />
+          <GiftCraftSheet open={craftOpen} onOpenChange={setCraftOpen} preselect={gift.id} />
           <div className="absolute right-4 top-4 flex items-center gap-2">
             {/* A collectible has an address of its own, so it can be sent to somebody to look at. */}
             <button
