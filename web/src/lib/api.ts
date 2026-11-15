@@ -490,10 +490,11 @@ export const api = {
       body: JSON.stringify({ content })
     }),
 
-  feed: (options: { mode?: "for_you" | "following"; author?: string; hashtag?: string; limit?: number } = {}) => {
+  feed: (options: { mode?: "for_you" | "following"; author?: string; hashtag?: string; wall?: string; limit?: number } = {}) => {
     const search = new URLSearchParams();
     if (options.mode) search.set("mode", options.mode);
     if (options.author) search.set("author", options.author);
+    if (options.wall) search.set("wall", options.wall);
     if (options.hashtag) search.set("hashtag", options.hashtag);
     if (options.limit) search.set("limit", String(options.limit));
     const query = search.toString();
@@ -510,13 +511,14 @@ export const api = {
     file?: { url: string; name: string; size: number } | null,
     /* Anything that is not part of what a post *is*. `publishAt` queues it: an ISO moment in the
        future keeps the post to its author until then, and Premium is what may set one. */
-    options?: { publishAt?: string | null }
+    options?: { publishAt?: string | null; wallUsername?: string }
   ) =>
     request<Post>("/api/feed", {
       method: "POST",
       body: JSON.stringify({
         content,
         publish_at: options?.publishAt || undefined,
+        wall_username: options?.wallUsername || undefined,
         image_url: imageUrls?.[0],
         image_urls: imageUrls?.length ? imageUrls : undefined,
         video_url: videoUrl || undefined,

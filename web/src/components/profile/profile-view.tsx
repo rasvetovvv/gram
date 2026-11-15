@@ -61,6 +61,7 @@ import { UserReportSheet } from "./user-report-sheet";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
 import { GiftPurchaseSheet } from "../gifts/gift-purchase-sheet";
 import { PostCard } from "../feed/post-card";
+import { ProfileWall } from "./profile-wall";
 import { UserAvatar } from "../user-avatar";
 import { PremiumMark } from "../premium-mark";
 import { AdminMark, AdminMarkExplained } from "../admin-mark";
@@ -99,7 +100,7 @@ const OUTLINE_ACTION =
   "inline-grid size-9 flex-none place-items-center rounded-full border border-[#3f3f46] bg-transparent text-[var(--ink)] transition-colors hover:bg-white/5 disabled:opacity-60";
 
 /** Tab ids the URL may name; anything else falls back to the posts tab. */
-const PROFILE_TABS = ["posts", "stories", "replies", "media", "gifts"];
+const PROFILE_TABS = ["wall", "posts", "stories", "replies", "media", "gifts"];
 
 export function ProfileView({ username }: { username: string }) {
   const router = useRouter();
@@ -120,8 +121,9 @@ export function ProfileView({ username }: { username: string }) {
    * section instead of the visitor hunting for it.
    */
   const requestedTab = searchParams.get("tab");
-  const [tab, setTab] = useState(
-    requestedTab && PROFILE_TABS.includes(requestedTab) ? requestedTab : "posts"
+  // Until a tab is picked, the wall leads when the profile has one, as on the reference.
+  const [pickedTab, setTab] = useState<string | null>(
+    requestedTab && PROFILE_TABS.includes(requestedTab) ? requestedTab : null
   );
   const [giftSheetOpen, setGiftSheetOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -147,6 +149,8 @@ export function ProfileView({ username }: { username: string }) {
   // A closed account answers 403 on every content endpoint, so the tabs are not even asked:
   // one lock panel says it once instead of four identical errors saying it four times.
   const contentOpen = profile?.can_view_content !== false;
+  const wallShown = profile?.wall_enabled !== false;
+  const tab = pickedTab ?? (wallShown ? "wall" : "posts");
   const enabled = Boolean(profile) && contentOpen;
   const giftsQuery = useQuery({ queryKey: ["gifts", canonicalUsername], queryFn: () => api.gifts(canonicalUsername), enabled });
   const feedQuery = useQuery({ queryKey: ["feed", canonicalUsername], queryFn: () => api.feed({ author: canonicalUsername, limit: 100 }), enabled });
@@ -656,12 +660,19 @@ export function ProfileView({ username }: { username: string }) {
       <Tabs.Root value={tab} onValueChange={setTab}>
         <Tabs.List className="sticky top-[56px] z-30 flex overflow-x-auto border-b border-[var(--line-structural)] bg-[var(--header)] backdrop-blur-xl [scrollbar-width:none]" aria-label="Profile sections">
           {/* English, like every other tab strip in the product and in the reference. */}
+          {wallShown ? <ProfileTab value="wall" label="Wall" accent={tabAccent} /> : null}
           <ProfileTab value="posts" label="Posts" accent={tabAccent} />
           <ProfileTab value="stories" label={stories.length ? `Stories • ${stories.length}` : "Stories"} accent={tabAccent} />
           <ProfileTab value="replies" label="Replies" accent={tabAccent} />
           <ProfileTab value="media" label="Media" accent={tabAccent} />
           <ProfileTab value="gifts" label="Gifts" accent={tabAccent} emblems={tabGifts} me={meQuery.data?.username} />
         </Tabs.List>
+
+        {wallShown ? (
+          <Tabs.Content value="wall" className="panel-enter outline-none">
+            <ProfileWall profile={profile} me={meQuery.data} />
+          </Tabs.Content>
+        ) : null}
 
         <Tabs.Content value="posts" className="panel-enter post-stream pb-4 outline-none">
           {feedQuery.isLoading ? <ProfileFeedSkeleton /> : feedQuery.isError ? <SectionError text={feedQuery.error.message} retry={() => feedQuery.refetch()} /> : posts.length ? posts.map((post) => <PostCard key={post.id} post={post} showPinned />) : <EmptySection icon={Grid3X3} title="No posts yet" text="New posts will show up here." />}

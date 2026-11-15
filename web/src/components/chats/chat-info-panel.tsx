@@ -231,7 +231,7 @@ export function ChatInfoPanel({
             animate={reduceMotion ? undefined : { opacity: 1, x: 0 }}
             exit={reduceMotion ? undefined : { opacity: 0, x: 28 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-[70] flex flex-col bg-[var(--sheet)] text-[var(--ink)]"
+            className="chat-info-sheet fixed inset-0 z-[70] flex flex-col bg-[var(--sheet)] text-[var(--ink)]"
           >
             <div className="flex flex-none items-center gap-2 border-b border-[var(--sheet-line)] px-2 py-3">
               <button

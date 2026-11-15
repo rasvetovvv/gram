@@ -236,6 +236,14 @@ class UserSettings(Base):
     notify_gifts: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_messages: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_stars: Mapped[bool] = mapped_column(Boolean, default=True)
+    # The wall: whether the profile has one at all, and who may write on it
+    # (everyone | followers | nobody — "nobody" leaves it to the owner).
+    wall_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    wall_access: Mapped[str] = mapped_column(String(16), default="everyone")
+    # Who may comment under this account's posts (everyone | followers | nobody).
+    comment_access: Mapped[str] = mapped_column(String(16), default="everyone")
+    # Whether visitors see the birthday on the profile; the owner always does.
+    show_birthday: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
@@ -511,6 +519,10 @@ class Post(Base):
     # wearing the same word, and every feature had to be built twice.
     community_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("communities.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    # Set when somebody wrote this on a profile's wall: it lives there, not in anyone's feed.
+    wall_owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
     )
     content: Mapped[str] = mapped_column(Text)
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)

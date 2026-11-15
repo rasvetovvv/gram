@@ -54,9 +54,10 @@ CardFrame = Literal["none", "baguette", "vine", "frost", "circuit", "pixel", "ne
 CardPattern = Literal["none", "grid", "dots", "flow", "aurora"]
 NamePlate = Literal["none", "line", "plate", "engraved"]
 NameMark = Literal[
-    "moai", "skull", "clown", "frog", "fire", "diamond", "ghost", "alien", "robot", "cat",
-    "goat", "brain", "rocket", "game", "music", "coffee", "pizza", "heart", "star", "bolt",
-    "cap", "eyes", "nerd", "cool", "money", "sparkles", "hundred", "rainbow"
+    "breeze", "messenger", "crown", "gem", "hundred", "alien", "heart", "snow", "mask", "skull",
+    "flame", "bolt", "ghost", "trophy", "cat", "frog", "sigma", "nerd", "eye", "rocket", "money",
+    "sparkles", "smile", "camera", "leaf", "airplane", "book", "dumbbell", "chef", "flask", "brain",
+    "coin", "code", "gamepad", "music", "palette", "film", "paw", "coffee",
 ]
 Username = Annotated[
     str,
@@ -251,6 +252,10 @@ class UserProfile(UserCompact):
     balance_stickers: list[StickerOut] = Field(default_factory=list)
     # Set while this account wears the crown it won in last week's race.
     crown_until: datetime | None = None
+    # The wall: whether it is shown, how many posts it holds, and whether I may write on it.
+    wall_enabled: bool = True
+    wall_count: int = 0
+    can_post_on_wall: bool = False
     interests: list[str] = Field(default_factory=list)
     onboarding_complete: bool = True
     website_url: str | None = None
@@ -320,6 +325,10 @@ class UserSettingsOut(ApiModel):
     accept_gifts: bool = True
     # Whether visitors see the Stars balance on the profile; the owner always does.
     show_balance: bool = True
+    wall_enabled: bool = True
+    wall_access: Literal["everyone", "followers", "nobody"] = "everyone"
+    comment_access: Literal["everyone", "followers", "nobody"] = "everyone"
+    show_birthday: bool = True
     status_emoji: str | None = None
     status_text: str | None = None
     notify_likes: bool = True
@@ -337,6 +346,10 @@ class UserSettingsUpdate(BaseModel):
     accept_usernames: bool | None = None
     accept_gifts: bool | None = None
     show_balance: bool | None = None
+    wall_enabled: bool | None = None
+    wall_access: Literal["everyone", "followers", "nobody"] | None = None
+    comment_access: Literal["everyone", "followers", "nobody"] | None = None
+    show_birthday: bool | None = None
     status_emoji: Annotated[str | None, Field(max_length=8)] = None
     status_text: Annotated[str | None, Field(max_length=40)] = None
     notify_likes: bool | None = None
@@ -595,6 +608,8 @@ class PostCreate(BaseModel):
     # Write now, publish later — a Premium author's own queue. A moment in the past is the same as
     # no moment at all: the post goes out immediately rather than being refused on a rounding error.
     publish_at: datetime | None = None
+    # Write on this person's wall instead of publishing to the feed.
+    wall_username: Annotated[str | None, Field(max_length=32)] = None
 
     @field_validator("link_url")
     @classmethod

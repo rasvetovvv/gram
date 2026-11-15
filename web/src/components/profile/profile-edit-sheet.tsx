@@ -34,7 +34,7 @@ import { UserAvatar } from "../user-avatar";
 import { NotificationSettings, PrivacySettings, StatusSettings } from "./settings-switches";
 import { AmbientEffect, CursorTrail, PROFILE_EFFECTS, PROFILE_TRAILS } from "./profile-effects";
 import { AVATAR_RINGS, CARD_FRAMES, CARD_PATTERNS, LEVEL_COLORS, NAME_PLATES, PROFILE_ICON_STYLES, PROFILE_LAYOUTS, PROFILE_TINTS, levelColor } from "@/lib/profile-looks";
-import { NAME_MARKS, NAME_MARKS_FREE, NAME_MARKS_PREMIUM } from "@/lib/name-marks";
+import { NAME_MARKS, NAME_MARKS_FREE, NAME_MARKS_PREMIUM, knownNameMarks } from "@/lib/name-marks";
 import { NameMark, NameMarks } from "../name-marks";
 import { Gift as GiftGlyph, Globe, MapPin } from "@/components/icons";
 import { profileTheme } from "@/lib/profile-color";
@@ -293,7 +293,7 @@ export function ProfileEditSheet({
       card_frame: profile.card_frame ?? "none",
       card_pattern: profile.card_pattern ?? "none",
       name_plate: profile.name_plate ?? "none",
-      name_marks: profile.name_marks ?? [],
+      name_marks: knownNameMarks(profile.name_marks),
       website_url: profile.website_url ?? "",
       birthday: profile.birthday ?? "",
       github_url: profile.github_url ?? "",
@@ -1386,26 +1386,34 @@ function NameMarksPicker({
         <span className="truncate text-[16px] font-extrabold">{name}</span>
         <NameMarks marks={value} size={20} />
       </div>
-      <div className="grid grid-cols-7 gap-1.5">
-        {NAME_MARKS.map((mark) => {
-          const on = value.includes(mark.slug);
-          return (
-            <button
-              key={mark.slug}
-              type="button"
-              aria-pressed={on}
-              title={t(mark.label)}
-              aria-label={t(mark.label)}
-              disabled={!on && value.length >= limit}
-              onClick={() => toggle(mark.slug)}
-              className="name-mark-choice"
-            >
-              <NameMark slug={mark.slug} size={28} />
-            </button>
-          );
-        })}
-      </div>
-      {!premium ? <p className="m-0 text-[12px] text-[var(--muted)]">{t("Up to 7 check-marks with GRAM Premium")}</p> : null}
+      {(["special", "themed"] as const).map((group) => (
+        <div key={group} className="grid gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--dim)]">
+            {group === "special" ? t("Special and meme") : t("Themed")}
+          </span>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            {NAME_MARKS.filter((mark) => mark.group === group).map((mark) => {
+              const on = value.includes(mark.slug);
+              return (
+                <button
+                  key={mark.slug}
+                  type="button"
+                  aria-pressed={on}
+                  disabled={!on && value.length >= limit}
+                  onClick={() => toggle(mark.slug)}
+                  className="name-mark-choice"
+                >
+                  <NameMark slug={mark.slug} size={30} />
+                  <span className="name-mark-choice-label">{t(mark.label)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      <p className="m-0 text-[12px] leading-[1.45] text-[var(--muted)]">
+        {t("Put them on yourself: up to 3, or up to 7 with GRAM Premium. Official marks and achievements are given only by GRAM.")}
+      </p>
     </section>
   );
 }

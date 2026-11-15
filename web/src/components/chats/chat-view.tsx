@@ -1093,13 +1093,6 @@ export function ChatView() {
               open={report.open}
               onOpenChange={(next) => setReport((current) => ({ ...current, open: next }))}
             />
-            <ChatInfoPanel
-              chat={activeChat}
-              open={ui.info}
-              onClose={() => setUi({ info: false })}
-              onSendGift={() => setGiftOpen(true)}
-              onVerifyKeys={() => setUi({ info: false, verifyKeys: true })}
-            />
             {isSecret ? (
               <SafetyNumberSheet
                 open={ui.verifyKeys}
@@ -1129,6 +1122,18 @@ export function ChatView() {
               onDone={() => setUi({ selecting: false, picked: [], forwarding: false })}
             />
           </section>
+        ) : null}
+
+        {/* About the chat: a third pane beside the conversation on wide screens, as in the
+            reference; a full-screen page on a phone. */}
+        {activeChat ? (
+          <ChatInfoPanel
+            chat={activeChat}
+            open={ui.info}
+            onClose={() => setUi({ info: false })}
+            onSendGift={() => setGiftOpen(true)}
+            onVerifyKeys={() => setUi({ info: false, verifyKeys: true })}
+          />
         ) : null}
       </div>
     </div>

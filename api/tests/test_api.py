@@ -6408,21 +6408,21 @@ async def test_special_check_marks_sit_beside_the_name(client: AsyncClient) -> N
     assert me["name_marks"] == []
     # Each mark once, in the chosen order.
     three = await client.patch(
-        "/api/users/me", json={"name_marks": ["moai", "skull", "moai", "frog"]}
+        "/api/users/me", json={"name_marks": ["crown", "skull", "crown", "frog"]}
     )
     assert three.status_code == 200, three.text
-    assert three.json()["name_marks"] == ["moai", "skull", "frog"]
+    assert three.json()["name_marks"] == ["crown", "skull", "frog"]
     # Visitors and every list that carries the name see them too.
-    assert (await client.get("/api/users/leon")).json()["name_marks"] == ["moai", "skull", "frog"]
+    assert (await client.get("/api/users/leon")).json()["name_marks"] == ["crown", "skull", "frog"]
     forbes = (await client.get("/api/forbes")).json()["entries"]
     leon = next(entry for entry in forbes if entry["user"]["username"] == "leon")
-    assert leon["user"]["name_marks"] == ["moai", "skull", "frog"]
+    assert leon["user"]["name_marks"] == ["crown", "skull", "frog"]
 
     assert (
         await client.patch("/api/users/me", json={"name_marks": ["not-a-mark"]})
     ).status_code == 422
     five = await client.patch(
-        "/api/users/me", json={"name_marks": ["moai", "skull", "frog", "fire", "cat"]}
+        "/api/users/me", json={"name_marks": ["crown", "skull", "frog", "flame", "cat"]}
     )
     assert five.status_code == (200 if me["is_premium"] else 402)
     # Trimming what is already worn never needs Premium.
@@ -6482,3 +6482,63 @@ async def test_polls_and_checklists_in_a_chat(client: AsyncClient) -> None:
     assert (
         await client.post(f"{base}/messages", json={"content": "x", "effect": "nope"})
     ).status_code == 422
+
+
+async def test_a_profile_wall_and_its_privacy(client: AsyncClient) -> None:
+    writer_login = "WallWriter!2026"
+    registered = await client.post(
+        "/api/auth/register",
+        json={
+            "email": "writer@gram.local",
+            "password": writer_login,
+            "username": "writer",
+            "display_name": "Писатель",
+        },
+    )
+    assert registered.status_code in {200, 201}, registered.text
+    leon = (await client.get("/api/users/leon")).json()
+    assert leon["wall_enabled"] is True
+    assert leon["can_post_on_wall"] is True
+
+    note = await client.post(
+        "/api/feed", json={"content": "Привет со стены", "wall_username": "leon"}
+    )
+    assert note.status_code == 201, note.text
+    wall = (await client.get("/api/feed", params={"wall": "leon"})).json()
+    assert [post["id"] for post in wall] == [note.json()["id"]]
+    # A wall post lives on the wall, not in anyone's feed or post count.
+    feed = (await client.get("/api/feed", params={"author": "writer"})).json()
+    assert all(post["id"] != note.json()["id"] for post in feed)
+    assert (await client.get("/api/users/writer")).json()["posts_count"] == 0
+
+    await client.post("/api/auth/logout")
+    await login_demo(client)
+    assert (await client.get("/api/users/me")).json()["wall_count"] == 1
+    # The owner keeps the wall tidy, and closes it.
+    other = await client.post("/api/feed", json={"content": "Моя запись", "wall_username": "leon"})
+    assert other.status_code == 201
+    assert (await client.delete(f"/api/feed/{other.json()['id']}")).status_code == 200
+    closed = await client.patch(
+        "/api/users/me/settings",
+        json={"wall_enabled": False, "comment_access": "nobody", "show_birthday": False},
+    )
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["wall_enabled"] is False
+    mine = (await client.get("/api/feed")).json()
+    my_post = next(post for post in mine if post["author"]["username"] == "leon")
+
+    await client.post("/api/auth/logout")
+    signed_in = await client.post(
+        "/api/auth/login", json={"identifier": "writer", "password": writer_login}
+    )
+    assert signed_in.status_code == 200, signed_in.text
+    seen = (await client.get("/api/users/leon")).json()
+    assert seen["can_post_on_wall"] is False
+    assert seen["birthday"] is None
+    assert (await client.get("/api/feed", params={"wall": "leon"})).json() == []
+    assert (
+        await client.post("/api/feed", json={"content": "Ещё", "wall_username": "leon"})
+    ).status_code == 403
+    assert (
+        await client.post(f"/api/feed/{my_post['id']}/comments", json={"content": "Привет"})
+    ).status_code == 403

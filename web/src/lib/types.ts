@@ -103,6 +103,10 @@ export type User = {
   balance_stickers?: ProfileSticker[];
   /** Set while this account wears the crown it won in last week's race. */
   crown_until?: string | null;
+  /** The wall: shown or not, how many posts, and whether I may write on it. */
+  wall_enabled?: boolean;
+  wall_count?: number;
+  can_post_on_wall?: boolean;
   /** How the profile card is drawn (lib/profile-looks.ts), all Premium beyond the defaults. */
   profile_layout?: string;
   profile_icons?: string;
@@ -713,6 +717,9 @@ export type MessageGiftOffer = {
 /** Who may open a direct chat with me. Enforced by the server, not merely hidden in the UI. */
 export type MessagePrivacy = "everyone" | "following" | "nobody";
 
+/** Who a profile opens something to: anybody, its followers, or nobody else. */
+export type Audience = "everyone" | "followers" | "nobody";
+
 export type FollowRequestEntry = { id: string; user: User; created_at: string };
 
 export type AccountSettings = {
@@ -725,6 +732,11 @@ export type AccountSettings = {
   accept_gifts: boolean;
   /** Whether visitors see the Stars balance on the profile; the owner always does. */
   show_balance: boolean;
+  /** The wall on the profile, who may write on it and who may comment under posts. */
+  wall_enabled?: boolean;
+  wall_access?: Audience;
+  comment_access?: Audience;
+  show_birthday?: boolean;
   status_emoji: string | null;
   status_text: string | null;
   notify_likes: boolean;

@@ -5,7 +5,8 @@ import { Crown, Eye, Lock, Smile } from "@/components/icons";
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import type { AccountSettings, MessagePrivacy } from "@/lib/types";
+import type { AccountSettings, Audience, MessagePrivacy } from "@/lib/types";
+import { useLocale } from "@/lib/i18n";
 import { useToast } from "../ui/toast";
 
 /**
@@ -145,6 +146,12 @@ function Choice<T extends string>({
 
 export function PrivacySettings() {
   const { settings, loading, update } = useSettings();
+  const { t } = useLocale();
+  const audience = (subject: string): { value: Audience; title: string; hint: string }[] => [
+    { value: "everyone", title: t("Everyone"), hint: t(`Anyone can ${subject}.`) },
+    { value: "followers", title: t("Only my followers"), hint: t(`Only people who follow you can ${subject}.`) },
+    { value: "nobody", title: t("Nobody"), hint: t(`Nobody else can ${subject}.`) }
+  ];
   return (
     <div className="mt-4 grid gap-3">
       <p className="mb-0 text-[0.86rem] leading-5 text-[var(--muted)]">
@@ -207,6 +214,36 @@ export function PrivacySettings() {
             checked={settings.show_balance ?? true}
             disabled={update.isPending}
             onChange={(next) => update.mutate({ show_balance: next })}
+          />
+          <Toggle
+            label={t("Show my birthday")}
+            hint={t("Off — visitors don't see your birthday on the profile. You always see it.")}
+            checked={settings.show_birthday ?? true}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ show_birthday: next })}
+          />
+          <Toggle
+            label={t("Wall on my profile")}
+            hint={t("A tab where people leave notes on your profile. Off — the tab disappears for everyone but you.")}
+            checked={settings.wall_enabled ?? true}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ wall_enabled: next })}
+          />
+          {settings.wall_enabled ?? true ? (
+            <Choice<Audience>
+              label={t("Who can write on my wall")}
+              value={settings.wall_access ?? "everyone"}
+              disabled={update.isPending}
+              onChange={(next) => update.mutate({ wall_access: next })}
+              options={audience("write on your wall")}
+            />
+          ) : null}
+          <Choice<Audience>
+            label={t("Who can comment on my posts")}
+            value={settings.comment_access ?? "everyone"}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ comment_access: next })}
+            options={audience("comment on your posts")}
           />
           <p className="m-0 flex items-start gap-2 rounded-[14px] bg-white/[0.04] p-3 text-[0.8rem] leading-5 text-[var(--muted)]">
             <Lock size={14} className="mt-0.5 flex-none" />

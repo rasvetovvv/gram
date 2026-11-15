@@ -1148,7 +1148,9 @@ async def render_profile(
     rating = await account_rating(session, user.id)
     posts_count = int(
         await session.scalar(
-            select(func.count()).select_from(Post).where(Post.author_id == user.id)
+            select(func.count())
+            .select_from(Post)
+            .where(Post.author_id == user.id, Post.wall_owner_id.is_(None))
         )
         or 0
     )
@@ -1352,10 +1354,13 @@ async def render_profile(
         cover_gifts=[gifts[slot] for slot in COVER_SLOTS if slot in gifts],
         **(await _profile_stickers(session, user)),
         crown_until=await crown_until(session, user.id),
+        **(await _wall_view(session, user, me)),
         interests=preferences.interests if preferences else [],
         onboarding_complete=preferences.onboarding_complete if preferences else True,
         website_url=details.website_url if details else None,
-        birthday=details.birthday if details else None,
+        birthday=details.birthday
+        if details and await _birthday_visible(session, user, me)
+        else None,
         github_url=details.github_url if details else None,
         telegram_url=details.telegram_url if details else None,
         profile_song_title=details.profile_song_title if details else None,
@@ -3936,6 +3941,64 @@ async def _refuse_closed_inbox(session: AsyncSession, recipient: User, *, gift: 
     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
 
 
+async def _follows(
+    session: AsyncSession, follower_id: uuid.UUID, following_id: uuid.UUID
+) -> bool:
+    return bool(
+        await session.scalar(
+            select(func.count())
+            .select_from(Follow)
+            .where(Follow.follower_id == follower_id, Follow.following_id == following_id)
+        )
+    )
+
+
+async def may_post_on_wall(session: AsyncSession, owner: User, me: User) -> bool:
+    """
+    Whether I may write on this wall: always on my own; otherwise only while it is open, to
+    the people its owner chose, and never across a block or into a closed account.
+    """
+    if owner.id == me.id:
+        return True
+    settings = await session.get(UserSettings, owner.id)
+    if settings is not None and not settings.wall_enabled:
+        return False
+    access = (settings.wall_access if settings else None) or "everyone"
+    if access == "nobody" or (
+        access == "followers" and not await _follows(session, me.id, owner.id)
+    ):
+        return False
+    try:
+        await require_content_access(session, owner, me)
+        await refuse_if_blocked_with(session, owner.id, me)
+    except HTTPException:
+        return False
+    return True
+
+
+async def _wall_view(session: AsyncSession, user: User, me: User) -> dict[str, Any]:
+    settings = await session.get(UserSettings, user.id)
+    enabled = settings.wall_enabled if settings is not None else True
+    count = int(
+        await session.scalar(
+            select(func.count()).select_from(Post).where(Post.wall_owner_id == user.id)
+        )
+        or 0
+    )
+    return {
+        "wall_enabled": enabled,
+        "wall_count": count if enabled or user.id == me.id else 0,
+        "can_post_on_wall": await may_post_on_wall(session, user, me),
+    }
+
+
+async def _birthday_visible(session: AsyncSession, user: User, me: User) -> bool:
+    if user.id == me.id:
+        return True
+    settings = await session.get(UserSettings, user.id)
+    return settings.show_birthday if settings is not None else True
+
+
 async def require_content_access(session: AsyncSession, owner: User, me: User) -> None:
     """
     A private account's posts, stories and replies are for its followers.
@@ -5461,12 +5524,13 @@ async def search_everything(
 
 
 @app.get("/api/feed", response_model=list[FeedPost], tags=["feed"])
-async def read_feed(
+async def read_feed(  # noqa: C901, PLR0913, PLR0917
     session: SessionDep,
     me: CurrentUser,
     mode: Annotated[str, Query(pattern="^(for_you|following)$")] = "for_you",
     author: str | None = None,
     hashtag: Annotated[str | None, Query(max_length=40)] = None,
+    wall: Annotated[str | None, Query(max_length=32)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ) -> list[FeedPost]:
     query = select(Post, User).join(User, Post.author_id == User.id)
@@ -5486,6 +5550,18 @@ async def read_feed(
     # A community publishes on its own page, with its own subscribe button; folding its posts
     # into a personal feed would make "подписаться на канал" and "читать человека" the same act.
     query = query.where(Post.community_id.is_(None))
+    # A wall is read on its profile only; everywhere else, posts written on walls stay out.
+    if wall:
+        owner = await resolve_user(session, wall)
+        if owner is None:
+            return []
+        await require_content_access(session, owner, me)
+        owner_settings = await session.get(UserSettings, owner.id)
+        if owner.id != me.id and owner_settings is not None and not owner_settings.wall_enabled:
+            return []
+        query = query.where(Post.wall_owner_id == owner.id)
+    else:
+        query = query.where(Post.wall_owner_id.is_(None))
     # A block hides both ways, and a closed account is only read by the people it let in.
     hidden_authors = await unreadable_author_ids(session, me)
     if hidden_authors:
@@ -5672,9 +5748,23 @@ async def _check_post_size(
 async def create_post(payload: PostCreate, session: SessionDep, me: CurrentUser) -> FeedPost:
     await _check_post_size(session, me, payload.content, payload.image_urls)
     publish_at = await _resolve_publish_at(session, me, payload.publish_at)
+    wall_owner: User | None = None
+    if payload.wall_username:
+        wall_owner = await resolve_user(session, payload.wall_username)
+        if wall_owner is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден"
+            )
+        if not await may_post_on_wall(session, wall_owner, me):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="На этой стене писать нельзя"
+            )
+        # A wall post is a note left now, not a publication queued for later.
+        publish_at = None
     gallery = [url for url in (payload.image_urls or []) if url][:PREMIUM_POST_IMAGES]
     post = Post(
         author_id=me.id,
+        wall_owner_id=wall_owner.id if wall_owner else None,
         content=payload.content,
         # `image_url` is the first picture, which is what older readers of this row expect.
         image_url=gallery[0] if gallery else payload.image_url,
@@ -5692,6 +5782,16 @@ async def create_post(payload: PostCreate, session: SessionDep, me: CurrentUser)
     )
     session.add(post)
     await session.flush()
+    if wall_owner is not None and wall_owner.id != me.id:
+        session.add(
+            Notification(
+                user_id=wall_owner.id,
+                actor_id=me.id,
+                kind=NotificationKind.COMMENT,
+                text=f"{me.display_name} написал(а) на вашей стене",
+                entity_id=str(post.id),
+            )
+        )
     if not _is_scheduled(post):
         await enqueue_wire_social_event(
             session, "post_created", post.id, author_id=me.id, actor_id=me.id
@@ -5891,7 +5991,8 @@ async def delete_post(post_id: uuid.UUID, session: SessionDep, me: CurrentUser) 
     post = await session.get(Post, post_id)
     if post is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
-    if post.author_id != me.id:
+    # The owner of a wall keeps it tidy: what others wrote on it is theirs to remove too.
+    if me.id not in (post.author_id, post.wall_owner_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Нельзя удалить чужую публикацию"
         )
@@ -6497,6 +6598,15 @@ async def create_comment(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
     # Someone who blocked me does not get answered by me, and I am not answered by them.
     await refuse_if_blocked_with(session, post.author_id, me)
+    if post.author_id != me.id:
+        author_settings = await session.get(UserSettings, post.author_id)
+        rule = (author_settings.comment_access if author_settings else None) or "everyone"
+        if rule == "nobody" or (
+            rule == "followers" and not await _follows(session, me.id, post.author_id)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Автор ограничил комментарии"
+            )
     if payload.parent_id is not None:
         parent = await session.get(PostComment, payload.parent_id)
         if parent is None or parent.post_id != post.id:
