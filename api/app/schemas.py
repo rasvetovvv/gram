@@ -252,6 +252,8 @@ class UserProfile(UserCompact):
     balance_stickers: list[StickerOut] = Field(default_factory=list)
     # Set while this account wears the crown it won in last week's race.
     crown_until: datetime | None = None
+    # The account's place in the order of sign-ups («#N» beside the join date).
+    registration_number: int | None = None
     # The wall: whether it is shown, how many posts it holds, and whether I may write on it.
     wall_enabled: bool = True
     wall_count: int = 0

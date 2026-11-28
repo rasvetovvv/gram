@@ -10,6 +10,8 @@ import {
   ArrowLeft,
   Check,
   Clock,
+  FileText,
+  AtSign,
   Copy,
   ChevronLeft,
   Crown,
@@ -123,7 +125,7 @@ export function ProfileView({ username }: { username: string }) {
    */
   const requestedTab = searchParams.get("tab");
   // Until a tab is picked, the wall leads when the profile has one, as on the reference.
-  const { t: tr } = useLocale();
+  const { t: tr, locale } = useLocale();
   const [pickedTab, setTab] = useState<string | null>(
     requestedTab && PROFILE_TABS.includes(requestedTab) ? requestedTab : null
   );
@@ -359,7 +361,7 @@ export function ProfileView({ username }: { username: string }) {
               scroll, and a mark that explains itself in one place but not the other reads
               as broken rather than as a different affordance. */}
           <div className="flex items-center gap-1.5"><strong className="truncate text-[15px] font-black leading-tight" style={nickStyle(profile, { gradient: true })}>{profile.display_name}</strong>{profile.is_admin ? <AdminMark size={14} /> : null}{profile.verified ? <VerifiedMarkExplained name={profile.display_name} label="Identity verified by GRAM" /> : null}<NameMarks marks={profile.name_marks} size={15} />{profile.is_premium ? <button type="button" onClick={() => openPremium()} className="inline-grid place-items-center border-0 bg-transparent p-0 transition-transform hover:scale-110 active:scale-95" aria-label="Open GRAM Premium"><PremiumMark size={14} profileColor={profile.profile_color} /></button> : null}</div>
-          <span className="block truncate text-xs text-[var(--dim)]">{compactNumber(profile.posts_count ?? posts.length)} posts</span>
+          <span className="block truncate text-xs text-[var(--dim)]">{compactNumber(profile.posts_count ?? posts.length)} {tr("posts")}</span>
         </div>
         <button onClick={() => setQrOpen(true)} className="icon-button" aria-label="Profile QR code"><QrCode size={18} /></button>
       </header>
@@ -431,7 +433,7 @@ export function ProfileView({ username }: { username: string }) {
                   <span className="tabular">{profile.stickers?.length ?? 0}</span>
                 </button>
                 <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
-                <button className="profile-primary-action" onClick={() => setEditOpen(true)}><Edit3 size={16} />Edit</button>
+                <button className="profile-primary-action" onClick={() => setEditOpen(true)}><Edit3 size={16} />{tr("Edit")}</button>
               </>
             ) : profile.blocked_me ? (
               // Blocked: writing, gifting and following would all be refused, so the page
@@ -440,7 +442,7 @@ export function ProfileView({ username }: { username: string }) {
             ) : (
               <>
                 <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
-                <button className={profile.is_following || profile.follow_requested ? "quiet-button" : "profile-primary-action"} onClick={() => follow.mutate()} disabled={follow.isPending} title={profile.follow_requested ? "Tap to cancel your request" : undefined}>{profile.is_following ? <><Check size={16} />Following</> : profile.follow_requested ? <><Clock size={15} />Requested</> : "Follow"}</button>
+                <button className={profile.is_following || profile.follow_requested ? "quiet-button" : "profile-primary-action"} onClick={() => follow.mutate()} disabled={follow.isPending} title={profile.follow_requested ? "Tap to cancel your request" : undefined}>{profile.is_following ? <><Check size={16} />{tr("Following")}</> : profile.follow_requested ? <><Clock size={15} />{tr("Requested")}</> : tr("Follow")}</button>
               </>
             )}
           </div>
@@ -535,6 +537,16 @@ export function ProfileView({ username }: { username: string }) {
             <RatingBadge profile={profile} isMe={isMe} />
             <p className={`m-0 text-sm ${profile.is_online ? "font-medium text-[var(--online)]" : "text-[var(--dim)]"}`}>{presenceText(profile)}</p>
           </div>
+          {/* Followers and following under the presence line, as the reference sets them. */}
+          <p className="profile-counts">
+            <button type="button" onClick={() => openConnections("followers")}>
+              <strong>{compactNumber(profile.followers_count)}</strong> {countWord(profile.followers_count, locale, "followers")}
+            </button>
+            <span aria-hidden>·</span>
+            <button type="button" onClick={() => openConnections("following")}>
+              <strong>{compactNumber(profile.following_count)}</strong> {countWord(profile.following_count, locale, "following")}
+            </button>
+          </p>
           {statusLine(profile) ? (
             <p className="mb-0 mt-1 inline-flex max-w-full items-center gap-1.5 truncate rounded-full bg-[var(--surface-raised)] px-2.5 py-1 text-[13px] text-[var(--muted)]">
               {statusLine(profile)}
@@ -565,8 +577,6 @@ export function ProfileView({ username }: { username: string }) {
           </div>
         ) : null}
 
-        {profile.related_usernames?.length ? <RelatedUsernames handles={profile.related_usernames} profileColor={profile.profile_color} /> : null}
-        {profile.bio ? <p className="mb-0 mt-3 max-w-[70ch] whitespace-pre-wrap break-words text-[15px] leading-6 text-[var(--ink)]">{profile.bio}</p> : null}
         {/* Badges are a choice, so their owner gets the way to make it right where they show. */}
         <div className="mt-3 flex items-center gap-2">
           {profile.badges?.length ? <BadgeStrip badges={profile.badges} /> : null}
@@ -577,16 +587,12 @@ export function ProfileView({ username }: { username: string }) {
               className="inline-flex min-h-8 items-center gap-1 rounded-full border-0 bg-[var(--surface-raised)] px-2.5 text-[12px] font-bold text-[var(--muted)] transition hover:brightness-125"
             >
               <Plus size={13} />
-              {profile.badges?.length ? "Badges" : "Choose badges"}
+              {profile.badges?.length ? tr("Badges") : tr("Choose badges")}
             </button>
           ) : null}
         </div>
         <ProfileMeta profile={profile} />
 
-        <div className="mt-3 flex items-center gap-5 text-[15px]">
-          <button className="min-h-11 border-0 bg-transparent p-0 text-left" onClick={() => openConnections("following")}><strong className="font-bold">{compactNumber(profile.following_count)}</strong> <span className="text-[var(--dim)]">Following</span></button>
-          <button className="min-h-11 border-0 bg-transparent p-0 text-left" onClick={() => openConnections("followers")}><strong className="font-bold">{compactNumber(profile.followers_count)}</strong> <span className="text-[var(--dim)]">Followers</span></button>
-        </div>
 
         {!isMe && !profile.blocked_me && profile.paid_subscription_enabled && (profile.subscription_price_stars ?? 0) > 0 ? (
           <button
@@ -660,7 +666,7 @@ export function ProfileView({ username }: { username: string }) {
       {profile.profile_song_url ? <ProfileSong profile={profile} audioRef={audioRef} playing={songPlaying} toggle={toggleSong} onEnded={() => setSongPlaying(false)} /> : null}
       {stories.length ? <><StoryPreviewRow stories={stories} onOpen={() => setTab("stories")} /><ProfileRule /></> : null}
 
-      {profile.verified ? <><div className="mx-4 mb-3 flex items-center gap-1.5 text-[13px] text-[var(--ink)]"><ShieldCheck size={15} className="flex-none text-[var(--verified)]" /><span>GRAM&apos;s team has confirmed this profile is official.</span></div><ProfileRule /></> : null}
+      {profile.verified ? <><div className="mx-4 mb-3 flex items-center gap-1.5 text-[13px] text-[var(--ink)]"><ShieldCheck size={15} className="flex-none text-[var(--verified)]" /><span>{tr("GRAM's team has confirmed this profile is official.")}</span></div><ProfileRule /></> : null}
 
       {contentOpen ? null : <ClosedAccountPanel profile={profile} />}
 
@@ -942,7 +948,9 @@ const INFO_TILES = {
   birthday: "linear-gradient(160deg, #ffc35a, #ff8a1f)",
   github: "linear-gradient(160deg, #8a8f9c, #4a4e59)",
   telegram: "linear-gradient(160deg, #6ccdff, #229ed9)",
-  number: "linear-gradient(160deg, #b9a8ff, #6d5fc4)"
+  number: "linear-gradient(160deg, #b9a8ff, #6d5fc4)",
+  username: "linear-gradient(160deg, #9aa8ff, #4f63e0)",
+  about: "linear-gradient(160deg, #c7c7d1, #7c7c8c)"
 } as const;
 
 /** The same tiles as one flat colour, for the styles that tint, outline or colour only the glyph. */
@@ -953,7 +961,9 @@ const INFO_SOLID: Record<keyof typeof INFO_TILES, string> = {
   birthday: "#ffa53a",
   github: "#9aa0ad",
   telegram: "#3bb3ee",
-  number: "#9583f0"
+  number: "#9583f0",
+  username: "#6f80f0",
+  about: "#a3a3b5"
 };
 
 /**
@@ -975,18 +985,33 @@ function pageLook(profile: User, theme: ReturnType<typeof profileTheme>): CSSPro
   } as CSSProperties;
 }
 
+/** «198 подписчиков», «1 подписка» — the Russian count words agree with the number. */
+function countWord(count: number, locale: string, kind: "followers" | "following") {
+  if (locale !== "ru") return kind === "followers" ? (count === 1 ? "follower" : "followers") : "following";
+  const forms = kind === "followers" ? ["подписчик", "подписчика", "подписчиков"] : ["подписка", "подписки", "подписок"];
+  const tens = count % 100;
+  const ones = count % 10;
+  if (tens >= 11 && tens <= 14) return forms[2];
+  if (ones === 1) return forms[0];
+  if (ones >= 2 && ones <= 4) return forms[1];
+  return forms[2];
+}
+
 function InfoRow({
   tile,
   icon: Icon,
   value,
   label,
-  href
+  href,
+  wrap = false
 }: {
   tile: keyof typeof INFO_TILES;
   icon: typeof MapPin;
   value: React.ReactNode;
   label: string;
   href?: string;
+  /** Long text (the bio) wraps instead of being cut to one line. */
+  wrap?: boolean;
 }) {
   const { t } = useLocale();
   const body = (
@@ -999,8 +1024,8 @@ function InfoRow({
         <Icon size={18} weight="fill" />
       </span>
       <span className="min-w-0">
-        <span className={`block truncate text-[15px] leading-5 ${href ? "text-[var(--link)]" : "text-[var(--ink)]"}`}>{value}</span>
-        <span className="block text-[12.5px] leading-4 text-[var(--muted)]">{t(label)}</span>
+        <span className={`info-row-value block ${wrap ? "" : "truncate"} ${href ? "text-[var(--link)]" : "text-[var(--ink)]"}`}>{value}</span>
+        <span className="info-row-label block">{t(label)}</span>
       </span>
     </>
   );
@@ -1025,11 +1050,13 @@ function socialHandle(url: string): string {
 }
 
 function ProfileMeta({ profile }: { profile: User }) {
-  const { t, locale } = useLocale();
+  const { locale } = useLocale();
   const birthday = profile.birthday ? formatBirthday(profile.birthday) : null;
-  const since = new Intl.DateTimeFormat(locale === "ru" ? "ru-RU" : "en-US", { day: "numeric", month: "short", year: "numeric" }).format(new Date(profile.joined_at));
+  // «17 августа 2026 г. • #5 390», as the reference writes the sign-up line.
+  const since = new Intl.DateTimeFormat(locale === "ru" ? "ru-RU" : "en-US", { day: "numeric", month: "long", year: "numeric" }).format(new Date(profile.joined_at));
+  const order = profile.registration_number ? profile.registration_number.toLocaleString(locale === "ru" ? "ru-RU" : "en-US") : null;
   return (
-    <div className="profile-meta mt-4 grid gap-1">
+    <div className="profile-meta mt-4 grid">
       {profile.anonymous_number ? (
         <InfoRow
           tile="number"
@@ -1046,12 +1073,29 @@ function ProfileMeta({ profile }: { profile: User }) {
           label="Anonymous number"
         />
       ) : null}
+      <InfoRow
+        tile="username"
+        icon={AtSign}
+        value={<RelatedUsernames own={profile.username} handles={profile.related_usernames ?? []} profileColor={profile.profile_color} />}
+        label="Username"
+      />
+      {profile.bio ? <InfoRow tile="about" icon={FileText} value={<span className="whitespace-pre-wrap break-words">{profile.bio}</span>} label="About" wrap /> : null}
       {profile.location ? <InfoRow tile="location" icon={MapPin} value={profile.location} label="Location" /> : null}
       {profile.website_url ? <InfoRow tile="website" icon={Globe} value={websiteLabel(profile.website_url)} label="Website" href={profile.website_url} /> : null}
       {birthday ? <InfoRow tile="birthday" icon={GiftIcon} value={birthday} label="Birthday" /> : null}
       {profile.github_url ? <InfoRow tile="github" icon={Code2} value={socialHandle(profile.github_url)} label="GitHub" href={profile.github_url} /> : null}
       {profile.telegram_url ? <InfoRow tile="telegram" icon={Send} value={socialHandle(profile.telegram_url)} label="Telegram" href={profile.telegram_url} /> : null}
-      <InfoRow tile="joined" icon={Clock} value={`${t("On GRAM since")} ${since}`} label="Joined" />
+      <InfoRow
+        tile="joined"
+        icon={Clock}
+        value={
+          <>
+            {since}
+            {order ? <span className="text-[var(--muted)]"> • #{order}</span> : null}
+          </>
+        }
+        label="Registered in GRAM"
+      />
     </div>
   );
 }

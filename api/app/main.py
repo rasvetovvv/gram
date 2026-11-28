@@ -1354,6 +1354,7 @@ async def render_profile(
         cover_gifts=[gifts[slot] for slot in COVER_SLOTS if slot in gifts],
         **(await _profile_stickers(session, user)),
         crown_until=await crown_until(session, user.id),
+        registration_number=await _registration_number(session, user),
         **(await _wall_view(session, user, me)),
         interests=preferences.interests if preferences else [],
         onboarding_complete=preferences.onboarding_complete if preferences else True,
@@ -3991,6 +3992,16 @@ async def _wall_view(session: AsyncSession, user: User, me: User) -> dict[str, A
         "wall_count": count if enabled or user.id == me.id else 0,
         "can_post_on_wall": await may_post_on_wall(session, user, me),
     }
+
+
+async def _registration_number(session: AsyncSession, user: User) -> int:
+    """The account's place in the order of sign-ups, shown as «#N» beside the join date."""
+    return int(
+        await session.scalar(
+            select(func.count()).select_from(User).where(User.joined_at <= user.joined_at)
+        )
+        or 1
+    )
 
 
 async def _birthday_visible(session: AsyncSession, user: User, me: User) -> bool:

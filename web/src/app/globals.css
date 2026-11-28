@@ -5540,3 +5540,36 @@ li[data-mine="true"] .race-row { background: rgba(255, 210, 75, 0.07); }
   box-shadow: none;
   color: #000000;
 }
+
+/* Profile rows as the reference draws them (default «List» style): no tiles, a 16px value over
+   a grey label, thin dividers. The other icon styles keep their tiles. */
+.info-row-value { font-size: 15px; line-height: 20px; }
+.info-row-label { color: var(--muted); font-size: 12.5px; line-height: 16px; }
+[data-icons="color"] .profile-meta .info-tile { display: none; }
+[data-icons="color"] .profile-meta .info-row {
+  min-height: 0;
+  margin: 0;
+  padding: 10px 0;
+  border-radius: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+[data-icons="color"] .profile-meta .info-row:last-child { border-bottom: 0; }
+[data-icons="color"] .profile-meta .info-row-value { font-size: 16px; line-height: 22px; color: #f4f4f5; }
+[data-icons="color"] .profile-meta .info-row-label { margin-top: 2px; color: #8a8a8a; font-size: 13.5px; line-height: 18px; }
+[data-icons="color"] .profile-meta a.info-row:hover { background: transparent; }
+[data-icons="color"] .profile-meta a.info-row .info-row-value { color: var(--theme-accent, var(--link)); }
+
+/* «198 подписчиков · 14 подписок» under the presence line. */
+.profile-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 16px;
+}
+.profile-counts button { border: 0; padding: 0; background: none; color: inherit; transition: opacity 150ms ease; }
+.profile-counts button:hover { opacity: 0.8; }
+.profile-counts strong { color: #ffffff; font-weight: 800; }
+.profile-counts span { color: rgba(255, 255, 255, 0.35); }

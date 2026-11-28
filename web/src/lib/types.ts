@@ -103,6 +103,8 @@ export type User = {
   balance_stickers?: ProfileSticker[];
   /** Set while this account wears the crown it won in last week's race. */
   crown_until?: string | null;
+  /** The account's place in the order of sign-ups. */
+  registration_number?: number | null;
   /** The wall: shown or not, how many posts, and whether I may write on it. */
   wall_enabled?: boolean;
   wall_count?: number;

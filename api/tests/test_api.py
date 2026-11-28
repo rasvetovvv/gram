@@ -6542,3 +6542,12 @@ async def test_a_profile_wall_and_its_privacy(client: AsyncClient) -> None:
     assert (
         await client.post(f"/api/feed/{my_post['id']}/comments", json={"content": "Привет"})
     ).status_code == 403
+
+
+async def test_profiles_carry_their_sign_up_number(client: AsyncClient) -> None:
+    await login_demo(client)
+    leon = (await client.get("/api/users/leon")).json()
+    maya = (await client.get("/api/users/maya")).json()
+    assert leon["registration_number"] >= 1
+    assert maya["registration_number"] >= 1
+    assert leon["registration_number"] != maya["registration_number"]

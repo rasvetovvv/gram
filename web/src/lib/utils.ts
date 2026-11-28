@@ -9,15 +9,21 @@ export function compactNumber(value: number) {
   return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
 }
 
+/** Whether the interface is in Russian: i18n mirrors the chosen locale onto <html lang>. */
+export function isRussianUi() {
+  return typeof document !== "undefined" && document.documentElement.lang === "ru";
+}
+
 export function relativeTime(value: string) {
+  const ru = isRussianUi();
   const diff = Date.now() - new Date(value).getTime();
   const minutes = Math.max(1, Math.floor(diff / 60_000));
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60) return ru ? `${minutes} мин` : `${minutes} min`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h`;
+  if (hours < 24) return ru ? `${hours} ч` : `${hours} h`;
   const days = Math.floor(hours / 24);
-  if (days < 7) return `${days} d`;
-  return new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" }).format(new Date(value));
+  if (days < 7) return ru ? `${days} д` : `${days} d`;
+  return new Intl.DateTimeFormat(ru ? "ru-RU" : "en-US", { day: "numeric", month: "short" }).format(new Date(value));
 }
 
 export function money(value?: number | null) {
