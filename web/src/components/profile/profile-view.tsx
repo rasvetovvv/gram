@@ -341,7 +341,7 @@ export function ProfileView({ username }: { username: string }) {
        * to the page on purpose — a green dot still means "online" everywhere else.
        */
       style={pageLook(profile, theme)}
-      data-layout={profileLayout(profile.profile_layout)}
+      data-layout={layoutAttribute(profileLayout(profile.profile_layout))}
       data-icons={profileIcons(profile.profile_icons)}
       data-tint={profileTint(profile.profile_tint)}
       data-themed={theme.slug === "default" ? "false" : "true"}
@@ -574,6 +574,21 @@ export function ProfileView({ username }: { username: string }) {
           </div>
         ) : null}
 
+      </section>
+      {stickerEditor.stickers.length || stickerEditor.editing ? (
+        <StickerLayer
+          stickers={stickerEditor.stickers}
+          me={meQuery.data?.username}
+          editing={stickerEditor.editing}
+          selected={stickerEditor.selected}
+          onSelect={stickerEditor.setSelected}
+          onChange={stickerEditor.change}
+        />
+      ) : null}
+      </div>
+
+      {/* Below the card, as on the reference: «Читать», the rows, badges, the paid subscription. */}
+      <section className="profile-details px-4 pb-5 sm:px-6">
         {/* The reference's wide white «Читать» under the card; once following, a quiet one. */}
         {!isMe && !profile.blocked_me ? (
           <button
@@ -624,17 +639,6 @@ export function ProfileView({ username }: { username: string }) {
           </button>
         ) : null}
       </section>
-      {stickerEditor.stickers.length || stickerEditor.editing ? (
-        <StickerLayer
-          stickers={stickerEditor.stickers}
-          me={meQuery.data?.username}
-          editing={stickerEditor.editing}
-          selected={stickerEditor.selected}
-          onSelect={stickerEditor.setSelected}
-          onChange={stickerEditor.change}
-        />
-      ) : null}
-      </div>
       {stickerEditor.editing && meQuery.data ? (
         <StickerTray
           owner={meQuery.data}
@@ -1015,6 +1019,11 @@ function countWord(count: number, locale: string, kind: "followers" | "following
   if (ones === 1) return forms[0];
   if (ones >= 2 && ones <= 4) return forms[1];
   return forms[2];
+}
+
+/** The stored default is the reference's card; the old cover-on-top look is «banner». */
+function layoutAttribute(slug: string) {
+  return slug === "classic" ? "card" : slug === "banner" ? "classic" : slug;
 }
 
 function InfoRow({

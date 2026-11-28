@@ -1297,6 +1297,16 @@ function LayoutMini({ slug, from, to }: { slug: string; from: string; to: string
   const band = `linear-gradient(135deg, ${from}, ${to})`;
   const avatar = { background: `linear-gradient(160deg, ${from}, ${to})`, boxShadow: "0 0 0 3px #0d0d11" };
   switch (slug) {
+    case "classic":
+      return (
+        <span className="layout-mini">
+          <i style={{ left: 6, right: 6, top: 6, height: 92, borderRadius: 10, background: `radial-gradient(120% 90% at 30% 0%, ${from}, #141414 75%)` }} />
+          <i style={{ ...avatar, left: "50%", top: 14, width: 30, height: 30, marginLeft: -15 }} />
+          <i style={{ left: "30%", right: "30%", top: 50, height: 6, background: "rgba(255,255,255,.8)" }} />
+          {[0, 1, 2, 3].map((n) => <i key={n} style={{ left: `${10 + n * 20.5}%`, width: "18%", top: 66, height: 16, borderRadius: 5, background: "rgba(255,255,255,.14)" }} />)}
+          <i style={{ left: 10, right: 10, top: 104, height: 10, borderRadius: 6, background: "rgba(255,255,255,.85)" }} />
+        </span>
+      );
     case "centered":
       return (
         <span className="layout-mini">

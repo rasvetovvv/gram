@@ -43,7 +43,7 @@ ProfileEffect = Literal[
     "aurora",
 ]
 ProfileTrail = Literal["none", "petals", "hearts", "sparks", "confetti", "snow", "bubbles", "stars"]
-ProfileLayout = Literal["classic", "centered", "telegram", "discord", "steam"]
+ProfileLayout = Literal["classic", "banner", "centered", "telegram", "discord", "steam"]
 ProfileIcons = Literal["color", "accent", "tinted", "outline", "mono", "plain"]
 ProfileTint = Literal["none", "strip", "card"]
 LevelColor = Literal[

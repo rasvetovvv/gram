@@ -7,7 +7,7 @@
  * keyed off data attributes on the page — the page markup stays one tree for every look.
  */
 
-export type ProfileLayoutSlug = "classic" | "centered" | "telegram" | "discord" | "steam";
+export type ProfileLayoutSlug = "classic" | "banner" | "centered" | "telegram" | "discord" | "steam";
 export type ProfileIconsSlug = "color" | "accent" | "tinted" | "outline" | "mono" | "plain";
 export type ProfileTintSlug = "none" | "strip" | "card";
 export type LevelColorSlug =
@@ -53,7 +53,8 @@ export const NAME_PLATES: { slug: NamePlateSlug; label: string }[] = [
 ];
 
 export const PROFILE_LAYOUTS: { slug: ProfileLayoutSlug; label: string; hint: string }[] = [
-  { slug: "classic", label: "Classic", hint: "Cover on top, avatar on the left" },
+  { slug: "classic", label: "Unixgram", hint: "One card: cover behind, avatar in the middle" },
+  { slug: "banner", label: "Banner", hint: "Cover on top, avatar on the left" },
   { slug: "centered", label: "Centered", hint: "Avatar and name in the middle" },
   { slug: "telegram", label: "Telegram", hint: "A coloured header with the avatar in it" },
   { slug: "discord", label: "Discord", hint: "Banner, status dot and info in cards" },
