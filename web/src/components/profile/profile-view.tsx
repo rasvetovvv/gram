@@ -29,6 +29,7 @@ import {
   MapPin,
   MessageCircle,
   MoreHorizontal,
+  Music2,
   Pause,
   Phone,
   Pin,
@@ -122,6 +123,7 @@ export function ProfileView({ username }: { username: string }) {
    */
   const requestedTab = searchParams.get("tab");
   // Until a tab is picked, the wall leads when the profile has one, as on the reference.
+  const { t: tr } = useLocale();
   const [pickedTab, setTab] = useState<string | null>(
     requestedTab && PROFILE_TABS.includes(requestedTab) ? requestedTab : null
   );
@@ -633,8 +635,14 @@ export function ProfileView({ username }: { username: string }) {
       {/* One label over the group: repeating «CHANNEL» above each card read as three headings. */}
       {communityQueries.some((query) => query.data) ? (
         <section className="mx-4 mb-3">
-          <div className="mb-2 text-[11px] font-semibold uppercase tracking-[.08em] text-[#52525c]">
-            {communityQueries.filter((query) => query.data).length > 1 ? "Channels" : "Channel"}
+          {/* The reference's label: «КАНАЛ» and the subscriber count as a chip beside it. */}
+          <div className="profile-section-label">
+            {communityQueries.filter((query) => query.data).length > 1 ? tr("Channels") : tr("Channel")}
+            {communityQueries.filter((query) => query.data).length === 1 ? (
+              <span className="profile-section-chip">
+                {communityQueries.find((query) => query.data)?.data?.members_count ?? 0} {tr("subscribers")}
+              </span>
+            ) : null}
           </div>
           <div className="stagger-in grid gap-2">
             {communityQueries.map((query, index) =>
@@ -658,11 +666,11 @@ export function ProfileView({ username }: { username: string }) {
 
       {contentOpen ? (
       <Tabs.Root value={tab} onValueChange={setTab}>
-        <Tabs.List className="sticky top-[56px] z-30 flex overflow-x-auto border-b border-[var(--line-structural)] bg-[var(--header)] backdrop-blur-xl [scrollbar-width:none]" aria-label="Profile sections">
+        <Tabs.List className="profile-tab-strip sticky top-[56px] z-30 flex overflow-x-auto bg-[var(--header)] backdrop-blur-xl [scrollbar-width:none]" aria-label="Profile sections">
           {/* English, like every other tab strip in the product and in the reference. */}
           {wallShown ? <ProfileTab value="wall" label="Wall" accent={tabAccent} /> : null}
           <ProfileTab value="posts" label="Posts" accent={tabAccent} />
-          <ProfileTab value="stories" label={stories.length ? `Stories • ${stories.length}` : "Stories"} accent={tabAccent} />
+          <ProfileTab value="stories" label="Stories" accent={tabAccent} />
           <ProfileTab value="replies" label="Replies" accent={tabAccent} />
           <ProfileTab value="media" label="Media" accent={tabAccent} />
           <ProfileTab value="gifts" label="Gifts" accent={tabAccent} emblems={tabGifts} me={meQuery.data?.username} />
@@ -761,12 +769,11 @@ function ProfileTab({
   emblems?: RichGift[];
   me?: string;
 }) {
+  const { t } = useLocale();
+  // A pill per section, the open one white — the reference's tab strip.
   return (
-    <Tabs.Trigger
-      value={value}
-      className="group relative flex shrink-0 items-center gap-1.5 border-0 bg-transparent px-5 py-4 text-[15px] font-medium text-[var(--dim)] transition-colors hover:bg-white/5 data-[state=active]:font-bold data-[state=active]:text-white"
-    >
-      {label}
+    <Tabs.Trigger value={value} className="profile-tab-pill" style={{ "--tab-accent": accent } as CSSProperties}>
+      {t(label)}
       {emblems?.length ? (
         <span className="flex items-center -space-x-1.5">
           {emblems.map((gift) => (
@@ -781,11 +788,6 @@ function ProfileTab({
           ))}
         </span>
       ) : null}
-      <span
-        aria-hidden
-        className="absolute bottom-0 left-1/2 h-1 w-14 -translate-x-1/2 rounded-full opacity-0 transition-opacity group-data-[state=active]:opacity-100"
-        style={{ background: accent }}
-      />
     </Tabs.Trigger>
   );
 }
@@ -1064,7 +1066,21 @@ function ProfileMeta({ profile }: { profile: User }) {
  * channel; it was the creation date, which answered a question nobody asked of a channel card.
  */
 function FeaturedCommunityCard({ community, latestPost }: { community: Community; latestPost?: string }) {
-  return <Link href={`/c/${community.slug}`} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 rounded-[24px] bg-[var(--surface)] p-4 transition-colors hover:bg-[var(--surface-raised)]"><div className="relative size-12 overflow-hidden rounded-full bg-[var(--surface-raised)]">{community.avatar_url ? <Image src={community.avatar_url} alt={community.title} fill sizes="48px" className="object-cover" /> : <span className="grid h-full place-items-center font-black text-[var(--primary-strong)]">{community.title.slice(0,1)}</span>}</div><span className="min-w-0"><span className="flex items-center gap-1.5"><strong className="truncate text-[15px] font-bold">{community.title}</strong>{community.is_verified ? <VerifiedMark /> : null}</span><span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">{latestPost ?? community.description}</span></span><span className="grid justify-items-end gap-0.5 self-center text-right"><strong className="text-[15px] font-bold leading-none">{compactNumber(community.members_count)}</strong><span className="text-[11px] leading-none text-[var(--dim)]">{community.members_count === 1 ? "subscriber" : "subscribers"}</span></span></Link>;
+  const { t } = useLocale();
+  return (
+    <Link href={`/c/${community.slug}`} className="profile-channel-card">
+      <span className="relative size-[53px] flex-none overflow-hidden rounded-full bg-[var(--surface-raised)]">
+        {community.avatar_url ? <Image src={community.avatar_url} alt={community.title} fill sizes="53px" className="object-cover" /> : <span className="grid h-full place-items-center font-black text-[var(--primary-strong)]">{community.title.slice(0, 1)}</span>}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <strong className="profile-channel-name">{community.title}</strong>
+          {community.is_verified ? <VerifiedMark size={16} /> : null}
+        </span>
+        <span className="profile-channel-latest">{latestPost ?? t("No posts yet")}</span>
+      </span>
+    </Link>
+  );
 }
 
 /**
@@ -1284,19 +1300,52 @@ function StoryPreviewRow({ stories, onOpen }: { stories: { id: string; title: st
 
 /** The reference renders profile music as a full-bleed hairline strip, not a card. */
 function ProfileSong({ profile, audioRef, playing, toggle, onEnded }: { profile: User; audioRef: React.RefObject<HTMLAudioElement | null>; playing: boolean; toggle: () => void; onEnded: () => void }) {
-  const title = profile.profile_song_title || "Profile song";
-  const artist = profile.profile_song_artist || "GRAM profile music";
+  const { t } = useLocale();
+  const title = profile.profile_song_title || t("Profile song");
+  const artist = profile.profile_song_artist || "GRAM";
+  const theme = profileTheme(profile.profile_color);
+  const [length, setLength] = useState(0);
+  const [left, setLeft] = useState<number | null>(null);
+  const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+  // The reference's song card: the cover, the title over the artist, the time, a white play button.
   return (
-    <section className="mb-3 flex items-center border-y border-white/[0.045] bg-[#151515]">
-      <button
-        className="flex h-5 min-w-0 flex-1 items-center justify-center gap-1.5 border-0 bg-transparent px-4 text-xs font-medium text-[#e4e4e7] transition-colors hover:bg-white/[0.035]"
-        onClick={toggle}
-        aria-label={playing ? "Pause profile song" : "Play profile song"}
-      >
-        {playing ? <Pause size={12} className="shrink-0 fill-current text-white" /> : <Play size={12} className="shrink-0 fill-current text-white" />}
-        <span className="truncate">{artist} — {title}</span>
+    <section className="profile-song mx-4 mb-3" data-playing={playing ? "true" : "false"}>
+      <span className="profile-song-cover" style={{ background: `linear-gradient(150deg, ${theme.from}, ${theme.to})` }} aria-hidden>
+        {playing ? (
+          <span className="profile-song-bars">
+            <i />
+            <i />
+            <i />
+          </span>
+        ) : (
+          <Music2 size={22} weight="fill" />
+        )}
+      </span>
+      <span className="min-w-0 flex-1">
+        <strong className="profile-song-title">{title}</strong>
+        <span className="profile-song-artist">{artist}</span>
+      </span>
+      {length ? <span className="profile-song-time tabular">{clock(left ?? length)}</span> : null}
+      <button type="button" className="profile-song-play" onClick={toggle} aria-label={playing ? t("Pause") : t("Play")}>
+        {playing ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}
       </button>
-      <audio ref={audioRef} src={profile.profile_song_url ?? undefined} preload="none" onEnded={onEnded} />
+      <audio
+        ref={audioRef}
+        src={profile.profile_song_url ?? undefined}
+        preload="metadata"
+        onLoadedMetadata={(event) => {
+          const total = event.currentTarget.duration;
+          if (Number.isFinite(total)) setLength(total);
+        }}
+        onTimeUpdate={(event) => {
+          const node = event.currentTarget;
+          if (Number.isFinite(node.duration)) setLeft(Math.max(0, node.duration - node.currentTime));
+        }}
+        onEnded={() => {
+          setLeft(null);
+          onEnded();
+        }}
+      />
     </section>
   );
 }

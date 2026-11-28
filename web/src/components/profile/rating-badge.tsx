@@ -1,9 +1,8 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
-import { useState } from "react";
-import { BottomSheet } from "@/components/ui/bottom-sheet";
-import { AlertTriangle, Gift, ShoppingBag, Star } from "@/components/icons";
+import { useState, type CSSProperties } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { AlertTriangle, Crown, Gift, Tag } from "@/components/icons";
 import { useLocale } from "@/lib/i18n";
 import type { User } from "@/lib/types";
 
@@ -51,78 +50,79 @@ function RatingSheet({
   isMe: boolean;
 }) {
   const { t } = useLocale();
-  const reduceMotion = useReducedMotion();
   const level = profile.rating_level ?? 0;
   const negative = level < 0;
   const progress = negative ? 1 : Math.max(0.04, Math.min(1, profile.rating_progress ?? 0));
+  const compact = (value: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+  const points = profile.rating_points;
+  const next = profile.rating_next_level_at;
+  // The pill rides the end of the bar, kept inside the card at either extreme.
+  const pillAt = Math.min(82, Math.max(18, progress * 100));
   const rules = [
-    {
-      icon: Gift,
-      title: t("Gifts from the store"),
-      sign: "plus" as const,
-      text: t("100% of Stars spent on gifts and their upgrades — for yourself or as a present.")
-    },
-    {
-      icon: ShoppingBag,
-      title: t("Market, Premium and subscriptions"),
-      sign: "plus" as const,
-      text: t("20% of Stars spent on the market (gifts, usernames, numbers), on Premium and on paid subscriptions.")
-    },
-    {
-      icon: Star,
-      title: t("Selling gifts"),
-      sign: "minus" as const,
-      text: t("85% of the price of every gift sold. Only the seller loses it — whoever gave the gift keeps theirs.")
-    }
+    { icon: Gift, title: t("Gifts from the store"), sign: "plus" as const, text: t("100% of Stars spent on gifts and their upgrades — for yourself or as a present.") },
+    { icon: Crown, title: t("Market, Premium and subscriptions"), sign: "plus" as const, text: t("20% of Stars spent on the market (gifts, usernames, numbers), on Premium and on paid subscriptions.") },
+    { icon: Tag, title: t("Selling gifts"), sign: "minus" as const, text: t("85% of the price of every gift sold. Only the seller loses it — whoever gave the gift keeps theirs.") }
   ];
   return (
-    <BottomSheet open={open} onOpenChange={onOpenChange} title={t("Rating")}>
-      <div className="grid gap-5 pb-2">
-        <div className="pt-2">
-          <div className="relative h-9 overflow-hidden rounded-full bg-[var(--surface-raised)] shadow-[inset_0_0_0_1px_var(--line)]">
-            <motion.div
-              className="rating-bar absolute inset-y-0 left-0 rounded-full"
-              data-negative={negative ? "true" : "false"}
-              initial={reduceMotion ? false : { width: "0%" }}
-              animate={{ width: `${progress * 100}%` }}
-              transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-            />
-            <span className="relative z-10 flex h-full items-center justify-between px-4 text-[13px] font-bold">
-              <span>{negative ? t("Below zero") : `${t("Level")} ${level}`}</span>
-              {!negative && profile.rating_next_level_at ? <span className="text-white/75">{t("Level")} {level + 1}</span> : null}
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="gift-popup-overlay" />
+        <Dialog.Content className="rating-popup" aria-describedby={undefined}>
+          {/* The pill pops in at the bar's start, rides to the progress point, swings once and
+              settles level — the reference's motion, measured frame by frame, in CSS keyframes. */}
+          <div className="rating-meter" style={{ "--pill-at": `${pillAt}%`, "--fill": `${progress * 100}%` } as CSSProperties}>
+            <span className="rating-pill" data-negative={negative ? "true" : "false"}>
+              {negative ? <AlertTriangle size={20} weight="fill" /> : <Crown size={22} weight="fill" />}
+              {negative ? (
+                <strong>{t("Below zero")}</strong>
+              ) : typeof points === "number" ? (
+                <>
+                  <strong>{compact(points)}</strong>
+                  {next ? <small>/ {compact(next)}</small> : null}
+                </>
+              ) : (
+                <strong>{level}</strong>
+              )}
             </span>
+            <div className="rating-track">
+              <div className="rating-fill" data-negative={negative ? "true" : "false"} />
+              <span className="rating-track-labels">
+                <span>{negative ? t("Below zero") : `${t("Level")} ${level}`}</span>
+                {!negative && next ? <span>{t("Level")} {level + 1}</span> : null}
+              </span>
+            </div>
           </div>
-          {isMe && typeof profile.rating_points === "number" ? (
-            <p className="mb-0 mt-2 text-center text-[13px] text-[var(--muted)]">
-              <span className="tabular font-semibold text-[var(--ink)]">{profile.rating_points.toLocaleString()}</span>
-              {profile.rating_next_level_at ? <> / <span className="tabular">{profile.rating_next_level_at.toLocaleString()}</span></> : null}
-              {" "}{t("rating points")}
-            </p>
-          ) : null}
-        </div>
-        <p className="m-0 text-center text-[15px] leading-6 text-[var(--muted)]">
-          {t("The rating shows how many Stars a person has spent in GRAM. It is affected by:")}
-        </p>
-        <ul className="m-0 grid list-none gap-4 p-0">
-          {rules.map((rule) => (
-            <li key={rule.title} className="flex items-start gap-3">
-              <span className="grid size-10 flex-none place-items-center rounded-[12px] bg-[var(--surface-raised)] text-[var(--ink)] shadow-[inset_0_0_0_1px_var(--line)]">
-                <rule.icon size={20} />
-              </span>
-              <span className="min-w-0">
-                <strong className="block text-[15px]">{rule.title}</strong>
-                <span className="mt-0.5 block text-[13.5px] leading-5 text-[var(--muted)]">
-                  <span className="rating-sign" data-sign={rule.sign}>{rule.sign === "plus" ? t("plus") : t("minus")}</span>{" "}
-                  {rule.text}
+          <Dialog.Title className="rating-popup-title">{t("Rating")}</Dialog.Title>
+          <p className="rating-popup-lead">
+            {isMe ? (
+              t("The rating reflects your activity in GRAM. What affects it:")
+            ) : (
+              <>
+                {t("The rating reflects the activity of")} <strong>{profile.display_name}</strong> {t("in GRAM. What affects it:")}
+              </>
+            )}
+          </p>
+          <ul className="rating-rules">
+            {rules.map((rule) => (
+              <li key={rule.title}>
+                <rule.icon size={26} />
+                <span className="min-w-0">
+                  <strong>{rule.title}</strong>
+                  <span className="rating-rule-text">
+                    <span className="rating-chip" data-sign={rule.sign}>
+                      {rule.sign === "plus" ? t("credited") : t("deducted")}
+                    </span>{" "}
+                    {rule.text}
+                  </span>
                 </span>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <button type="button" className="profile-primary-action !min-h-12 w-full text-[16px] font-bold" onClick={() => onOpenChange(false)}>
-          OK
-        </button>
-      </div>
-    </BottomSheet>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="rating-popup-ok" onClick={() => onOpenChange(false)}>
+            {t("Got it")}
+          </button>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

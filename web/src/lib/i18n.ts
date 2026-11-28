@@ -50,8 +50,8 @@ const RU: Record<string, string> = {
   "Gifts from the store": "Подарки из магазина",
   "Market, Premium and subscriptions": "Маркет, Premium и подписки",
   "Selling gifts": "Продажа подарков",
-  "100% of Stars spent on gifts and their upgrades — for yourself or as a present.": "100% Stars, потраченных на подарки и их улучшение — себе и в подарок.",
-  "20% of Stars spent on the market (gifts, usernames, numbers), on Premium and on paid subscriptions.": "20% Stars, потраченных на маркете (подарки, юзернеймы, номера), на Premium и платные подписки.",
+  "100% of Stars spent on gifts and their upgrades — for yourself or as a present.": "100% звёзд, потраченных на подарки и их улучшение — себе и в подарок.",
+  "20% of Stars spent on the market (gifts, usernames, numbers), on Premium and on paid subscriptions.": "20% звёзд, потраченных на маркете (подарки, юзернеймы, номера), на Premium и платные подписки.",
   "85% of the price of every gift sold. Only the seller loses it — whoever gave the gift keeps theirs.": "85% цены каждого проданного подарка. Снимается у того, кто продал: подаривший ничего не теряет.",
   "The rating shows how many Stars a person has spent in GRAM. It is affected by:": "Рейтинг показывает, сколько Stars человек потратил в GRAM. На него влияют:",
   // Profile facts and name styling
@@ -521,6 +521,21 @@ const RU: Record<string, string> = {
   "Anyone can comment on your posts.": "Комментировать может любой.",
   "Only people who follow you can comment on your posts.": "Комментировать могут только ваши подписчики.",
   "Nobody else can comment on your posts.": "Комментарии закрыты для всех, кроме вас.",
+  "Profile song": "Песня профиля",
+  "Channel": "Канал",
+  "Channels": "Каналы",
+  "subscribers": "подписчиков",
+  "No posts yet": "Пока нет публикаций",
+  "The rating reflects your activity in GRAM. What affects it:": "Рейтинг отражает вашу активность в GRAM. Что на него влияет:",
+  "The rating reflects the activity of": "Рейтинг отражает активность",
+  "in GRAM. What affects it:": "в GRAM. Что на него влияет:",
+  "credited": "начисляется",
+  "deducted": "списывается",
+  "Got it": "Понятно",
+  "Posts": "Посты",
+  "Stories": "Истории",
+  "Replies": "Ответы",
+  "Media": "Медиа",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

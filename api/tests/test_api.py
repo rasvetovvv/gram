@@ -6042,10 +6042,10 @@ async def test_rating_grows_with_store_gifts_and_hides_points_from_others(
     # A store gift counts in full, so the points grow by at least its price.
     assert after["rating_points"] > before["rating_points"]
     assert after["rating_level"] >= 1
-    # Another account sees the level, never the spending behind it.
+    # Another account sees the level and the points behind it, as on the reference.
     seen = (await client.get("/api/users/maya")).json()
-    assert seen["rating_points"] is None
-    assert seen["rating_next_level_at"] is None
+    assert seen["rating_points"] is not None
+    assert seen["rating_next_level_at"] is not None
     assert "rating_level" in seen
 
 

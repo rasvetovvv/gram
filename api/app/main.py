@@ -1375,8 +1375,9 @@ async def render_profile(
         streak_days=details.streak_days if details else 0,
         rating_level=rating.level,
         rating_progress=rating.progress,
-        rating_points=rating.points if user.id == me.id else None,
-        rating_next_level_at=rating.next_level_at if user.id == me.id else None,
+        # Shown to everyone, as on the reference: the pill over the rating bar reads «5.8K / 8.7K».
+        rating_points=rating.points,
+        rating_next_level_at=rating.next_level_at,
         last_seen_at=last_seen_at,
         presence_hidden=presence_hidden,
         status_emoji=settings.status_emoji if settings else None,
