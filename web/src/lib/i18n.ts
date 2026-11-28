@@ -26,6 +26,12 @@ const KEY = "gram.locale";
  * the switcher is just adding its lines below.
  */
 const RU: Record<string, string> = {
+  "mo": "мес",
+  "Subscribe to the author": "Подписаться на автора",
+  "Paid subscription active": "Платная подписка активна",
+  "Tap to cancel your request": "Нажмите, чтобы отменить запрос",
+  "QR code": "QR-код",
+  "Chat": "Чат",
   "GRAM's team has confirmed this profile is official.": "Аккаунт подтверждён командой GRAM как официальный.",
   "Choose badges": "Выбрать значки",
   "Badges": "Значки",

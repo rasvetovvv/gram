@@ -10,12 +10,12 @@
   --muted: #8b8f98;
   --faint: #83838d;
   --dim: #71717a;
-  --void: #000000;
-  --canvas: #000000;
-  --surface: #121216;
-  --surface-raised: #17181d;
-  --surface-2: #1c1c22;
-  --surface-pressed: #0b0b0e;
+  --void: #0a0a0a;
+  --canvas: #0a0a0a;
+  --surface: #141414;
+  --surface-raised: #1a1a1c;
+  --surface-2: #1f1f22;
+  --surface-pressed: #101012;
   --line: rgba(255, 255, 255, 0.07);
   --line-strong: rgba(255, 255, 255, 0.13);
   --line-structural: #27272a;
@@ -31,11 +31,11 @@
   --stars-dim: rgba(255, 149, 0, 0.1);
   --danger: #e53935;
   --verified: #3390ec;
-  --sheet: #09090b;
+  --sheet: #0f0f10;
   --sheet-line: #27272a;
   --menu: rgba(28, 28, 30, 0.75);
   --menu-blur: blur(50px);
-  --header: rgba(0, 0, 0, 0.8);
+  --header: rgba(10, 10, 10, 0.82);
   --hover: rgba(255, 255, 255, 0.06);
   --bubble-in: #1f2630;
   --bubble-out: #6d5fc4;
@@ -56,7 +56,7 @@
      resting size and back. */
   --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-pop: cubic-bezier(0.3, 1.3, 0.45, 1);
-  --glass: rgba(18, 18, 22, 0.78);
+  --glass: rgba(20, 20, 22, 0.8);
   --font-ui: "Rubik Variable", Rubik, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -5573,3 +5573,28 @@ li[data-mine="true"] .race-row { background: rgba(255, 210, 75, 0.07); }
 .profile-counts button:hover { opacity: 0.8; }
 .profile-counts strong { color: #ffffff; font-weight: 800; }
 .profile-counts span { color: rgba(255, 255, 255, 0.35); }
+
+/* The reference's wide «Читать»: white and full width under the card; quiet once following. */
+.profile-follow-wide {
+  display: flex;
+  width: 100%;
+  min-height: 54px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #000000;
+  font-size: 17px;
+  font-weight: 700;
+  transition: transform 160ms var(--ease-pop), background 160ms ease, opacity 160ms ease;
+}
+.profile-follow-wide:active { transform: scale(0.98); }
+.profile-follow-wide:disabled { opacity: 0.6; }
+.profile-follow-wide[data-state="following"],
+.profile-follow-wide[data-state="requested"] {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+.action-tile-more { width: 100%; }

@@ -69,7 +69,7 @@ export const metadata: Metadata = {
  * small screens, which is the size iOS stops zooming at.
  */
 export const viewport: Viewport = {
-  themeColor: "#000000",
+  themeColor: "#0a0a0a",
   colorScheme: "dark",
   width: "device-width",
   initialScale: 1,

@@ -41,7 +41,6 @@ import {
   RefreshCw,
   Reply,
   Send,
-  Share2,
   ShieldCheck,
   Sparkles,
   Star,
@@ -440,10 +439,7 @@ export function ProfileView({ username }: { username: string }) {
               // offers only what still works — sharing it and reporting it.
               <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
             ) : (
-              <>
-                <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
-                <button className={profile.is_following || profile.follow_requested ? "quiet-button" : "profile-primary-action"} onClick={() => follow.mutate()} disabled={follow.isPending} title={profile.follow_requested ? "Tap to cancel your request" : undefined}>{profile.is_following ? <><Check size={16} />{tr("Following")}</> : profile.follow_requested ? <><Clock size={15} />{tr("Requested")}</> : tr("Follow")}</button>
-              </>
+              null
             )}
           </div>
         </div>
@@ -563,10 +559,11 @@ export function ProfileView({ username }: { username: string }) {
 
         {/* A visitor's ways to reach this person, as one row of tiles: icon over label. */}
         {!isMe && !profile.blocked_me ? (
-          <div className="profile-tiles mt-4 grid grid-cols-3 gap-2">
-            <ActionTile icon={MessageCircle} label="Message" onClick={() => directChat.mutate()} disabled={directChat.isPending} />
+          <div className="profile-tiles mt-4 grid grid-cols-4 gap-2">
+            <ActionTile icon={MessageCircle} label="Chat" onClick={() => directChat.mutate()} disabled={directChat.isPending} />
             <ActionTile icon={GiftIcon} label="Gift" onClick={() => setGiftSheetOpen(true)} />
-            <ActionTile icon={Share2} label="Share" onClick={shareProfile} />
+            <ActionTile icon={QrCode} label="QR code" onClick={() => setQrOpen(true)} />
+            <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} asTile />
           </div>
         ) : null}
 
@@ -577,8 +574,24 @@ export function ProfileView({ username }: { username: string }) {
           </div>
         ) : null}
 
+        {/* The reference's wide white «Читать» under the card; once following, a quiet one. */}
+        {!isMe && !profile.blocked_me ? (
+          <button
+            type="button"
+            className="profile-follow-wide"
+            data-state={profile.is_following ? "following" : profile.follow_requested ? "requested" : "idle"}
+            onClick={() => follow.mutate()}
+            disabled={follow.isPending}
+            title={profile.follow_requested ? tr("Tap to cancel your request") : undefined}
+          >
+            {profile.is_following ? <><Check size={18} />{tr("Following")}</> : profile.follow_requested ? <><Clock size={17} />{tr("Requested")}</> : tr("Follow")}
+          </button>
+        ) : null}
+
+        <ProfileMeta profile={profile} />
         {/* Badges are a choice, so their owner gets the way to make it right where they show. */}
-        <div className="mt-3 flex items-center gap-2">
+        <div className="profile-badges-row mt-4 flex items-center gap-2">
+          {profile.badges?.length || isMe ? <span className="profile-section-label !mb-0 mr-1">{tr("Badges")}</span> : null}
           {profile.badges?.length ? <BadgeStrip badges={profile.badges} /> : null}
           {isMe ? (
             <button
@@ -591,7 +604,6 @@ export function ProfileView({ username }: { username: string }) {
             </button>
           ) : null}
         </div>
-        <ProfileMeta profile={profile} />
 
 
         {!isMe && !profile.blocked_me && profile.paid_subscription_enabled && (profile.subscription_price_stars ?? 0) > 0 ? (
@@ -608,7 +620,7 @@ export function ProfileView({ username }: { username: string }) {
             onClick={() => (profile.is_subscribed ? setCancelSubOpen(true) : subscription.mutate())}
             disabled={subscription.isPending}
           >
-            <Star size={18} fill="currentColor" />{profile.is_subscribed ? "Paid subscription active" : `Subscribe · ${profile.subscription_price_stars} ★ / mo`}
+            <Star size={18} fill="currentColor" />{profile.is_subscribed ? tr("Paid subscription active") : `${tr("Subscribe to the author")} ${profile.subscription_price_stars} ★ / ${tr("mo")}`}
           </button>
         ) : null}
       </section>
@@ -798,7 +810,8 @@ function ProfileTab({
   );
 }
 
-function ProfileMoreMenu({ profile, isMe, shareProfile }: { profile: User; isMe: boolean; shareProfile: () => Promise<void> }) {
+function ProfileMoreMenu({ profile, isMe, shareProfile, asTile = false }: { profile: User; isMe: boolean; shareProfile: () => Promise<void>; asTile?: boolean }) {
+  const { t: tr } = useLocale();
   const item = "flex min-h-12 cursor-pointer items-center gap-3 rounded-[14px] px-3 text-[0.95rem] font-semibold outline-none focus:bg-[#27272a] data-[highlighted]:bg-[#27272a]";
   const queryClient = useQueryClient();
   const { notify } = useToast();
@@ -863,7 +876,14 @@ function ProfileMoreMenu({ profile, isMe, shareProfile }: { profile: User; isMe:
     <>
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button className={OUTLINE_ACTION} aria-label="More"><MoreHorizontal size={16} /></button>
+        {asTile ? (
+          <button type="button" className="action-tile action-tile-more" aria-label={tr("More")}>
+            <MoreHorizontal size={22} weight="bold" />
+            <span>{tr("More")}</span>
+          </button>
+        ) : (
+          <button className={OUTLINE_ACTION} aria-label="More"><MoreHorizontal size={16} /></button>
+        )}
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={8} className="z-[90] min-w-[232px] rounded-[20px] bg-[#17171d] p-1.5 shadow-[0_18px_50px_rgba(0,0,0,.55)]">
