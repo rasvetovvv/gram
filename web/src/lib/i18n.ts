@@ -663,6 +663,8 @@ const RU: Record<string, string> = {
   "local build": "локальная сборка",
   "Collections": "Коллекции",
   "Privacy": "Конфиденциальность",
+  "Feed mode": "Разделы ленты",
+  "New post": "Новая запись",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

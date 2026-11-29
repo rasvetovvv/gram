@@ -75,7 +75,7 @@ export function StoriesRail() {
   if (!me) return null;
 
   return (
-    <section className="border-y border-[var(--line)] py-3.5" aria-label="Stories from people you follow">
+    <section className="py-3.5" aria-label="Stories from people you follow">
       <div className="flex gap-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-6">
         {/* Mine first: the rail is also where a story is published from. */}
         <div className="flex w-[66px] flex-none flex-col items-center gap-2">

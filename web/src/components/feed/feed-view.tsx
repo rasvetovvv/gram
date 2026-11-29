@@ -27,6 +27,9 @@ function atTop() {
   return typeof window === "undefined" || window.scrollY < TOP_THRESHOLD;
 }
 
+const FEED_TABS = ["for-you", "following", "topics"] as const;
+const FEED_TAB_LABEL = { "for-you": "For you", following: "Subscriptions", topics: "Tags" } as const;
+
 export function FeedView() {
   const { t } = useLocale();
   const openComposer = useUiStore((state) => state.openComposer);
@@ -156,53 +159,48 @@ export function FeedView() {
         </span>
       </div>
 
-      <header className="channel-header feed-header">
-        <div>
-          <h1 className="channel-title">{t("Feed")}</h1>
-          <p className="channel-subtitle">{t("People, communities and topics close to you")}</p>
-        </div>
-        <span className="flex items-center gap-1">
-          {/* The reference keeps the star balance in the feed's own header on wide screens too. */}
-          <Link
-            href="/stars"
-            className="hidden min-h-9 items-center gap-1.5 rounded-full bg-[var(--surface-raised)] px-3 text-sm font-extrabold text-[var(--stars)] transition hover:brightness-110 lg:flex"
-            aria-label={`Stars: ${me?.stars_balance ?? 0}`}
-          >
-            <Star size={15} fill="currentColor" />
+      {/* The reference's head: no title, one floating pill of sections with a sliding
+          highlight, and the star balance at the right. It stays at the top while reading. */}
+      <header className="feed-tabs-bar">
+        <span aria-hidden />
+        <nav
+          className="feed-tabs"
+          role="tablist"
+          aria-label={t("Feed mode")}
+          style={{ "--tab-count": FEED_TABS.length, "--tab-index": FEED_TABS.indexOf(mode) } as React.CSSProperties}
+        >
+          <span className="feed-tabs-indicator" aria-hidden />
+          {FEED_TABS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              className="feed-tab"
+              aria-selected={mode === value}
+              data-active={mode === value}
+              onClick={() => {
+                // Switching the section is the reader's own move: nothing is held back from it.
+                setMode(value);
+                setHeld(null);
+              }}
+            >
+              {t(FEED_TAB_LABEL[value])}
+            </button>
+          ))}
+        </nav>
+        <span className="flex justify-end">
+          <Link href="/stars" className="feed-balance" aria-label={`${t("Stars")}: ${me?.stars_balance ?? 0}`}>
+            <Star size={17} fill="currentColor" />
             {compactNumber(me?.stars_balance ?? 0)}
           </Link>
         </span>
       </header>
 
-      <div className="px-3 pb-3 sm:px-5">
-        <div className="segmented-control" role="tablist" aria-label="Feed mode">
-          {[
-            { value: "for-you" as const, label: t("For you") },
-            { value: "following" as const, label: t("Subscriptions") },
-            { value: "topics" as const, label: t("Tags") }
-          ].map((item) => (
-            <button
-              key={item.value}
-              role="tab"
-              aria-selected={mode === item.value}
-              data-active={mode === item.value}
-              onClick={() => {
-                // Switching the section is the reader's own move: nothing is held back from it.
-                setMode(item.value);
-                setHeld(null);
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
       {/* Subscriptions, not the authors of the posts below: a rail that changes with the
           algorithm is not a way back to anybody. */}
       <StoriesRail />
 
-      <section className="border-b border-[var(--line)] px-3 py-3 sm:px-5" aria-label="New post">
+      <section className="feed-composer-card" aria-label={t("New post")}>
         <PostComposer avatarUrl={me?.avatar_url} displayName={me?.display_name} />
       </section>
 

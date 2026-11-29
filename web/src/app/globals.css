@@ -6114,12 +6114,6 @@ html[data-chat-wallpaper="graphite"] .chat-wallpaper::after {
 /* On wide windows the reference scales the whole messages screen up by 1.18 — list, header,
    messages and composer — so it reads like a desktop app rather than a phone layout in a big
    window. Same factor, same parts. */
-@media (min-width: 1400px) {
-  .chat-split-list,
-  .chat-split-thread > :not(.chat-wallpaper):not(.chat-thread-scroll),
-  .chat-thread-scroll > .chat-column,
-  .chat-split > .chat-info-sheet { zoom: 1.18; }
-}
 
 /*
  * Notifications, measured from the reference: flat rows on the page (no cards), 12px/16px
@@ -6198,4 +6192,146 @@ html[data-chat-wallpaper="graphite"] .chat-wallpaper::after {
   background: #5468f5;
   transform: translateY(-50%);
 }
+
+/*
+ * Wave «everything like the reference» (unixgram, 2026-11-29):
+ * - no right rail; every page is one centred column, 744px wide;
+ * - wide windows scale the column like the reference does: 1.12 from 1024px, 1.25 from 1440px
+ *   (and the messenger 1.08 / 1.18);
+ * - the feed's head is a floating tab pill with a sliding highlight and the star balance;
+ * - posts are separate rounded cards everywhere.
+ */
+@media (min-width: 900px) {
+  .channel-frame { max-width: 744px; }
+}
+@media (min-width: 1024px) {
+  .app-grid:not(:has([data-chat-shell="true"])) .channel-frame { zoom: 1.12; }
+  .chat-split-list,
+  .chat-split-thread > :not(.chat-wallpaper):not(.chat-thread-scroll),
+  .chat-thread-scroll > .chat-column,
+  .chat-split > .chat-info-sheet { zoom: 1.08; }
+}
+@media (min-width: 1440px) {
+  .app-grid:not(:has([data-chat-shell="true"])) .channel-frame { zoom: 1.25; }
+  .chat-split-list,
+  .chat-split-thread > :not(.chat-wallpaper):not(.chat-thread-scroll),
+  .chat-thread-scroll > .chat-column,
+  .chat-split > .chat-info-sheet { zoom: 1.18; }
+  .app-grid[data-rail="true"] { grid-template-columns: 72px minmax(0, 1fr); }
+}
+.context-rail { display: none !important; }
+
+.feed-tabs-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 420px) 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--header);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+.feed-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--tab-count), minmax(0, 1fr));
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: #000;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.feed-tabs-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: calc(3px + var(--tab-index) * (100% - 6px) / var(--tab-count));
+  width: calc((100% - 6px) / var(--tab-count));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  transition: left 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+}
+.feed-tab {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  padding: 10px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #6d6d6d;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.18s ease-out;
+}
+.feed-tab:hover { color: #d4d4d8; }
+.feed-tab[data-active="true"] { color: #f7f7f7; }
+.feed-balance {
+  display: inline-flex;
+  height: 36px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.1);
+  color: #fbbf24;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.15s ease;
+}
+.feed-balance:hover { background: rgba(251, 191, 36, 0.16); }
+@media (max-width: 899px) {
+  .feed-tabs-bar { grid-template-columns: minmax(0, 1fr); padding: 8px 12px; }
+  .feed-tabs-bar > :first-child,
+  .feed-tabs-bar > :last-child { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .feed-tabs-indicator { transition: none; }
+}
+
+.feed-composer-card {
+  margin: 4px 8px 8px;
+  padding: 12px 16px;
+  border-radius: 20px;
+  background: rgba(8, 10, 9, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+/* Posts as the reference's cards: one per post, 8px apart, 14/16/8px inside. */
+.post-row {
+  margin: 0 8px 8px;
+  padding: 14px 16px 8px !important;
+  border-bottom: 0 !important;
+  border-radius: 20px;
+  background: rgba(8, 10, 9, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.post-row:hover { background: rgba(255, 255, 255, 0.025); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+/* Inside a card that already frames it (the wall, search results) the post stays bare. */
+.wall-post .post-row,
+.wall-post .post-row:hover { margin: 0; background: transparent; box-shadow: none; }
+
+/* The feed composer's tools: one black pill with a faint ring, the publish button at the far end. */
+.feed-composer-card .composer-toolbar { border-top: 0; padding-top: 6px; }
+.feed-composer-card .composer-toolbar > div { justify-content: space-between; }
+.feed-composer-card .composer-tools {
+  flex: 0 1 auto;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: #000;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.feed-composer-card .composer-tools > button { width: 32px; height: 32px; color: #949494; }
+.feed-composer-card .composer-tools > button:hover { background: rgba(255, 255, 255, 0.08); color: #f7f7f7; }
+.feed-composer-card .composer-tools > button[aria-pressed="true"] { color: #f7f7f7; }
 

@@ -684,9 +684,9 @@ Attachments arrive hidden: the reader decides whether to view them.
           </div>
         ) : null}
 
-        <div className="mt-1 border-t border-[var(--line)] pt-2.5">
+        <div className="composer-toolbar mt-1 border-t border-[var(--line)] pt-2.5">
           <div className="flex items-center gap-1">
-            <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="composer-tools flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <ComposerAction
                 icon={ImagePlus}
                 label={
