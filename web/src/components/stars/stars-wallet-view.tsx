@@ -7,7 +7,6 @@ import {
   ArrowUpRight,
   ChartColumn,
   Check,
-  ChevronDown,
   Plus,
   RotateCcw,
   Send,
@@ -20,6 +19,10 @@ import type { StarTransaction } from "@/lib/social-types";
 import { PayoutSheet } from "./payout-sheet";
 import { SendStarsSheet, type SendStarsForm } from "./send-stars-sheet";
 import styles from "./stars.module.css";
+import { useLocale } from "@/lib/i18n";
+
+/** Telegram pays about $0.013 per star to whoever cashes out; the figure is an indication. */
+const USD_PER_XTR = 0.013;
 import { StarReceiptSheet } from "./star-receipt-sheet";
 import { TopUpSheet } from "./top-up-sheet";
 
@@ -35,8 +38,8 @@ function formatNumber(value: number) {
   return new Intl.NumberFormat("ru-RU").format(value);
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("ru-RU", {
+function formatDate(value: string, locale = "ru") {
+  return new Intl.DateTimeFormat(locale === "ru" ? "ru-RU" : "en-US", {
     day: "numeric",
     month: "short",
     hour: "2-digit",
@@ -60,7 +63,8 @@ const KIND_LABELS: Record<string, string> = {
   username_sale: "username sales",
   username_offer_hold: "username bids",
   username_offer_refund: "bid refunds",
-  refund: "refunds"
+  refund: "refunds",
+  channel_promotion: "channel promotion"
 };
 
 function kindLabel(kind: string) {
@@ -164,235 +168,203 @@ export function StarsWalletView({ initialRecipient = "" }: { initialRecipient?: 
   /* Absent reads as open, so an older response cannot hide a working button. */
   const payoutsOpen = wallet.data?.payouts_enabled !== false;
 
+  const { t, locale } = useLocale();
+  const usd = balance === null ? null : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(balance * USD_PER_XTR);
+
   return (
-    <div className={styles.page}>
+    <div className="mx-auto w-full max-w-[744px] pb-24 md:pb-10">
       <div className="mobile-topbar">
-        <span className="wordmark">STARS</span>
+        <span className="wordmark">{t("Stars")}</span>
         <Star size={20} className="text-[var(--stars)]" fill="currentColor" />
       </div>
 
-      {/*
-       * The reference leads with a centred hero — artwork, title, one line of copy — instead
-       * of the wide page header GRAM uses elsewhere, and repeats the title in a sticky bar.
-       * Here the bar is mobile-only (it is hidden ≥900px by the shell), so the hero carries
-       * the page heading on desktop and nothing is duplicated.
-       */}
-      <header className={styles.hero}>
-        <span className={styles.heroStar} aria-hidden="true">
-          <Star size={72} strokeWidth={1.1} fill="currentColor" />
-        </span>
-        <h1>GRAM Stars</h1>
-        <p>Stars are used to pay for content, gifts, and services within GRAM.</p>
-      </header>
+      {/* The reference's page: «Звёзды», then one card that is all about the balance — the star,
+          the number, its rough dollar value, what stars are for, and the two main actions. */}
+      <h1 className="m-0 px-4 pb-1 pt-4 text-[28px] font-semibold leading-tight tracking-[-0.01em] text-[#f7f7f7] sm:px-5">{t("Stars")}</h1>
 
       {notice ? (
         <button className={styles.notice} type="button" onClick={() => setNotice(null)}>
           <span>
             <Check size={17} /> {notice}
           </span>
-          <X size={16} aria-label="Hide notification" />
+          <X size={16} aria-label={t("Hide notification")} />
         </button>
       ) : null}
 
-      <section className={styles.balanceCard} aria-labelledby="stars-balance-title">
-        <div className={styles.balanceValue}>
-          {wallet.isPending ? (
-            <span className={styles.balanceSkeleton} aria-label="Balance loading" />
-          ) : wallet.isError ? (
-            <button className={styles.retryLink} type="button" onClick={() => wallet.refetch()}>
-              Retry loading
+      <div className="px-3 sm:px-4">
+        <section className="stars-hero" aria-labelledby="stars-balance-title">
+          <span className="stars-hero-glow" aria-hidden />
+          <span className="stars-hero-star" aria-hidden>
+            <Star size={78} fill="currentColor" strokeWidth={1} />
+          </span>
+          <div className="stars-hero-balance">
+            {wallet.isPending ? (
+              <span className={styles.balanceSkeleton} aria-label={t("Balance loading")} />
+            ) : wallet.isError ? (
+              <button className={styles.retryLink} type="button" onClick={() => wallet.refetch()}>
+                {t("Retry loading")}
+              </button>
+            ) : (
+              formatNumber(wallet.data.balance)
+            )}
+          </div>
+          <p className="stars-hero-caption" id="stars-balance-title">
+            {t("Your balance")}
+            {usd ? <> · <strong>≈ {usd}</strong></> : null}
+          </p>
+          <p className="stars-hero-text">{t("Stars are used to pay for content, gifts, and services within GRAM.")}</p>
+
+          <div className="stars-hero-actions">
+            <button className="stars-action" data-primary="true" type="button" onClick={() => setTopUpOpen(true)}>
+              <Plus size={19} /> {t("Top up")}
             </button>
-          ) : (
-            <>
-              <Star size={26} fill="currentColor" strokeWidth={1.4} aria-hidden="true" />
-              {formatNumber(wallet.data.balance)}
-            </>
-          )}
-        </div>
-        <p className={styles.balanceCaption} id="stars-balance-title">
-          Your balance
-        </p>
-
-        <div className={styles.balanceActions}>
-          <button className={styles.actionPrimary} type="button" onClick={() => setTopUpOpen(true)}>
-            <Plus size={19} /> Top up
-          </button>
-          <button className={styles.actionSecondary} type="button" onClick={() => setSendOpen(true)}>
-            <Send size={18} /> Send
-          </button>
-          {/* The way out, next to the way in — when it is open. It is settled by a person on the
-              Telegram side, so it can be closed; saying that on the button beats a form that can
-              only refuse. */}
-          <button
-            className={styles.actionSecondary}
-            type="button"
-            disabled={!payoutsOpen}
-            title={payoutsOpen ? undefined : "Star withdrawals are temporarily unavailable"}
-            onClick={() => setPayoutOpen(true)}
-          >
-            <ArrowDownToLine size={18} /> Withdraw
-          </button>
-        </div>
-        {payoutsOpen ? null : (
-          <p className={styles.payoutClosed}>Star withdrawals are temporarily unavailable</p>
-        )}
-
-        <button
-          className={styles.disclosure}
-          type="button"
-          onClick={() => setStatsOpen((open) => !open)}
-          aria-expanded={statsOpen}
-          aria-controls="stars-statistics"
-        >
-          <ChartColumn size={17} />
-          Statistics
-          <ChevronDown
-            size={16}
-            style={{
-              transform: statsOpen ? "rotate(180deg)" : undefined,
-              transition: "transform var(--dur-base) var(--ease-out)"
-            }}
-          />
-        </button>
-      </section>
-
-      {statsOpen ? (
-        <section className={styles.card} id="stars-statistics">
-          <p className={styles.rowTitle}>Transaction statistics</p>
-          <dl className={styles.statGrid}>
-            <div>
-              <dt>Credited</dt>
-              <dd style={{ color: "var(--online)" }}>+{formatNumber(ledgerStats.credited)} ★</dd>
-            </div>
-            <div>
-              <dt>Debited</dt>
-              <dd style={{ color: "var(--stars)" }}>−{formatNumber(ledgerStats.spent)} ★</dd>
-            </div>
-            <div>
-              <dt>Transactions</dt>
-              <dd>{formatNumber(ledgerStats.operations)}</dd>
-            </div>
-          </dl>
-          {ledgerStats.topKind ? (
-            <p className={styles.rowSubtitle} style={{ marginTop: 10, whiteSpace: "normal" }}>
-              Most goes to {kindLabel(ledgerStats.topKind.kind)} —{" "}
-              {formatNumber(ledgerStats.topKind.amount)} ★
-            </p>
-          ) : null}
+            <button
+              className="stars-action"
+              type="button"
+              onClick={() => setStatsOpen((open) => !open)}
+              aria-expanded={statsOpen}
+              aria-controls="stars-statistics"
+            >
+              <ChartColumn size={18} /> {t("Statistics")}
+            </button>
+          </div>
+          {/* GRAM's own extras beside the reference's two: sending stars, and taking them out when
+              payouts are open. A closed way out is not offered at all. */}
+          <div className="stars-hero-links">
+            <button type="button" onClick={() => setSendOpen(true)}>
+              <Send size={15} /> {t("Send stars")}
+            </button>
+            {payoutsOpen ? (
+              <button type="button" onClick={() => setPayoutOpen(true)}>
+                <ArrowDownToLine size={15} /> {t("Withdraw")}
+              </button>
+            ) : null}
+          </div>
         </section>
-      ) : null}
 
-      <section className={styles.card}>
-        <div className="flex items-center gap-3">
-          <span className={styles.telegramChip}>
+        {statsOpen ? (
+          <section className="stars-row-card rise-in mt-3 block" id="stars-statistics">
+            <p className="m-0 text-[15px] font-semibold text-[#f7f7f7]">{t("Transaction statistics")}</p>
+            <dl className={styles.statGrid}>
+              <div>
+                <dt>{t("Credited")}</dt>
+                <dd style={{ color: "var(--online)" }}>+{formatNumber(ledgerStats.credited)} ★</dd>
+              </div>
+              <div>
+                <dt>{t("Debited")}</dt>
+                <dd style={{ color: "var(--stars)" }}>−{formatNumber(ledgerStats.spent)} ★</dd>
+              </div>
+              <div>
+                <dt>{t("Transactions")}</dt>
+                <dd>{formatNumber(ledgerStats.operations)}</dd>
+              </div>
+            </dl>
+            {ledgerStats.topKind ? (
+              <p className="mb-0 mt-2.5 text-[13.5px] text-[#949494]">
+                {t("Most goes to")} {t(kindLabel(ledgerStats.topKind.kind))} — {formatNumber(ledgerStats.topKind.amount)} ★
+              </p>
+            ) : null}
+          </section>
+        ) : null}
+
+        <div className="stars-row-card mt-3">
+          <span className="stars-row-icon" data-tone="telegram">
             <Send size={19} />
           </span>
-          <div className="min-w-0 flex-1">
-            <p className={styles.rowTitle}>Telegram bot</p>
-            <p className={styles.rowSubtitle}>Buy stars and Premium right in Telegram</p>
-          </div>
+          <span className="min-w-0 flex-1">
+            <strong>{t("Telegram bot")}</strong>
+            <span>{t("Purchases, sign-in and recovery through Telegram")}</span>
+          </span>
           {/* Nothing links a GRAM account to Telegram yet, so the control says so plainly. */}
-          <button
-            className={styles.rowAction}
-            type="button"
-            disabled
-            title="Telegram linking is coming later"
-          >
-            Soon
+          <button className="stars-row-action" type="button" disabled title={t("Telegram linking is coming later")}>
+            {t("Soon")}
           </button>
         </div>
-      </section>
+      </div>
 
-      <section className={styles.ledger} aria-labelledby="ledger-title">
-        <h2 id="ledger-title" className="sr-only">
-          Transaction history
-        </h2>
-
-        <div className={styles.tabs} role="tablist" aria-label="Transaction filter">
-          {(Object.keys(filterLabels) as LedgerFilter[]).map((key) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={filter === key}
-              aria-controls="ledger-panel"
-              data-active={filter === key}
-              onClick={() => setFilter(key)}
-            >
-              {filterLabels[key]}
-              {filter === key ? <span className={styles.tabUnderline} aria-hidden="true" /> : null}
-            </button>
-          ))}
-          {wallet.data ? (
-            <span className={styles.updatedAt}>Updated {formatDate(wallet.data.updated_at)}</span>
-          ) : null}
+      <section aria-labelledby="ledger-title">
+        <div className="explore-section-head">
+          <h2 id="ledger-title" className="explore-label">{t("Transactions")}</h2>
+          {wallet.data ? <span className="text-[12.5px] text-[#6d6d6d]">{t("Updated")} {formatDate(wallet.data.updated_at, locale)}</span> : null}
         </div>
-
-        <div className={styles.ledgerBody} id="ledger-panel" role="tabpanel">
-          {transactions.isPending ? (
-            <div className={styles.ledgerLoading} aria-label="History loading">
-              <span />
-              <span />
-              <span />
-            </div>
-          ) : transactions.isError ? (
-            <div className={styles.emptyState}>
-              <span>
-                <Star size={26} />
-              </span>
-              <strong>History failed to load</strong>
-              <p>{messageFrom(transactions.error)}</p>
-              <button type="button" onClick={() => transactions.refetch()}>
-                Try again
+        <div className="stars-ledger">
+          <div className="chn-chips !mt-0 px-3 pt-3" role="tablist" aria-label={t("Transaction filter")}>
+            {(Object.keys(filterLabels) as LedgerFilter[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                className="chn-chip"
+                aria-selected={filter === key}
+                aria-controls="ledger-panel"
+                data-active={filter === key}
+                onClick={() => setFilter(key)}
+              >
+                {t(filterLabels[key])}
               </button>
-            </div>
-          ) : filteredTransactions.length === 0 ? (
-            <div className={styles.emptyState}>
-              <span>
+            ))}
+          </div>
+
+          <div id="ledger-panel" role="tabpanel">
+            {transactions.isPending ? (
+              <div className={styles.ledgerLoading} aria-label={t("History loading")}>
+                <span />
+                <span />
+                <span />
+              </div>
+            ) : transactions.isError ? (
+              <div className="explore-empty">
                 <Star size={26} />
-              </span>
-              <strong>{filter === "all" ? "No transactions yet" : "No transactions in this section"}</strong>
-              <p>Top-ups and spending will appear here with a running balance.</p>
-            </div>
-          ) : (
-            <ul key={filter} className={`panel-enter ${styles.transactionList}`}>
-              {filteredTransactions.map((transaction) => {
-                const meta = transactionMeta(transaction);
-                const Icon = meta.icon;
-                return (
-                  <li key={transaction.id}>
-                    {/* The row is the receipt's own button: every operation can be opened. */}
-                    <button
-                      type="button"
-                      className={styles.transactionRow}
-                      onClick={() => setOpenReceipt(transaction)}
-                      aria-label={`Receipt: ${transaction.description}`}
-                    >
-                      <span className={`${styles.transactionIcon} ${meta.tone}`}>
-                        <Icon size={19} />
-                      </span>
-                      <span className={styles.transactionCopy}>
-                        <strong>{transaction.description}</strong>
-                        <small>
-                          {meta.label} · {formatDate(transaction.created_at)}
-                          {transaction.counterparty ? ` · @${transaction.counterparty.username}` : ""}
-                        </small>
-                      </span>
-                      <span
-                        className={
-                          transaction.amount >= 0 ? styles.positiveAmount : styles.negativeAmount
-                        }
+                <strong>{t("History failed to load")}</strong>
+                <span>{messageFrom(transactions.error)}</span>
+                <button type="button" className="chn-follow mt-2" onClick={() => transactions.refetch()}>
+                  {t("Try again")}
+                </button>
+              </div>
+            ) : filteredTransactions.length === 0 ? (
+              <div className="explore-empty">
+                <span className="stars-empty-icon"><Star size={26} fill="currentColor" /></span>
+                <strong>{t("No transactions yet")}</strong>
+                <span>{t("Top-ups and spending will appear here with a running balance.")}</span>
+              </div>
+            ) : (
+              <ul key={filter} className="panel-enter m-0 list-none p-0 pt-1">
+                {filteredTransactions.map((transaction) => {
+                  const meta = transactionMeta(transaction);
+                  const Icon = meta.icon;
+                  return (
+                    <li key={transaction.id}>
+                      {/* The row is the receipt's own button: every operation can be opened. */}
+                      <button
+                        type="button"
+                        className="stars-tx"
+                        onClick={() => setOpenReceipt(transaction)}
+                        aria-label={`${t("Receipt")}: ${transaction.description}`}
                       >
-                        {transaction.amount > 0 ? "+" : ""}
-                        {formatNumber(transaction.amount)} ★
-                        <small>Balance {formatNumber(transaction.balance_after)}</small>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                        <span className={`${styles.transactionIcon} ${meta.tone}`}>
+                          <Icon size={19} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <strong>{transaction.description}</strong>
+                          <small>
+                            {t(meta.label)} · {formatDate(transaction.created_at, locale)}
+                            {transaction.counterparty ? ` · @${transaction.counterparty.username}` : ""}
+                          </small>
+                        </span>
+                        <span className="stars-tx-amount" data-positive={transaction.amount >= 0}>
+                          {transaction.amount > 0 ? "+" : ""}
+                          {formatNumber(transaction.amount)} ★
+                          <small>
+                            {t("Balance")} {formatNumber(transaction.balance_after)}
+                          </small>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </div>
       </section>
 

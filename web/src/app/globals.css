@@ -6501,3 +6501,143 @@ html[data-chat-wallpaper="graphite"] .chat-wallpaper::after {
   .chn-cards { padding-inline: 16px; }
 }
 
+/* Stars, as the reference's /dashboard/stars: one balance card with a warm glow, a 78px star,
+   a 44px number, «≈ $», two 48px actions; rows and the ledger in the same translucent cards. */
+.stars-hero {
+  position: relative;
+  margin-top: 8px;
+  overflow: hidden;
+  padding: 28px 20px 20px;
+  border-radius: 20px;
+  background: rgba(8, 10, 9, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  text-align: center;
+}
+.stars-hero-glow {
+  position: absolute;
+  top: -96px;
+  left: 50%;
+  width: 288px;
+  height: 192px;
+  border-radius: 999px;
+  background: rgba(245, 179, 1, 0.07);
+  filter: blur(40px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.stars-hero-star {
+  position: relative;
+  display: inline-grid;
+  color: #ff9a1f;
+  filter: drop-shadow(0 8px 24px rgba(255, 140, 20, 0.35));
+  animation: stars-float 4s ease-in-out infinite;
+}
+.stars-hero-balance {
+  position: relative;
+  margin-top: 10px;
+  color: #fff;
+  font-size: 44px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.stars-hero-caption { position: relative; margin: 12px 0 0; color: #949494; font-size: 15px; }
+.stars-hero-caption strong { color: #f7f7f7; font-weight: 500; }
+.stars-hero-text { position: relative; max-width: 380px; margin: 14px auto 0; color: #6d6d6d; font-size: 14.5px; line-height: 21px; }
+.stars-hero-actions { position: relative; display: flex; gap: 8px; margin-top: 18px; }
+.stars-action {
+  display: flex;
+  height: 48px;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+.stars-action:hover { background: rgba(255, 255, 255, 0.11); }
+.stars-action:active { transform: scale(0.98); }
+.stars-action[data-primary="true"] { background: #f7f7f7; color: #000; }
+.stars-action[data-primary="true"]:hover { background: #fff; }
+.stars-hero-links { position: relative; display: flex; justify-content: center; gap: 18px; margin-top: 14px; }
+.stars-hero-links button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: #f7f7f7;
+  font-size: 14.5px;
+  font-weight: 600;
+  transition: opacity 0.15s ease;
+}
+.stars-hero-links button:hover { opacity: 0.8; }
+.stars-row-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 20px;
+  background: rgba(8, 10, 9, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+.stars-row-card strong { display: block; color: #f7f7f7; font-size: 15px; font-weight: 600; }
+.stars-row-card span > span { display: block; color: #949494; font-size: 13.5px; }
+.stars-row-icon { display: grid; width: 44px; height: 44px; flex: none; place-items: center; border-radius: 999px; background: rgba(255, 255, 255, 0.06); color: #f7f7f7; }
+.stars-row-icon[data-tone="telegram"] { background: rgba(42, 171, 238, 0.14); color: #2aabee; }
+.stars-row-action {
+  height: 40px;
+  flex: none;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #f7f7f7;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.stars-row-action:disabled { color: #6d6d6d; }
+.stars-ledger {
+  margin: 0 12px;
+  overflow: hidden;
+  border-radius: 20px;
+  background: rgba(8, 10, 9, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+.stars-tx {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  transition: background-color 0.15s ease;
+}
+li:first-child > .stars-tx { border-top: 0; }
+.stars-tx:hover { background: rgba(255, 255, 255, 0.035); }
+.stars-tx strong { display: block; overflow: hidden; color: #f7f7f7; font-size: 15px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.stars-tx small { display: block; color: #6d6d6d; font-size: 12.5px; }
+.stars-tx-amount { flex: none; color: #f7f7f7; font-size: 15px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.stars-tx-amount[data-positive="true"] { color: #62d48a; }
+.stars-empty-icon { display: grid; width: 56px; height: 56px; place-items: center; border-radius: 16px; background: rgba(255, 255, 255, 0.05); color: #ff9a1f; }
+@keyframes stars-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stars-hero-star { animation: none; }
+}
+@media (min-width: 640px) {
+  .stars-ledger { margin-inline: 16px; }
+}
+
