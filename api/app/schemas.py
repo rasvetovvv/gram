@@ -1888,6 +1888,17 @@ class CommunityOut(ApiModel):
     # Extra handles pointing at this channel, its own address first. One namespace with people's
     # accounts, so `@gram` is either a person or a channel — never both.
     usernames: list[str] = Field(default_factory=list)
+    # Bought with stars by the owner; the directory shows these first.
+    promoted_until: datetime | None = None
+    is_promoted: bool = False
+    # Subscribers who joined in the last seven days, for «Растут за неделю».
+    weekly_growth: int = 0
+
+
+class CommunityPromotion(BaseModel):
+    """How long to promote a channel for; the price is fixed per option."""
+
+    days: Literal[1, 3, 7]
 
 
 class CommunityVerification(BaseModel):

@@ -2745,6 +2745,49 @@ async def test_premium_mark_travels_with_compact_users(client: AsyncClient) -> N
     assert maya["peer"]["is_premium"] is False
 
 
+async def test_a_channel_owner_promotes_it_for_stars_and_growth_is_counted(
+    client: AsyncClient,
+) -> None:
+    """Promotion costs the owner stars, extends rather than restarts, and only the owner buys it."""
+    await register_partner(client, "reader")
+    await login_demo(client)
+    made = await client.post(
+        "/api/communities", json={"slug": "promo-test", "title": "Промо", "description": "тест"}
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["is_promoted"] is False
+
+    before = (await client.get("/api/stars/wallet")).json()["balance"]
+    promoted = await client.post("/api/communities/promo-test/promote", json={"days": 1})
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json()["is_promoted"] is True
+    first_until = promoted.json()["promoted_until"]
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == before - 100
+
+    # A second purchase adds its days to the running promotion.
+    again = await client.post("/api/communities/promo-test/promote", json={"days": 3})
+    assert again.status_code == 200, again.text
+    assert again.json()["promoted_until"] > first_until
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == before - 350
+    refused = await client.post("/api/communities/promo-test/promote", json={"days": 2})
+    assert refused.status_code == 422
+    await client.post("/api/auth/logout")
+
+    # Someone else cannot buy it, and their subscription shows up as this week's growth.
+    login = await client.post(
+        "/api/auth/login", json={"identifier": "reader@gram.local", "password": "PartnerPass!2026"}
+    )
+    assert login.status_code == 200, login.text
+    other = await client.post("/api/communities/promo-test/promote", json={"days": 1})
+    assert other.status_code == 403
+    joined = await client.post("/api/communities/promo-test/join")
+    assert joined.status_code == 200, joined.text
+    directory = (await client.get("/api/communities")).json()
+    listed = next(item for item in directory if item["slug"] == "promo-test")
+    assert listed["weekly_growth"] == 1
+    assert listed["is_promoted"] is True
+
+
 async def register_partner(client: AsyncClient, username: str) -> None:
     """Seeded demo users have no password, so a second real account has to be registered."""
     created = await client.post(

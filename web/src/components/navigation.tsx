@@ -54,7 +54,7 @@ const RAIL = [
   { href: "/discover", label: "Search", icon: Compass },
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/chats", label: "Messages", icon: MessageCircle },
-  { href: "/communities", label: "Communities", icon: UsersRound },
+  { href: "/communities", label: "Channels", icon: UsersRound },
   { href: "/stars", label: "Stars", icon: Star }
 ] as const;
 

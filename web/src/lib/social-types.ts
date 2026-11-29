@@ -120,6 +120,11 @@ export type Community = {
   created_at: string;
   /** Every handle that opens this channel, its own address first. */
   usernames?: string[];
+  /** Bought with stars by the owner; shown among «Продвигаемые» until `promoted_until`. */
+  is_promoted?: boolean;
+  promoted_until?: string | null;
+  /** Subscribers who joined in the last seven days. */
+  weekly_growth?: number;
 };
 
 /**

@@ -258,6 +258,7 @@ from app.schemas import (
     CommunityOut,
     CommunityUpdate,
     CommunityUsernameAttach,
+    CommunityPromotion,
     CommunityVerification,
     CreatorAnalyticsOut,
     CreatorSeriesPoint,
@@ -11837,6 +11838,8 @@ async def render_community(session: AsyncSession, community: Community, me: User
         is_owner=community.owner_id == me.id,
         role=member.role if member else None,
         posts_count=posts_count,
+        promoted_until=community.promoted_until,
+        is_promoted=_is_promoted(community),
         is_paid=False,
         monthly_price=0,
         usernames=usernames,
@@ -11888,12 +11891,77 @@ async def read_communities(
     if mine:
         query = query.where(Community.owner_id == me.id)
     communities = (await session.scalars(query)).all()
+    # One grouped count for the whole list: who joined each channel in the last seven days.
+    week_ago = utcnow() - timedelta(days=7)
+    growth = dict(
+        (
+            await session.execute(
+                select(CommunityMember.community_id, func.count())
+                .where(CommunityMember.joined_at >= week_ago, CommunityMember.role != "owner")
+                .group_by(CommunityMember.community_id)
+            )
+        ).all()
+    )
     rendered: list[CommunityOut] = []
     for community in communities:
         item = await render_community(session, community, me)
+        item.weekly_growth = int(growth.get(community.id, 0))
         if not community.is_private or item.is_member:
             rendered.append(item)
     return rendered
+
+
+# What a channel's owner pays to be promoted, by length. The longer packages cost less a day.
+CHANNEL_PROMOTION_PRICES = {1: 100, 3: 250, 7: 500}
+
+
+def _is_promoted(community: Community) -> bool:
+    until = community.promoted_until
+    if until is None:
+        return False
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=UTC)
+    return until > utcnow()
+
+
+@app.post(
+    "/api/communities/{slug}/promote", response_model=CommunityOut, tags=["communities"]
+)
+async def promote_community(
+    slug: str, payload: CommunityPromotion, session: SessionDep, me: CurrentUser
+) -> CommunityOut:
+    """
+    Put a channel among «Продвигаемые» for one, three or seven days, paid from the owner's stars.
+
+    Buying again while a promotion runs extends it rather than restarting it: the owner paid for
+    days, and none of them may be lost to a second purchase.
+    """
+    community = await _resolve_community(session, slug)
+    if community is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Канал не найден")
+    if community.owner_id != me.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Продвигать канал может только владелец"
+        )
+    price = CHANNEL_PROMOTION_PRICES[payload.days]
+    wallet = await _wallet_for_update(session, me.id)
+    _ledger_change(
+        session,
+        wallet,
+        -price,
+        kind="channel_promotion",
+        description=f"Продвижение канала «{community.title}» на {payload.days} дн.",
+        correlation_id=uuid.uuid4(),
+        entity_type="community",
+        entity_id=str(community.id),
+    )
+    start = community.promoted_until if _is_promoted(community) else None
+    if start is not None and start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    community.promoted_until = (start or utcnow()) + timedelta(days=payload.days)
+    await session.commit()
+    await session.refresh(community)
+    return await render_community(session, community, me)
 
 
 @app.post(

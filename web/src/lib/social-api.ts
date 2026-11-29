@@ -112,6 +112,12 @@ export const socialApi = {
     }),
   joinCommunity: (slug: string) =>
     request<Community>(`/api/communities/${encodeURIComponent(slug)}/join`, { method: "POST" }),
+  /** Promote one's own channel for 1, 3 or 7 days; the stars are charged by the server. */
+  promoteCommunity: (slug: string, days: 1 | 3 | 7) =>
+    request<Community>(`/api/communities/${encodeURIComponent(slug)}/promote`, {
+      method: "POST",
+      body: JSON.stringify({ days })
+    }),
   leaveCommunity: (slug: string) =>
     request<Community>(`/api/communities/${encodeURIComponent(slug)}/leave`, { method: "DELETE" }),
   communityPosts: (slug: string) =>

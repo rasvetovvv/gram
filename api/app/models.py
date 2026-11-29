@@ -1343,6 +1343,9 @@ class Community(Base):
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     members_count: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Paid for in stars by the owner: until this moment the channel is shown among «Продвигаемые»
+    # on the channels page and marked «Продвигается» wherever it is listed.
+    promoted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class CommunityMember(Base):

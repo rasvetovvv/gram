@@ -57,6 +57,7 @@ _PARTIAL = (
     "premium_purchase",
     "premium_gift",
     "subscription",
+    "channel_promotion",
 )
 
 
