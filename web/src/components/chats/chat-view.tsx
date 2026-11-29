@@ -1252,7 +1252,7 @@ function JumpToBottom({
           exit={reduceMotion ? undefined : { opacity: 0, y: 12, scale: 0.9 }}
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           aria-label={unseen ? `Down, ${unseen} new` : "Down"}
-          className="absolute bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-3 z-30 grid size-11 place-items-center rounded-full bg-[var(--surface-raised)] text-[var(--ink)] shadow-[0_6px_20px_rgba(0,0,0,.45)]"
+          className="chat-jump absolute bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-3 z-30 grid size-11 place-items-center rounded-full bg-[var(--surface-raised)] text-[var(--ink)] shadow-[0_6px_20px_rgba(0,0,0,.45)]"
         >
           <ArrowDown size={20} />
           {unseen ? (

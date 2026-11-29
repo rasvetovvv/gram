@@ -6080,7 +6080,7 @@ html[data-chat-wallpaper="graphite"] .chat-wallpaper::after {
 .chat-split-list { scrollbar-width: none; }
 .chat-split-list::-webkit-scrollbar { display: none; }
 @media (min-width: 1000px) {
-  .chat-split-thread > :not(.chat-wallpaper):not(.chat-thread-scroll) {
+  .chat-split-thread > :not(.chat-wallpaper):not(.chat-thread-scroll):not(.absolute) {
     width: 100%;
     max-width: 760px;
     margin-inline: auto;
@@ -6095,3 +6095,14 @@ html[data-chat-wallpaper="graphite"] .chat-wallpaper::after {
   opacity: 0.26;
 }
 
+/* Wide screens line everything up: the header pill starts level with the list card's top and
+   the composer ends level with its bottom; the scrollbar's gutter is mirrored so the messages
+   share the header's centre; the jump-down button sits at the column's right edge. */
+@media (min-width: 1000px) {
+  .chat-split-thread > header { padding-top: 0 !important; }
+  .chat-split-thread > form { padding-bottom: 0 !important; }
+  .chat-thread-scroll { scrollbar-gutter: stable both-edges; }
+  .chat-split-thread > .chat-jump { right: max(12px, calc(50% - 380px + 8px)); bottom: 76px; }
+}
+/* Keyboard focus on a chat row is drawn inside it, not as a second frame around it. */
+.chat-row:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.55); outline-offset: -2px; }

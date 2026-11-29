@@ -3,6 +3,7 @@
 import { AnimatePresence } from "framer-motion";
 import { Fragment, memo } from "react";
 import type { Message } from "@/lib/types";
+import { isRussianUi } from "@/lib/utils";
 import { MessageBubble } from "./message-bubble";
 
 function startsNewDay(previous: Message | undefined, current: Message) {
@@ -37,10 +38,11 @@ function dayLabel(iso: string) {
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return "Today";
-  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+  const ru = isRussianUi();
+  if (date.toDateString() === today.toDateString()) return ru ? "Сегодня" : "Today";
+  if (date.toDateString() === yesterday.toDateString()) return ru ? "Вчера" : "Yesterday";
   const sameYear = date.getFullYear() === today.getFullYear();
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat(ru ? "ru-RU" : "en-US", {
     day: "numeric",
     month: "long",
     ...(sameYear ? {} : { year: "numeric" })

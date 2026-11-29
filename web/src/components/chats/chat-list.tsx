@@ -430,14 +430,15 @@ function looksEncrypted(body: string | undefined): boolean {
  * something, and the list said nothing about it.
  */
 function wordless(detail: Message) {
-  if (detail.story) return "Story";
-  if (detail.gift) return "Gift";
-  if (detail.media_kind === "voice") return "Voice message";
-  if (detail.media_kind === "round") return "Video message";
-  if (detail.sticker) return "Sticker";
-  if (detail.media_kind === "video") return "Video";
-  if (detail.media_url) return "Photo";
-  if (detail.file_name) return `File · ${detail.file_name}`;
+  const ru = isRussianUi();
+  if (detail.story) return ru ? "История" : "Story";
+  if (detail.gift) return ru ? "Подарок" : "Gift";
+  if (detail.media_kind === "voice") return ru ? "Голосовое сообщение" : "Voice message";
+  if (detail.media_kind === "round") return ru ? "Видеосообщение" : "Video message";
+  if (detail.sticker) return ru ? "Стикер" : "Sticker";
+  if (detail.media_kind === "video") return ru ? "Видео" : "Video";
+  if (detail.media_url) return ru ? "Фото" : "Photo";
+  if (detail.file_name) return `${ru ? "Файл" : "File"} · ${detail.file_name}`;
   return "";
 }
 
