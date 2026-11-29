@@ -6082,17 +6082,21 @@ html[data-chat-wallpaper="graphite"] .chat-wallpaper::after {
 @media (min-width: 1000px) {
   .chat-split-thread > :not(.chat-wallpaper):not(.chat-thread-scroll):not(.absolute) {
     width: 100%;
-    max-width: 760px;
+    max-width: 728px;
     margin-inline: auto;
   }
-  .chat-thread-scroll > .chat-column { width: 100%; max-width: 760px; margin-inline: auto; }
+  .chat-thread-scroll > .chat-column { width: 100%; max-width: 728px; margin-inline: auto; }
 }
 /* Denser doodles: a smaller tile reads as hand-drawn texture rather than a grid of icons. */
+.chat-wallpaper::after { background-size: 420px 420px; }
+/* The default wall: the doodles are cut out of a violet-to-blue gradient, so their colour drifts
+   across the screen the way the reference's gradient canvas does. */
 html:not([data-chat-wallpaper]) .chat-wallpaper::after,
 html[data-chat-wallpaper="graphite"] .chat-wallpaper::after {
-  -webkit-mask-size: 150px 150px;
-  mask-size: 150px 150px;
-  opacity: 0.26;
+  background: linear-gradient(140deg, #9a7bff 0%, #5d7df5 40%, #8a5ce6 70%, #c06ad8 100%);
+  -webkit-mask-size: 420px 420px;
+  mask-size: 420px 420px;
+  opacity: 0.3;
 }
 
 /* Wide screens line everything up: the header pill starts level with the list card's top and
@@ -6102,7 +6106,17 @@ html[data-chat-wallpaper="graphite"] .chat-wallpaper::after {
   .chat-split-thread > header { padding-top: 0 !important; }
   .chat-split-thread > form { padding-bottom: 0 !important; }
   .chat-thread-scroll { scrollbar-gutter: stable both-edges; }
-  .chat-split-thread > .chat-jump { right: max(12px, calc(50% - 380px + 8px)); bottom: 76px; }
+  .chat-split-thread > .chat-jump { right: max(12px, calc(50% - 364px + 8px)); bottom: 76px; }
 }
 /* Keyboard focus on a chat row is drawn inside it, not as a second frame around it. */
 .chat-row:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.55); outline-offset: -2px; }
+
+/* On wide windows the reference scales the whole messages screen up by 1.18 — list, header,
+   messages and composer — so it reads like a desktop app rather than a phone layout in a big
+   window. Same factor, same parts. */
+@media (min-width: 1400px) {
+  .chat-split-list,
+  .chat-split-thread > :not(.chat-wallpaper):not(.chat-thread-scroll),
+  .chat-thread-scroll > .chat-column,
+  .chat-split > .chat-info-sheet { zoom: 1.18; }
+}
