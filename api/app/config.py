@@ -163,9 +163,12 @@ DEMO_USERNAME = os.getenv("DEMO_USERNAME", "leon")
 DEMO_PASSWORD = os.getenv("DEMO_PASSWORD", "GramDemo!2026")
 # Accounts that hold staff powers from the first seed onwards. Everyone else has to be granted
 # them by an admin, and that grant is recorded in the audit log like every other decision.
+# An entry is a username or a sign-in email.
 FOUNDING_ADMINS = tuple(
     handle.strip().removeprefix("@").lower()
-    for handle in os.getenv("FOUNDING_ADMINS", "rasvetovvv,gram").split(",")
+    for handle in os.getenv(
+        "FOUNDING_ADMINS", "rasvetovvv,gram,crypto,sspaceleak@gmail.com"
+    ).split(",")
     if handle.strip()
 )
 

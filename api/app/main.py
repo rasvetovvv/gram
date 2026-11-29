@@ -14895,18 +14895,30 @@ def _craft_roll(chance: int) -> bool:
 
 def inherit_trait(owned: list[str | None], pool: tuple[Any, ...]) -> Any | None:
     """
-    One trait of a crafted gift, taken from the gifts on the anvil by share.
+    One trait of a crafted gift: inherited from the anvil, or a long shot paid off.
 
-    One of the gifts is picked at random and passes its own value on, so a backdrop that k of n
-    gifts carry wins with chance k/n — four black backdrops make a black one for certain. A plain
-    gift has no value of its own yet and stands for a fresh roll of the design's pool.
+    The fewer gifts on the anvil, the lower the chance — and the rarer the reward. With n of four
+    slots filled, the trait is inherited with chance n/4: one of the gifts is picked at random and
+    passes its own value on, so a backdrop that k of them carry wins k/n of those times — four
+    black backdrops make a black one for certain. Otherwise the trait is the rarest of several
+    fresh rolls (five for a lone gift, fewer as the anvil fills): a single Santa Hat at 20% is a
+    gamble on something better than itself, not a copy of it. A plain gift has no value of its own
+    yet, so it always stands for the fresh, boosted roll.
     """
-    if owned:
-        pick = owned[secrets.randbelow(len(owned))]
+    count = len(owned)
+    if count and secrets.randbelow(len(CRAFT_CHANCES)) < count:
+        pick = owned[secrets.randbelow(count)]
         found = next((item for item in pool if item.name == pick), None) if pick else None
         if found is not None:
             return found
-    return giftart.roll(pool) if pool else None
+    return _rarest_of(pool, 1 + len(CRAFT_CHANCES) - max(1, count))
+
+
+def _rarest_of(pool: tuple[Any, ...], rolls: int) -> Any | None:
+    """Roll a trait `rolls` times and keep the rarest."""
+    drawn = [giftart.roll(pool) for _ in range(max(1, rolls))] if pool else []
+    drawn = [item for item in drawn if item is not None]
+    return min(drawn, key=lambda item: item.permille) if drawn else None
 
 
 async def _inherited_traits(

@@ -6428,6 +6428,12 @@ def test_a_crafted_trait_is_inherited_by_share() -> None:
     assert seen == {black, other}
     # A plain gift stands for a fresh roll of the design's own pool.
     assert main_module.inherit_trait([None], pool).name in {item.name for item in pool}
+    # A lone gift is a gamble on something rarer than itself: over many crafts its own backdrop
+    # comes back only about a quarter of the time, and the rest are the rarest of five rolls.
+    common = max(pool, key=lambda item: item.permille)
+    rolls = [main_module.inherit_trait([common.name], pool).name for _ in range(400)]
+    kept = rolls.count(common.name)
+    assert 60 < kept < 200
 
 
 async def test_the_design_lists_backdrop_colours_for_the_upgrade_preview(

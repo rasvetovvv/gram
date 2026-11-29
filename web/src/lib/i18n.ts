@@ -814,6 +814,8 @@ const RU: Record<string, string> = {
   "GRAM Premium purchased": "GRAM Premium оформлен",
   "GRAM Premium extended": "GRAM Premium продлён",
   "Couldn't purchase Premium": "Не удалось оформить Premium",
+  "rarer roll": "редкий вариант",
+  "Only copies of one gift go on the anvil. One gives 20%, two 45%, three 70%, four 95%. The fewer gifts, the rarer the result: with n of four slots filled each trait is inherited from the gifts n/4 of the time (four black backdrops make a black one for certain), otherwise it is the rarest of several fresh rolls.": "На наковальню кладутся только одинаковые подарки. Один даёт 20%, два — 45%, три — 70%, четыре — 95%. Чем меньше подарков, тем реже результат: когда заняты n из четырёх слотов, каждая черта наследуется от подарков в n/4 случаев (четыре чёрных фона дают чёрный фон наверняка), иначе выпадает самый редкий из нескольких бросков.",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

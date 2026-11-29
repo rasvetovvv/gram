@@ -460,9 +460,16 @@ export function GiftCraftSheet({
       const value = (gift.upgraded ? (key === "model" ? gift.model ?? gift.model_name : key === "symbol" ? gift.symbol ?? gift.pattern : gift.backdrop) : null) ?? "";
       counts.set(value, (counts.get(value) ?? 0) + 1);
     }
+    // Mirrors `inherit_trait` on the server: with n of four slots filled a trait is inherited
+    // n/4 of the time, split by share; the rest is the rarest of several fresh rolls — and so is
+    // a plain gift's part, since it has no value of its own to pass on.
+    const inherit = chosen.length / SLOT_COUNT;
     const shares = [...counts.entries()]
-      .map(([value, count]) => ({ value, percent: Math.round((count / Math.max(1, chosen.length)) * 100) }))
+      .filter(([value]) => value)
+      .map(([value, count]) => ({ value, percent: Math.round((count / Math.max(1, chosen.length)) * inherit * 100) }))
       .sort((a, b) => b.percent - a.percent);
+    const rare = 100 - shares.reduce((sum, share) => sum + share.percent, 0);
+    if (rare > 0) shares.push({ value: "", percent: rare });
     return { key, shares };
   });
   const design = useQuery({
@@ -643,7 +650,7 @@ export function GiftCraftSheet({
                             <span className="anvil-inherit-values">
                               {shares.map((share) => (
                                 <span key={share.value || "random"} className="anvil-inherit-chip" data-certain={share.percent === 100 ? "true" : "false"}>
-                                  {share.value || t("random")} <b className="tabular">{share.percent}%</b>
+                                  {share.value || t("rarer roll")} <b className="tabular">{share.percent}%</b>
                                 </span>
                               ))}
                             </span>
@@ -653,7 +660,7 @@ export function GiftCraftSheet({
                     ) : null}
                     {help ? (
                       <p className="anvil-help">
-                        {t("Only copies of one gift go on the anvil. One gives 20%, two 45%, three 70%, four 95%. Each trait of the new gift is taken from the gifts on the anvil by share: four black backdrops make a black one for certain; a plain gift adds a random roll.")}
+                        {t("Only copies of one gift go on the anvil. One gives 20%, two 45%, three 70%, four 95%. The fewer gifts, the rarer the result: with n of four slots filled each trait is inherited from the gifts n/4 of the time (four black backdrops make a black one for certain), otherwise it is the rarest of several fresh rolls.")}
                       </p>
                     ) : null}
 

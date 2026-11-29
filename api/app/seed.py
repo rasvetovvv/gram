@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, TypedDict
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import giftart
@@ -1158,8 +1158,13 @@ async def _promote_founding_admins(session: AsyncSession) -> None:
     """
     if not FOUNDING_ADMINS:
         return
+    emails = [entry for entry in FOUNDING_ADMINS if "@" in entry]
+    by_email = select(AuthIdentity.user_id).where(func.lower(AuthIdentity.email).in_(emails))
     await session.execute(
         update(User)
-        .where(func.lower(User.username).in_(FOUNDING_ADMINS), User.is_admin.is_(False))
+        .where(
+            or_(func.lower(User.username).in_(FOUNDING_ADMINS), User.id.in_(by_email)),
+            User.is_admin.is_(False),
+        )
         .values(is_admin=True)
     )
