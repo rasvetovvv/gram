@@ -1877,7 +1877,7 @@ async def _peers_read_at(
     """
     stamps = (
         await session.scalars(
-            select(ChatMember.last_read_at).where(
+            select(func.coalesce(ChatMember.shown_read_at, ChatMember.last_read_at)).where(
                 ChatMember.chat_id == chat_id, ChatMember.user_id != me_id
             )
         )
@@ -1885,6 +1885,27 @@ async def _peers_read_at(
     if not stamps or any(stamp is None for stamp in stamps):
         return None
     return min(stamps)
+
+
+async def _ghost_reading(session: AsyncSession, user: User) -> bool:
+    """Whether this reader has «Нечиталка» on — and still has the Premium it needs."""
+    settings = await session.get(UserSettings, user.id)
+    return bool(settings and settings.ghost_read) and await premium_or_staff(session, user)
+
+
+async def _mark_read(session: AsyncSession, member: ChatMember, user: User) -> bool:
+    """
+    Move this member's read point to now. Returns whether the others may be told.
+
+    With «Нечиталка» the reader's own unread count still clears, but the point the others see is
+    frozen where it was until the reader writes in the chat (see `create_chat_message`).
+    """
+    ghost = await _ghost_reading(session, user)
+    if ghost and member.shown_read_at is None:
+        member.shown_read_at = member.last_read_at or member.joined_at
+    member.last_read_at = utcnow()
+    member.marked_unread = False
+    return not ghost
 
 
 async def _sender_marks(
@@ -3660,6 +3681,13 @@ async def update_current_profile(  # noqa: C901, PLR0912, PLR0915
     # A profile may advertise several communities; the single slug stays the first of them, so
     # whichever field the client sends, both end up saying the same thing.
     chosen_slugs = detail_fields.get("featured_community_slugs")
+    if chosen_slugs and len(chosen_slugs) > FREE_PROFILE_CHANNELS:
+        await _require_premium(
+            session,
+            me,
+            f"Больше {FREE_PROFILE_CHANNELS} каналов в профиле — возможность GRAM Premium "
+            f"(с ним до {PREMIUM_PROFILE_CHANNELS})",
+        )
     if chosen_slugs is not None:
         deduped: list[str] = []
         for slug in chosen_slugs:
@@ -4075,6 +4103,19 @@ async def update_my_settings(
     if emoji and emoji != settings.status_emoji:
         await _require_premium(
             session, me, "Эмодзи-статус рядом с именем — возможность GRAM Premium"
+        )
+    if changes.get("ghost_stories") and not settings.ghost_stories:
+        await _require_premium(
+            session, me, "Смотреть сторис незаметно — возможность GRAM Premium"
+        )
+    if changes.get("ghost_read") and not settings.ghost_read:
+        await _require_premium(
+            session, me, "«Нечиталка» — читать без «прочитано» — возможность GRAM Premium"
+        )
+    if changes.get("ghost_read") is False:
+        # Switching it off tells everyone how far this reader has really read.
+        await session.execute(
+            update(ChatMember).where(ChatMember.user_id == me.id).values(shown_read_at=None)
         )
     for field, value in changes.items():
         setattr(settings, field, value)
@@ -4668,7 +4709,7 @@ async def _story_stats(
     counts = (
         await session.execute(
             select(StoryView.story_id, func.count())
-            .where(StoryView.story_id.in_(wanted))
+            .where(StoryView.story_id.in_(wanted), StoryView.hidden.is_(False))
             .group_by(StoryView.story_id)
         )
     ).all()
@@ -4783,7 +4824,9 @@ async def mark_story_seen(
         select(StoryView.id).where(StoryView.story_id == story.id, StoryView.user_id == me.id)
     )
     if existing is None:
-        session.add(StoryView(story_id=story.id, user_id=me.id))
+        settings = await session.get(UserSettings, me.id)
+        hidden = bool(settings and settings.ghost_stories) and await premium_or_staff(session, me)
+        session.add(StoryView(story_id=story.id, user_id=me.id, hidden=hidden))
         await session.commit()
     return DetailResponse(detail="seen")
 
@@ -4807,7 +4850,7 @@ async def read_story_viewers(
         await session.execute(
             select(StoryView, User)
             .join(User, StoryView.user_id == User.id)
-            .where(StoryView.story_id == story.id)
+            .where(StoryView.story_id == story.id, StoryView.hidden.is_(False))
             .order_by(StoryView.created_at.desc())
         )
     ).all()
@@ -5755,6 +5798,22 @@ async def _check_post_size(
     """
     if await has_premium(session, me.id):
         return
+    recent = await session.scalar(
+        select(func.count())
+        .select_from(Post)
+        .where(
+            Post.author_id == me.id,
+            Post.created_at >= utcnow() - timedelta(minutes=POST_WINDOW_MINUTES),
+        )
+    )
+    if (recent or 0) >= FREE_POSTS_PER_WINDOW:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Не больше {FREE_POSTS_PER_WINDOW} публикаций за {POST_WINDOW_MINUTES} минут — "
+                "с Premium без пауз"
+            ),
+        )
     if len(content) > FREE_POST_LENGTH:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -7160,9 +7219,11 @@ async def mark_chat_read(
     somebody reads, instead of on their next poll.
     """
     member = await require_chat_member(session, chat_id, me.id)
-    now = utcnow()
-    member.last_read_at = now
-    member.marked_unread = False
+    if not await _mark_read(session, member, me):
+        # Read unseen: the reader's own badge clears, nobody else is told.
+        await session.commit()
+        return DetailResponse(detail="chat_read")
+    now = member.last_read_at or utcnow()
     await enqueue_wire_chat_event(
         session,
         chat_id,
@@ -7189,10 +7250,8 @@ async def read_all_chats(session: SessionDep, me: CurrentUser) -> DetailResponse
     members = (
         await session.scalars(select(ChatMember).where(ChatMember.user_id == me.id))
     ).all()
-    now = utcnow()
     for member in members:
-        member.last_read_at = now
-        member.marked_unread = False
+        await _mark_read(session, member, me)
     await session.commit()
     return DetailResponse(detail="chats_read")
 
@@ -8085,8 +8144,7 @@ async def read_messages(
         # Opening the conversation is what marks it read; there is no separate "seen" call. An
         # older page is the reader scrolling back, which says nothing new about the newest
         # message, so it neither writes nor commits.
-        member.last_read_at = utcnow()
-        member.marked_unread = False
+        await _mark_read(session, member, me)
         await session.commit()
     ordered = list(reversed(rows))
     quotes = await _message_quotes(
@@ -8389,6 +8447,8 @@ async def create_chat_message(  # noqa: C901, PLR0912, PLR0913
     # Writing into a chat is the clearest possible sign it is not deleted or unread.
     member.cleared_at = None
     member.marked_unread = False
+    # A reply ends «Нечиталка» for this chat: the others now see how far the writer had read.
+    member.shown_read_at = None
     # Load all members once: notification muting and durable transport delivery are different
     # concerns. Muted members skip the notification but must still receive chat invalidation events.
     member_rows = (
@@ -11398,17 +11458,23 @@ PREMIUM_PERIOD_DAYS = 30
 # ---------------------------------------------------------------------------------------------
 # The composer allowed 560 characters before any of this existed, so a free account gains room
 # here rather than losing it, and Premium is four times that.
-FREE_POST_LENGTH = 1000
-PREMIUM_POST_LENGTH = 4000
+FREE_POST_LENGTH = 2000
+PREMIUM_POST_LENGTH = 4096
 FREE_POST_IMAGES = MAX_POST_IMAGES
 PREMIUM_POST_IMAGES = 10
-FREE_BIO_LENGTH = 280
+FREE_BIO_LENGTH = 500
 PREMIUM_BIO_LENGTH = 560
 # The cover holds four gift showcases; one of them is anyone's. `COVER_SLOTS` below names them.
 COVER_SLOT_COUNT = 4
 # Uploads: the same files, four times the ceiling. Nothing is transcoded here, so this is purely
 # how much a reader may be asked to pull down.
 PREMIUM_UPLOAD_FACTOR = 4
+# Posts a free account may publish in ten minutes; Premium has no pause.
+FREE_POSTS_PER_WINDOW = 10
+POST_WINDOW_MINUTES = 10
+# Channels shown on a profile.
+FREE_PROFILE_CHANNELS = 3
+PREMIUM_PROFILE_CHANNELS = 6
 # How far ahead a publication may be queued.
 SCHEDULE_HORIZON_DAYS = 365
 
@@ -11452,7 +11518,9 @@ PREMIUM_BENEFITS: tuple[tuple[str, str, str, str, bool], ...] = (
     ("name-color", "Цвет ника", "Премиум-палитра имени в профиле, ленте и чатах. Выбранный цвет остаётся с вами и после окончания подписки.", "palette", False),
     ("premium-badge", "Premium-значок", "Фирменная звезда рядом с ником и до 7 особых галочек.", "badge-check", False),
     ("emoji-status", "Эмодзи-статус", "Эмодзи рядом с именем в профиле, ленте и чатах.", "sparkles", False),
-    ("double-limits", "Расширенные лимиты", "Длиннее посты и описание, больше фото в одной публикации. Сравнение ниже.", "gauge", False),
+    ("profile-style", "Стиль профиля", "Шрифт и эффект ника, живая рамка, кольца аватара и анимированный фон профиля.", "palette", False),
+    ("double-limits", "Без лимитов", "Публикуй без пауз, посты до 4096 символов, длиннее описание, больше фото и каналов в профиле. Сравнение ниже.", "gauge", False),
+    ("ghost-read", "Нечиталка", "Читайте сообщения так, чтобы собеседник не видел «прочитано», пока вы не ответите.", "eye-off", False),
     ("scheduled-posts", "Отложенные публикации", "Пишите сейчас — выйдет в выбранное время. Своя очередь запланированного в профиле.", "clock", False),
     ("large-files", "Большие файлы", "Вчетверо больший размер видео, документов и вложений в чатах.", "upload", False),
     ("gift-showcase", "Витрина подарков", "Подарок рядом с именем и три дополнительных места в шапке профиля.", "gift", False),
@@ -11460,16 +11528,19 @@ PREMIUM_BENEFITS: tuple[tuple[str, str, str, str, bool], ...] = (
     ("voice-to-text", "Голос в текст", "Расшифровка голосовых сообщений одним касанием.", "audio-lines", True),
     ("realtime-translation", "Перевод в реальном времени", "Авто-перевод постов и переписки на твой язык.", "languages", True),
     ("custom-emoji", "Кастом-эмодзи в тексте", "Анимированные и кастомные эмодзи в сообщениях и профиле.", "smile-plus", True),
-    ("stories-priority", "Сторис: приоритет и невидимка", "Приоритетная загрузка, скрытый просмотр и расширенные лимиты сторис.", "video", True),
+    ("stories-priority", "Сторис-невидимка", "Смотрите сторис так, что автор не увидит вас среди зрителей.", "video", False),
     ("chat-wallpapers", "Премиум-обои чата", "Эксклюзивные фоны Midnight, Neon и Constellation поверх обычной коллекции.", "image", False),
 )
 
 # The comparison table. Every row here is checked by an endpoint — see the constants above and
 # `_require_premium` at each write — because a table nobody enforces is a false advertisement.
 PREMIUM_LIMITS: tuple[tuple[str, str, int, int], ...] = (
+    # -1 is «no limit»: the sheet draws it as ∞.
+    ("posts-per-window", "Постов за 10 минут", FREE_POSTS_PER_WINDOW, -1),
     ("post-length", "Длина поста", FREE_POST_LENGTH, PREMIUM_POST_LENGTH),
     ("post-photos", "Фото в посте", FREE_POST_IMAGES, PREMIUM_POST_IMAGES),
     ("bio-length", "Описание профиля", FREE_BIO_LENGTH, PREMIUM_BIO_LENGTH),
+    ("profile-channels", "Каналы в профиле", FREE_PROFILE_CHANNELS, PREMIUM_PROFILE_CHANNELS),
     ("special-marks", "Особые галочки", FREE_BADGE_SLOTS, PREMIUM_BADGE_SLOTS),
     ("cover-gifts", "Витрины в шапке", 1, COVER_SLOT_COUNT),
     ("streak-freeze", "Защита серии, дней", 0, 1),
@@ -15723,9 +15794,10 @@ async def _handle_chat_frame(  # noqa: PLR0913
         return
     # The reader has caught up.
     if kind == "read":
-        now = utcnow()
-        member.last_read_at = now
-        member.marked_unread = False
+        if not await _mark_read(session, member, user):
+            await session.commit()
+            return
+        now = member.last_read_at or utcnow()
         await enqueue_wire_chat_event(
             session,
             chat_id,

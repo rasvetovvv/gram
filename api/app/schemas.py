@@ -340,6 +340,8 @@ class UserSettingsOut(ApiModel):
     wall_access: Literal["everyone", "followers", "nobody"] = "everyone"
     comment_access: Literal["everyone", "followers", "nobody"] = "everyone"
     show_birthday: bool = True
+    ghost_read: bool = False
+    ghost_stories: bool = False
     status_emoji: str | None = None
     status_text: str | None = None
     notify_likes: bool = True
@@ -361,6 +363,8 @@ class UserSettingsUpdate(BaseModel):
     wall_access: Literal["everyone", "followers", "nobody"] | None = None
     comment_access: Literal["everyone", "followers", "nobody"] | None = None
     show_birthday: bool | None = None
+    ghost_read: bool | None = None
+    ghost_stories: bool | None = None
     status_emoji: Annotated[str | None, Field(max_length=8)] = None
     status_text: Annotated[str | None, Field(max_length=40)] = None
     notify_likes: bool | None = None
@@ -447,7 +451,7 @@ class ProfileUpdate(BaseModel):
     # display lower than the collection would silently drop handles somebody paid for.
     related_usernames: Annotated[list[str] | None, Field(max_length=MAX_OWNED_USERNAMES)] = None
     # Which of the owner's communities the profile shows; every slug has to be theirs.
-    featured_community_slugs: Annotated[list[CommunitySlug] | None, Field(max_length=3)] = None
+    featured_community_slugs: Annotated[list[CommunitySlug] | None, Field(max_length=6)] = None
     interests: Annotated[list[str] | None, Field(max_length=12)] = None
     onboarding_complete: bool | None = None
     website_url: Annotated[str | None, Field(max_length=500)] = None
@@ -588,9 +592,9 @@ class FollowRequestOut(ApiModel):
 # What a free account may attach, and what Premium raises it to. The schema validates against the
 # premium ceiling because a model cannot read a subscription; `_check_post_size` refuses the
 # difference by name.
-MAX_POST_IMAGES = 4
+MAX_POST_IMAGES = 6
 MAX_POST_IMAGES_PREMIUM = 10
-MAX_POST_LENGTH_PREMIUM = 4000
+MAX_POST_LENGTH_PREMIUM = 4096
 
 
 class PostCreate(BaseModel):

@@ -244,6 +244,10 @@ class UserSettings(Base):
     comment_access: Mapped[str] = mapped_column(String(16), default="everyone")
     # Whether visitors see the birthday on the profile; the owner always does.
     show_birthday: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Premium: read without telling the other side, until I write back.
+    ghost_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Premium: watch stories without appearing among their viewers.
+    ghost_stories: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
@@ -403,6 +407,8 @@ class StoryView(Base):
 
     __tablename__ = "story_views"
     __table_args__ = (UniqueConstraint("story_id", "user_id", name="uq_story_view"),)
+    # Premium «Сторис-невидимка»: the viewer's own ring turns grey, the author's list stays silent.
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     story_id: Mapped[uuid.UUID] = mapped_column(
@@ -857,6 +863,10 @@ class ChatMember(Base):
     chat_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     last_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What the other members are told, while the reader reads unseen (Premium «Нечиталка»).
+    # None means the same as `last_read_at`; a value is the read point frozen until the reader
+    # writes in the chat.
+    shown_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Pin, archive and "delete" are per-person views of a shared chat: my pinning it must
     # not move it for the other side, and my clearing it must not erase their history.

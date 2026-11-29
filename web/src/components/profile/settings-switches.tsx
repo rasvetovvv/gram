@@ -223,6 +223,20 @@ export function PrivacySettings() {
             onChange={(next) => update.mutate({ show_birthday: next })}
           />
           <Toggle
+            label={t("Read without «read» (Premium)")}
+            hint={t("The other side doesn't see that you've read their messages until you reply.")}
+            checked={settings.ghost_read ?? false}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ ghost_read: next })}
+          />
+          <Toggle
+            label={t("Watch stories unseen (Premium)")}
+            hint={t("The author won't see you among the viewers of their stories.")}
+            checked={settings.ghost_stories ?? false}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ ghost_stories: next })}
+          />
+          <Toggle
             label={t("Wall on my profile")}
             hint={t("A tab where people leave notes on your profile. Off — the tab disappears for everyone but you.")}
             checked={settings.wall_enabled ?? true}

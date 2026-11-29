@@ -39,9 +39,9 @@ import { POST_BACKGROUNDS, POSTER_MAX_LENGTH, postBackgroundVars } from "@/lib/p
  * (`FREE_POST_LENGTH` / `PREMIUM_POST_LENGTH` and the image pair beside them): the composer must
  * not offer what the API would refuse, and must not withhold what a subscriber has paid for.
  */
-const MAX_LENGTH = 1000;
-const MAX_LENGTH_PREMIUM = 4000;
-const MAX_IMAGES = 4;
+const MAX_LENGTH = 2000;
+const MAX_LENGTH_PREMIUM = 4096;
+const MAX_IMAGES = 6;
 const MAX_IMAGES_PREMIUM = 10;
 /** What the server recognises as a track, so the field can tell a link from a paste of text. */
 const MUSIC_LINK = /https?:\/\/(?:www\.|on\.|m\.)?soundcloud\.com\/\S+/i;
@@ -693,7 +693,7 @@ Attachments arrive hidden: the reader decides whether to view them.
                   video
                     ? "Remove the video first"
                     : pictures.length >= maxImages
-                      ? "Four is the maximum"
+                      ? "That's the maximum"
                       : "Add photo"
                 }
                 active={pictures.length > 0}

@@ -1616,7 +1616,7 @@ async def test_premium_plan_contract_and_stars_checkout(client: AsyncClient) -> 
     assert body["fiat_currency"] == "UAH"
     assert body["period_days"] == 30
     assert body["entitlement"] is None
-    assert len(body["benefits"]) == 14
+    assert len(body["benefits"]) == 16
     assert body["benefits"][0]["slug"] == "subscription"
     assert any(benefit["soon"] for benefit in body["benefits"])
     benefits = {item["slug"]: item for item in body["benefits"]}
@@ -1627,13 +1627,18 @@ async def test_premium_plan_contract_and_stars_checkout(client: AsyncClient) -> 
     assert limits["post-length"] == {
         "slug": "post-length",
         "title": "Длина поста",
-        "free": 1000,
-        "premium": 4000,
+        "free": 2000,
+        "premium": 4096,
     }
-    assert limits["post-photos"]["free"] == 4
-    assert limits["post-photos"]["premium"] == 10
-    assert limits["bio-length"]["premium"] == 560
-    assert limits["special-marks"]["premium"] == 7
+    assert limits["posts-per-window"] == {
+        "slug": "posts-per-window",
+        "title": "Постов за 10 минут",
+        "free": 10,
+        "premium": -1,
+    }
+    assert (limits["profile-channels"]["free"], limits["profile-channels"]["premium"]) == (3, 6)
+    assert (limits["post-photos"]["free"], limits["post-photos"]["premium"]) == (6, 10)
+    assert (limits["bio-length"]["premium"], limits["special-marks"]["premium"]) == (560, 7)
     assert limits["streak-freeze"] == {
         "slug": "streak-freeze",
         "title": "Защита серии, дней",
@@ -2788,6 +2793,93 @@ async def test_a_channel_owner_promotes_it_for_stars_and_growth_is_counted(
     assert listed["is_promoted"] is True
 
 
+async def test_ghost_reading_hides_the_read_mark_until_the_reader_replies(
+    client: AsyncClient,
+) -> None:
+    """«Нечиталка»: Premium only; reading clears my badge but the writer sees no «read» yet."""
+    await register_partner(client, "writer")
+    await login_demo(client)
+    if (await client.patch("/api/users/me/settings", json={"ghost_read": True})).status_code == 402:
+        await client.post("/api/stars/top-up", json={"amount": 1000})
+        await client.post("/api/premium/purchase", json={"plan": "monthly"})
+    enabled = await client.patch("/api/users/me/settings", json={"ghost_read": True})
+    assert enabled.status_code == 200, enabled.text
+    assert enabled.json()["ghost_read"] is True
+    chat_id = (await client.post("/api/chats/direct/writer")).json()["id"]
+    await client.post("/api/auth/logout")
+
+    async def as_writer() -> None:
+        await login_as(client, "writer")
+
+    await as_writer()
+    sent = await client.post(f"/api/chats/{chat_id}/messages", json={"content": "Ты тут?"})
+    assert sent.status_code in {200, 201}, sent.text
+    await client.post("/api/auth/logout")
+
+    # Leon opens the chat: read for him, not for the writer.
+    await login_demo(client)
+    await client.get(f"/api/chats/{chat_id}/messages")
+    await client.post(f"/api/chats/{chat_id}/read")
+    await client.post("/api/auth/logout")
+    await as_writer()
+    thread = (await client.get(f"/api/chats/{chat_id}/messages")).json()
+    mine = [m for m in thread if m["content"] == "Ты тут?"]
+    assert mine
+    assert mine[0]["read"] is False
+    await client.post("/api/auth/logout")
+
+    # A reply lifts the cover.
+    await login_demo(client)
+    await client.post(f"/api/chats/{chat_id}/messages", json={"content": "Да"})
+    await client.post("/api/auth/logout")
+    await as_writer()
+    thread = (await client.get(f"/api/chats/{chat_id}/messages")).json()
+    assert next(m for m in thread if m["content"] == "Ты тут?")["read"] is True
+
+
+async def test_free_accounts_pause_after_ten_posts_premium_does_not(
+    client: AsyncClient,
+) -> None:
+    """Ten posts in ten minutes for a free account, then a pause that names Premium."""
+    await register_partner(client, "poster")
+    await login_as(client, "poster")
+    for number in range(10):
+        made = await client.post("/api/feed", json={"content": f"Пост {number}"})
+        assert made.status_code == 201, made.text
+    paused = await client.post("/api/feed", json={"content": "Одиннадцатый"})
+    assert paused.status_code == 429
+    assert "Premium" in paused.json()["detail"]
+    await client.post("/api/stars/top-up", json={"amount": 1000})
+    assert (await client.post("/api/premium/purchase", json={"plan": "monthly"})).status_code == 200
+    assert (await client.post("/api/feed", json={"content": "Без пауз"})).status_code == 201
+
+
+async def test_a_premium_viewer_can_watch_stories_unseen(client: AsyncClient) -> None:
+    """With «Сторис-невидимка» the view counts for the viewer's ring, not in the author's list."""
+    await register_partner(client, "watcher2")
+    await login_demo(client)
+    story = await client.post(
+        "/api/users/me/stories", json={"title": "Ночь", "media_url": "/media/posts/night.jpg"}
+    )
+    assert story.status_code == 201, story.text
+    story_id = story.json()["id"]
+    await client.post("/api/auth/logout")
+
+    await login_as(client, "watcher2")
+    refused = await client.patch("/api/users/me/settings", json={"ghost_stories": True})
+    assert refused.status_code == 402
+    await client.post("/api/stars/top-up", json={"amount": 1000})
+    await client.post("/api/premium/purchase", json={"plan": "monthly"})
+    enabled = await client.patch("/api/users/me/settings", json={"ghost_stories": True})
+    assert enabled.status_code == 200, enabled.text
+    assert (await client.post(f"/api/stories/{story_id}/view")).status_code == 200
+    await client.post("/api/auth/logout")
+
+    await login_demo(client)
+    viewers = (await client.get(f"/api/stories/{story_id}/viewers")).json()
+    assert all(row["user"]["username"] != "watcher2" for row in viewers)
+
+
 async def register_partner(client: AsyncClient, username: str) -> None:
     """Seeded demo users have no password, so a second real account has to be registered."""
     created = await client.post(
@@ -3783,7 +3875,7 @@ async def test_a_post_carries_up_to_four_uploaded_pictures(
     Image.new("RGB", (80, 60), "indigo").save(shot)
 
     urls: list[str] = []
-    for _ in range(5):
+    for _ in range(7):
         uploaded = await client.post(
             "/api/feed/media", files={"file": ("frame.png", shot.read_bytes(), "image/png")}
         )
@@ -3794,6 +3886,9 @@ async def test_a_post_carries_up_to_four_uploaded_pictures(
     created = await client.post(
         "/api/feed", json={"content": "Четыре кадра", "image_urls": urls[:4]}
     )
+    assert (
+        await client.post("/api/feed", json={"content": "Шесть", "image_urls": urls[:6]})
+    ).status_code == 201
     assert created.status_code == 201, created.text
     assert created.json()["image_urls"] == urls[:4]
     # The first picture stays in `image_url`, which is what older readers of a post expect.
@@ -3804,16 +3899,16 @@ async def test_a_post_carries_up_to_four_uploaded_pictures(
     )
     assert listed["image_urls"] == urls[:4]
 
-    # Five is one too many without Premium, and the refusal names the price rather than the rule.
-    refused = await client.post("/api/feed", json={"content": "Пять", "image_urls": urls})
+    # Seven is one too many without Premium, and the refusal names the price rather than the rule.
+    refused = await client.post("/api/feed", json={"content": "Семь", "image_urls": urls})
     assert refused.status_code == 402
     assert "Premium" in refused.json()["detail"]
     # With Premium the same five go through, up to ten.
     await client.post("/api/stars/top-up", json={"amount": 1000})
     await client.post("/api/premium/purchase", json={"plan": "monthly"})
-    five = await client.post("/api/feed", json={"content": "Пять", "image_urls": urls})
-    assert five.status_code == 201, five.text
-    assert len(five.json()["image_urls"]) == 5
+    seven = await client.post("/api/feed", json={"content": "Семь", "image_urls": urls})
+    assert seven.status_code == 201, seven.text
+    assert len(seven.json()["image_urls"]) == 7
 
     # A post with only a picture is still a post, and a text-only one has an empty gallery.
     only_text = await client.post("/api/feed", json={"content": "без картинок"})
@@ -5654,12 +5749,12 @@ async def test_premium_unlocks_exactly_what_the_plan_advertises(client: AsyncCli
     await register_partner(client, "limits")
     await login_as(client, "limits")
 
-    long_post = {"content": "я" * 1001}
+    long_post = {"content": "я" * 2001}
     refused = await client.post("/api/feed", json=long_post)
     assert refused.status_code == 402
     assert "Premium" in refused.json()["detail"]
-    assert (await client.post("/api/feed", json={"content": "я" * 1000})).status_code == 201
-    long_bio = await client.patch("/api/users/me", json={"bio": "б" * 281})
+    assert (await client.post("/api/feed", json={"content": "я" * 2000})).status_code == 201
+    long_bio = await client.patch("/api/users/me", json={"bio": "б" * 501})
     assert long_bio.status_code == 402
     assert "Premium" in long_bio.json()["detail"]
 
@@ -5676,9 +5771,9 @@ async def test_premium_unlocks_exactly_what_the_plan_advertises(client: AsyncCli
     await client.post("/api/stars/top-up", json={"amount": 1000})
     assert (await client.post("/api/premium/purchase", json={"plan": "monthly"})).status_code == 200
 
-    assert (await client.post("/api/feed", json={"content": "я" * 4000})).status_code == 201
-    # The schema is the ceiling above that: four thousand is the promise, not the start of one.
-    assert (await client.post("/api/feed", json={"content": "я" * 4001})).status_code == 422
+    assert (await client.post("/api/feed", json={"content": "я" * 4096})).status_code == 201
+    # The schema is the ceiling above that: 4096 is the promise, not the start of one.
+    assert (await client.post("/api/feed", json={"content": "я" * 4097})).status_code == 422
     assert (await client.patch("/api/users/me", json={"bio": "б" * 560})).status_code == 200
 
     later = datetime.now(UTC) + timedelta(hours=3)

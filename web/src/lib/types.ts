@@ -745,6 +745,10 @@ export type AccountSettings = {
   wall_access?: Audience;
   comment_access?: Audience;
   show_birthday?: boolean;
+  /** Premium «Нечиталка»: read without telling the other side until replying. */
+  ghost_read?: boolean;
+  /** Premium: watch stories without appearing among their viewers. */
+  ghost_stories?: boolean;
   status_emoji: string | null;
   status_text: string | null;
   notify_likes: boolean;
