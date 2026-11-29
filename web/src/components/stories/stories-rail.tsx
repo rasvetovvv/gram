@@ -5,6 +5,7 @@ import { Plus } from "@/components/icons";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { useLocale } from "@/lib/i18n";
 import type { StoryFeedEntry } from "@/lib/types";
 import { UserAvatar } from "../user-avatar";
 import { StoryComposer } from "./story-composer";
@@ -31,6 +32,7 @@ const QUIET_LIMIT = 24;
  * not a way back to anybody. Subscriptions are.
  */
 export function StoriesRail() {
+  const { t } = useLocale();
   const { data: me } = useQuery({ queryKey: ["me"], queryFn: api.currentUser });
   const { data: entries = [] } = useQuery({
     queryKey: ["stories-feed"],
@@ -96,14 +98,14 @@ export function StoriesRail() {
             <button
               type="button"
               onClick={() => setComposing(true)}
-              aria-label="Add a story"
+              aria-label={t("Add a story")}
               className="absolute -bottom-0.5 -right-0.5 grid size-[22px] place-items-center rounded-full border-[2.5px] border-[var(--canvas)] bg-[var(--primary)] text-white transition active:scale-90"
             >
               <Plus size={13} strokeWidth={3} />
             </button>
           </span>
           <span className="w-full truncate text-center text-[0.7rem] text-[var(--muted)]">
-            My story
+            {t("My story")}
           </span>
         </div>
 

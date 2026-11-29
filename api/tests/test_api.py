@@ -3709,6 +3709,22 @@ async def test_a_pasted_music_link_becomes_a_card_on_the_post(
     assert dead.json()["music"] is None
 
 
+async def test_a_post_keeps_the_background_its_author_chose(client: AsyncClient) -> None:
+    """A backdrop is one of the known slugs, stored with the post and sent back with it."""
+    await login_demo(client)
+    made = await client.post("/api/feed", json={"content": "На закате", "background": "sunset"})
+    assert made.status_code == 201, made.text
+    assert made.json()["background"] == "sunset"
+    feed = (await client.get("/api/feed")).json()
+    listed = next(item for item in feed if item["id"] == made.json()["id"])
+    assert listed["background"] == "sunset"
+
+    plain = await client.post("/api/feed", json={"content": "Без фона"})
+    assert plain.json()["background"] is None
+    unknown = await client.post("/api/feed", json={"content": "Чужой фон", "background": "url(x)"})
+    assert unknown.status_code == 422
+
+
 async def test_a_post_carries_up_to_four_uploaded_pictures(
     client: AsyncClient, tmp_path: Path
 ) -> None:

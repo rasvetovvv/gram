@@ -14,6 +14,7 @@ import { StoriesRail } from "../stories/stories-rail";
 import { useSocialEvents, type SocialEvent } from "../use-social-socket";
 import { PostCard } from "./post-card";
 import { PostComposer } from "./post-composer";
+import { useLocale } from "@/lib/i18n";
 import { SuggestedPeople } from "./suggested-people";
 
 type FeedMode = "for-you" | "following" | "topics";
@@ -27,6 +28,7 @@ function atTop() {
 }
 
 export function FeedView() {
+  const { t } = useLocale();
   const openComposer = useUiStore((state) => state.openComposer);
   const queryClient = useQueryClient();
   const reduceMotion = useReducedMotion();
@@ -156,8 +158,8 @@ export function FeedView() {
 
       <header className="channel-header feed-header">
         <div>
-          <h1 className="channel-title">Feed</h1>
-          <p className="channel-subtitle">People, communities and topics close to you</p>
+          <h1 className="channel-title">{t("Feed")}</h1>
+          <p className="channel-subtitle">{t("People, communities and topics close to you")}</p>
         </div>
         <span className="flex items-center gap-1">
           {/* The reference keeps the star balance in the feed's own header on wide screens too. */}
@@ -175,9 +177,9 @@ export function FeedView() {
       <div className="px-3 pb-3 sm:px-5">
         <div className="segmented-control" role="tablist" aria-label="Feed mode">
           {[
-            { value: "for-you" as const, label: "For you" },
-            { value: "following" as const, label: "Following" },
-            { value: "topics" as const, label: "Tags" }
+            { value: "for-you" as const, label: t("For you") },
+            { value: "following" as const, label: t("Subscriptions") },
+            { value: "topics" as const, label: t("Tags") }
           ].map((item) => (
             <button
               key={item.value}

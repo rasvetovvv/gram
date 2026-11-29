@@ -5651,3 +5651,142 @@ li[data-mine="true"] .race-row { background: rgba(255, 210, 75, 0.07); }
 [data-layout="card"] .profile-name-block,
 [data-layout="card"] .profile-counts { text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55); }
 [data-layout="card"] .profile-name-block :is(p, span, button) { color: rgba(255, 255, 255, 0.86); }
+
+/*
+ * Post backdrops: the colour a post's words go out on (lib/post-backgrounds.ts). Each slug only
+ * sets --pb (and, for the live ones, a size and a motion); the card, the composer's textarea and
+ * the picker's swatches all paint from the same variables, so the preview is the post.
+ */
+[data-bg="author"] { --pb: linear-gradient(135deg, var(--pb-from), var(--pb-to)); }
+[data-bg="sunset"] { --pb: linear-gradient(135deg, #ff9a56 0%, #ff4f79 52%, #9b3cf0 100%); }
+[data-bg="ocean"] { --pb: linear-gradient(135deg, #2fd2ff 0%, #2a6cff 55%, #3b1f8f 100%); }
+[data-bg="grape"] { --pb: linear-gradient(135deg, #b26bff 0%, #6a2cf0 55%, #2c0e7a 100%); }
+[data-bg="candy"] { --pb: linear-gradient(135deg, #ff6a9a 0%, #b25cff 50%, #5b8cff 100%); }
+[data-bg="fire"] { --pb: linear-gradient(160deg, #ffcf3d 0%, #ff7a1a 45%, #e0262b 100%); }
+[data-bg="forest"] { --pb: linear-gradient(150deg, #7be3a1 0%, #1f9e6e 45%, #0d3f3a 100%); }
+[data-bg="mint"] { --pb: linear-gradient(135deg, #c9ffe2 0%, #62e3c0 100%); }
+[data-bg="rose"] { --pb: linear-gradient(135deg, #ffe0e6 0%, #ff9fb5 100%); }
+[data-bg="gold"] { --pb: linear-gradient(135deg, #fff0a8 0%, #ffc94a 55%, #f39a1c 100%); }
+[data-bg="graphite"] { --pb: linear-gradient(160deg, #3a3a40 0%, #18181b 100%); }
+[data-bg="night"] { --pb: radial-gradient(120% 90% at 50% 0%, #2b2f77 0%, #11132f 55%, #06060f 100%); }
+[data-bg="aurora"] {
+  --pb: linear-gradient(120deg, #00e0a4, #00b3ff, #7b3dff, #00e0a4);
+  --pb-size: 300% 300%;
+  --pb-anim: post-bg-flow 9s ease-in-out infinite;
+}
+[data-bg="hologram"] {
+  --pb: linear-gradient(115deg, #ffb3ec, #a8dcff, #c2ffd8, #fff5b0, #ffb3ec);
+  --pb-size: 300% 300%;
+  --pb-anim: post-bg-flow 7s linear infinite;
+}
+[data-bg="lava"] {
+  --pb: radial-gradient(60% 70% at 20% 30%, #ff6a2e 0%, transparent 62%), radial-gradient(55% 65% at 80% 70%, #ff1f6b 0%, transparent 62%), linear-gradient(135deg, #4a0b12, #1a0408);
+  --pb-size: 170% 170%;
+  --pb-anim: post-bg-drift 9s ease-in-out infinite alternate;
+}
+[data-bg="galaxy"] {
+  --pb: radial-gradient(70% 60% at 30% 30%, rgba(160, 90, 255, 0.75) 0%, transparent 62%), radial-gradient(60% 60% at 75% 75%, rgba(40, 140, 255, 0.6) 0%, transparent 62%), linear-gradient(#07061a, #07061a);
+  --pb-size: 160% 160%;
+  --pb-anim: post-bg-drift 14s ease-in-out infinite alternate;
+}
+
+.post-backdrop {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  padding: 12px 16px;
+  color: #fff;
+  background: var(--pb);
+  background-size: var(--pb-size, 100% 100%);
+  animation: var(--pb-anim, none);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.post-backdrop[data-dark="true"] { color: #17171c; }
+.post-backdrop[data-poster="true"] {
+  display: grid;
+  place-items: center;
+  min-height: 220px;
+  padding: 28px 22px;
+  text-align: center;
+}
+.post-backdrop-body { position: relative; z-index: 1; width: 100%; }
+.post-backdrop-text {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.22);
+}
+.post-backdrop[data-dark="true"] .post-backdrop-text { text-shadow: none; }
+.post-backdrop a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.post-backdrop-input { color: inherit; caret-color: currentColor; }
+.post-backdrop-input::placeholder { color: currentColor; opacity: 0.62; }
+textarea.post-backdrop-text { min-height: 1.5em; text-align: center; }
+.post-backdrop-stars {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(1.6px 1.6px at 12% 22%, #fff 50%, transparent 52%),
+    radial-gradient(1.2px 1.2px at 28% 70%, #fff 50%, transparent 52%),
+    radial-gradient(1.8px 1.8px at 46% 14%, #fff 50%, transparent 52%),
+    radial-gradient(1.1px 1.1px at 62% 48%, #fff 50%, transparent 52%),
+    radial-gradient(1.7px 1.7px at 78% 24%, #fff 50%, transparent 52%),
+    radial-gradient(1.2px 1.2px at 88% 78%, #fff 50%, transparent 52%),
+    radial-gradient(1.4px 1.4px at 8% 86%, #fff 50%, transparent 52%),
+    radial-gradient(1px 1px at 54% 88%, #fff 50%, transparent 52%),
+    radial-gradient(1.3px 1.3px at 36% 40%, #fff 50%, transparent 52%),
+    radial-gradient(1px 1px at 94% 44%, #fff 50%, transparent 52%);
+  animation: post-bg-twinkle 3.2s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+.post-bg-picker {
+  display: flex;
+  gap: 8px;
+  margin: 2px 0 6px;
+  padding: 6px 4px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  animation: post-bg-picker-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.post-bg-picker::-webkit-scrollbar { display: none; }
+.post-bg-swatch {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--pb, var(--surface-raised));
+  background-size: var(--pb-size, 100% 100%);
+  animation: var(--pb-anim, none);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.post-bg-swatch:hover { transform: scale(1.08); }
+.post-bg-swatch:active { transform: scale(0.94); }
+.post-bg-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px #fff; }
+.post-bg-swatch-none { display: grid; place-items: center; color: var(--muted); background: var(--surface-raised); }
+
+@keyframes post-bg-flow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+@keyframes post-bg-drift {
+  from { background-position: 0% 0%; }
+  to { background-position: 100% 100%; }
+}
+@keyframes post-bg-twinkle {
+  from { opacity: 0.4; }
+  to { opacity: 0.95; }
+}
+@keyframes post-bg-picker-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .post-backdrop, .post-bg-swatch, .post-backdrop-stars { animation: none; }
+}
+

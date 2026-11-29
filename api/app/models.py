@@ -534,6 +534,9 @@ class Post(Base):
     # The author marked it themselves. The post stays in every list it belongs to; only its
     # pictures and clip arrive covered, and the reader decides whether to look.
     sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The backdrop the author chose for the text, by slug (`app.schemas.PostBackground`). A short
+    # text-only post wears it as a poster; a longer one keeps it behind its words.
+    background: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Hidden by staff. The row stays so the author can be told what happened and why, and so the
     # decision is auditable; only readers other than the author and staff stop seeing it.
     hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

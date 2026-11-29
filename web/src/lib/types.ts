@@ -267,6 +267,8 @@ export type Post = {
   file_size?: number | null;
   /** The author marked the media 18+: it arrives covered and the reader chooses to look. */
   sensitive?: boolean;
+  /** The backdrop the author chose for the text (`lib/post-backgrounds`). */
+  background?: string | null;
   /** An outbound link the author attached; opening it asks for confirmation first. */
   link_url?: string | null;
   link_title?: string | null;

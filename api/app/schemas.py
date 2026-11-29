@@ -53,6 +53,11 @@ AvatarRing = Literal["none", "spin", "rainbow", "gold", "neon", "double", "dashe
 CardFrame = Literal["none", "baguette", "vine", "frost", "circuit", "pixel", "neon"]
 CardPattern = Literal["none", "grid", "dots", "flow", "aurora"]
 NamePlate = Literal["none", "line", "plate", "engraved"]
+# A post's backdrop. «author» paints it in the writer's own profile colour.
+PostBackground = Literal[
+    "author", "sunset", "ocean", "grape", "mint", "fire", "candy", "forest", "rose", "gold",
+    "graphite", "night", "aurora", "hologram", "lava", "galaxy",
+]
 NameMark = Literal[
     "breeze", "messenger", "crown", "gem", "hundred", "alien", "heart", "snow", "mask", "skull",
     "flame", "bolt", "ghost", "trophy", "cat", "frog", "sigma", "nerd", "eye", "rocket", "money",
@@ -612,6 +617,8 @@ class PostCreate(BaseModel):
     publish_at: datetime | None = None
     # Write on this person's wall instead of publishing to the feed.
     wall_username: Annotated[str | None, Field(max_length=32)] = None
+    # A backdrop for the text; none is the plain card.
+    background: PostBackground | None = None
 
     @field_validator("link_url")
     @classmethod
@@ -687,6 +694,7 @@ class FeedPost(ApiModel):
     file_size: int | None = None
     # The author marked the media as 18+: the card covers it until the reader asks.
     sensitive: bool = False
+    background: str | None = None
     link_url: str | None = None
     link_title: str | None = None
     created_at: datetime

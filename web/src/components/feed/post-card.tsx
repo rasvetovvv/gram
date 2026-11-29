@@ -47,6 +47,8 @@ import { PostGallery } from "./post-gallery";
 import { PostLinkCard } from "./post-link-card";
 import { PostMusicCard, useRecordView } from "./post-music";
 import { PostPoll } from "./post-poll";
+import { PostBackdrop } from "./post-backdrop";
+import { POSTER_MAX_LENGTH } from "@/lib/post-backgrounds";
 import { PostReportSheet } from "./post-report-sheet";
 import { PostVideo } from "./post-video";
 import { PostStarsSheet } from "./post-stars-sheet";
@@ -108,6 +110,19 @@ export function PostCard({
     : null;
   // The card already names the track and links to it, so the raw url would only repeat itself.
   const text = post.music ? post.content.replace(MUSIC_LINK, "").replace(/[ \t]{2,}/g, " ").trim() : post.content;
+
+  // A short text with nothing attached becomes a poster on its backdrop, as on VK.
+  const poster = Boolean(
+    post.background &&
+      text.length <= POSTER_MAX_LENGTH &&
+      !text.includes("```") &&
+      !post.poll &&
+      !post.file_url &&
+      !post.music &&
+      !post.link_url &&
+      !post.video_url &&
+      !pictures.length
+  );
 
   const refresh = () =>
     Promise.all([
@@ -521,11 +536,21 @@ export function PostCard({
         </div>
 
         {text ? (
-          <PostText
-            text={text}
-            full={!openOnClick}
-            className="mt-2 whitespace-pre-wrap break-words text-[15px] leading-6 text-[#ededf1]"
-          />
+          post.background ? (
+            <PostBackdrop slug={post.background} profileColor={post.author.profile_color} poster={poster} className="mt-2">
+              <PostText
+                text={text}
+                full={!openOnClick}
+                className={poster ? "post-backdrop-text whitespace-pre-wrap break-words" : "whitespace-pre-wrap break-words text-[15px] leading-6"}
+              />
+            </PostBackdrop>
+          ) : (
+            <PostText
+              text={text}
+              full={!openOnClick}
+              className="mt-2 whitespace-pre-wrap break-words text-[15px] leading-6 text-[#ededf1]"
+            />
+          )
         ) : null}
 
         {post.poll ? <PostPoll post={post} poll={post.poll} /> : null}

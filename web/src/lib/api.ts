@@ -511,7 +511,7 @@ export const api = {
     file?: { url: string; name: string; size: number } | null,
     /* Anything that is not part of what a post *is*. `publishAt` queues it: an ISO moment in the
        future keeps the post to its author until then, and Premium is what may set one. */
-    options?: { publishAt?: string | null; wallUsername?: string }
+    options?: { publishAt?: string | null; wallUsername?: string; background?: string | null }
   ) =>
     request<Post>("/api/feed", {
       method: "POST",
@@ -519,6 +519,7 @@ export const api = {
         content,
         publish_at: options?.publishAt || undefined,
         wall_username: options?.wallUsername || undefined,
+        background: options?.background || undefined,
         image_url: imageUrls?.[0],
         image_urls: imageUrls?.length ? imageUrls : undefined,
         video_url: videoUrl || undefined,
