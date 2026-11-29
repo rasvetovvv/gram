@@ -6282,6 +6282,15 @@ async def test_the_anvil_odds_grow_with_each_gift_and_never_reach_certainty(
     assert (
         await client.post("/api/gifts/craft", json={"gift_ids": [ids[0], maya_gift]})
     ).status_code == 403
+    # Only copies of one gift: a Santa Hat is made from Santa Hats.
+    other = await client.post(
+        "/api/gifts/purchase", json={"slug": "signet-ring", "to_username": "leon", "quantity": 1}
+    )
+    assert other.status_code in {200, 201}, other.text
+    ring = other.json()["gifts"][0]["id"]
+    mixed = await client.post("/api/gifts/craft", json={"gift_ids": [ids[0], ring]})
+    assert mixed.status_code == 422, mixed.text
+    wallet_before = (await client.get("/api/stars/wallet")).json()["balance"]
 
     # A failed throw burns the gifts and gives nothing back.
     monkeypatch.setattr(main_module, "_craft_roll", lambda chance: False)
@@ -6309,6 +6318,21 @@ async def test_the_anvil_odds_grow_with_each_gift_and_never_reach_certainty(
     }
     assert not mine & set(ids)
     assert body["gift"]["id"] in mine
+
+
+def test_a_crafted_trait_is_inherited_by_share() -> None:
+    """Four black backdrops make a black one every time; a mix passes on only what is there."""
+    from app import giftart
+    from app import main as main_module
+
+    pool = giftart.BY_SLUG["santa-hat"].backdrops
+    black, other = pool[0].name, pool[1].name
+    for _ in range(40):
+        assert main_module.inherit_trait([black] * 4, pool).name == black
+    seen = {main_module.inherit_trait([black, black, other, other], pool).name for _ in range(200)}
+    assert seen == {black, other}
+    # A plain gift stands for a fresh roll of the design's own pool.
+    assert main_module.inherit_trait([None], pool).name in {item.name for item in pool}
 
 
 async def test_the_design_lists_backdrop_colours_for_the_upgrade_preview(

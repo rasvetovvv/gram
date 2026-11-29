@@ -14822,11 +14822,46 @@ def _craft_roll(chance: int) -> bool:
     return secrets.randbelow(100) < chance
 
 
-def _luckiest(pool: tuple[Any, ...], rolls: int) -> Any | None:
-    """Roll a trait `rolls` times and keep the rarest: more gifts on the anvil, better odds."""
-    drawn = [giftart.roll(pool) for _ in range(max(1, rolls))] if pool else []
-    drawn = [item for item in drawn if item is not None]
-    return min(drawn, key=lambda item: item.permille) if drawn else None
+def inherit_trait(owned: list[str | None], pool: tuple[Any, ...]) -> Any | None:
+    """
+    One trait of a crafted gift, taken from the gifts on the anvil by share.
+
+    One of the gifts is picked at random and passes its own value on, so a backdrop that k of n
+    gifts carry wins with chance k/n — four black backdrops make a black one for certain. A plain
+    gift has no value of its own yet and stands for a fresh roll of the design's pool.
+    """
+    if owned:
+        pick = owned[secrets.randbelow(len(owned))]
+        found = next((item for item in pool if item.name == pick), None) if pick else None
+        if found is not None:
+            return found
+    return giftart.roll(pool) if pool else None
+
+
+async def _inherited_traits(
+    session: AsyncSession, gifts: list[Gift], source: Any | None
+) -> list[Any | None]:
+    """The crafted gift's model, backdrop and symbol, each passed on by one of `gifts`."""
+    if source is None:
+        return [None, None, None]
+    owned = {
+        row.gift_id: row
+        for row in await session.scalars(
+            select(GiftCollectible).where(GiftCollectible.gift_id.in_([g.id for g in gifts]))
+        )
+    }
+
+    def carried(field: str) -> list[str | None]:
+        return [
+            getattr(owned[gift.id], field) if gift.upgraded_at and gift.id in owned else None
+            for gift in gifts
+        ]
+
+    return [
+        inherit_trait(carried("model"), source.models),
+        inherit_trait(carried("backdrop"), source.backdrops),
+        inherit_trait(carried("symbol"), source.symbols),
+    ]
 
 
 @app.post(
@@ -14839,12 +14874,13 @@ async def craft_gift(
     payload: GiftCraftCreate, session: SessionDep, me: CurrentUser
 ) -> GiftCraftOut:
     """
-    Put one to four gifts on the anvil and try to make a collectible of the target design.
+    Put one to four copies of the same gift on the anvil and try to make a new collectible of it.
 
-    The chance grows with every gift (20 / 45 / 70 / 95%) and never reaches certainty. Either
-    way the gifts on the anvil are gone: success turns them into one new, already upgraded
-    collectible whose traits are each rolled once per gift with the rarest kept; failure leaves
-    nothing. A gift on sale cannot go on the anvil — a buyer could be paying for it right now.
+    Only one design at a time: a Santa Hat is crafted from Santa Hats. The chance grows with every
+    gift (20 / 45 / 70 / 95%) and never reaches certainty. Either way the gifts on the anvil are
+    gone: success turns them into one new, already upgraded collectible whose model, backdrop and
+    symbol are each inherited from the gifts by share (see `inherit_trait`); failure leaves nothing.
+    A gift on sale cannot go on the anvil — a buyer could be paying for it right now.
     """
     ids = list(dict.fromkeys(payload.gift_ids))
     if len(ids) != len(payload.gift_ids):
@@ -14864,7 +14900,18 @@ async def craft_gift(
             detail="Снимите подарки с продажи, прежде чем класть их на наковальню",
         )
     ordered = sorted(gifts, key=lambda gift: ids.index(gift.id))
-    target_slug = (payload.target or design_slug(ordered[0].slug)).strip().lower()
+    designs = {design_slug(gift.slug).lower() for gift in ordered}
+    if len(designs) != 1:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="На наковальню кладутся только одинаковые подарки",
+        )
+    target_slug = designs.pop()
+    if payload.target and payload.target.strip().lower() != target_slug:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Из этих подарков можно сделать только такой же подарок",
+        )
     design = await session.scalar(
         select(GiftModel).where(func.lower(GiftModel.slug) == target_slug)
     )
@@ -14878,17 +14925,7 @@ async def craft_gift(
         # Minted before the gifts on the anvil are destroyed, so the new serial continues the
         # run instead of reusing the number of one that just went into the fire.
         result = await _mint_gift(session, design, owner=me, buyer=me, free=True)
-        source = giftart.BY_SLUG.get(design.slug)
-        rolls = len(gifts)
-        lucky = (
-            [
-                _luckiest(source.models, rolls),
-                _luckiest(source.backdrops, rolls),
-                _luckiest(source.symbols, rolls),
-            ]
-            if source
-            else [None, None, None]
-        )
+        lucky = await _inherited_traits(session, ordered, giftart.BY_SLUG.get(design.slug))
         await _apply_upgrade(
             session,
             result,

@@ -784,6 +784,8 @@ const RU: Record<string, string> = {
   "maximum": "максимальный",
   "of": "из",
   "Flames grow by one for every day you open GRAM. Miss a day and the run starts again; Premium forgives one.": "Огоньки растут на +1 за каждый день, когда вы заходите в GRAM. Пропустите день — серия начнётся заново; Premium прощает один пропуск.",
+  "random": "случайный",
+  "Only copies of one gift go on the anvil. One gives 20%, two 45%, three 70%, four 95%. Each trait of the new gift is taken from the gifts on the anvil by share: four black backdrops make a black one for certain; a plain gift adds a random roll.": "На наковальню кладутся только одинаковые подарки. Один даёт 20%, два — 45%, три — 70%, четыре — 95%. Каждая черта нового подарка берётся у подарков на наковальне пропорционально: четыре чёрных фона дают чёрный фон наверняка, а неулучшенный подарок добавляет случайный вариант.",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

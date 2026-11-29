@@ -436,17 +436,35 @@ export function GiftCraftSheet({
   const [error, setError] = useState("");
   const [showModels, setShowModels] = useState(false);
   const [help, setHelp] = useState(false);
+  // Set once a craft has burned gifts; the collection is refreshed when the result is put away.
+  const [stale, setStale] = useState(false);
 
   // What was on the anvil when the forge started. The collection refreshes the moment the server
   // answers — the gifts are gone from it — and the animation must keep showing them until it ends.
   const [frozen, setFrozen] = useState<(Gift | null)[] | null>(null);
-  const candidates = (mine.data ?? []).filter((gift) => !gift.is_listed && !gift.sale_price_stars);
-  const byId = new Map(candidates.map((gift) => [gift.id, gift]));
+  const available = (mine.data ?? []).filter((gift) => !gift.is_listed && !gift.sale_price_stars);
+  const byId = new Map(available.map((gift) => [gift.id, gift]));
   const placed = frozen ?? slots.map((id) => (id ? byId.get(id) ?? null : null));
   const chosen = placed.filter(Boolean) as Gift[];
   const chance = chanceFor(chosen.length);
   const target = chosen[0] ?? (preselect ? byId.get(preselect) : undefined);
   const targetSlug = target ? designOf(target) : null;
+  // One design at a time, as on the reference: once a Santa Hat is on the anvil, only Santa Hats
+  // can join it.
+  const candidates = targetSlug ? available.filter((gift) => designOf(gift) === targetSlug) : available;
+  // What the new gift can inherit: each trait comes from one of the gifts on the anvil, so a
+  // value carried by k of n gifts has k/n of the chance. A plain gift stands for a random roll.
+  const inheritance = (["backdrop", "model", "symbol"] as const).map((key) => {
+    const counts = new Map<string, number>();
+    for (const gift of chosen) {
+      const value = (gift.upgraded ? (key === "model" ? gift.model ?? gift.model_name : key === "symbol" ? gift.symbol ?? gift.pattern : gift.backdrop) : null) ?? "";
+      counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
+    const shares = [...counts.entries()]
+      .map(([value, count]) => ({ value, percent: Math.round((count / Math.max(1, chosen.length)) * 100) }))
+      .sort((a, b) => b.percent - a.percent);
+    return { key, shares };
+  });
   const design = useQuery({
     queryKey: ["gift-design", targetSlug],
     queryFn: () => api.giftDesign(targetSlug!),
@@ -477,11 +495,8 @@ export function GiftCraftSheet({
     setPhase("forging");
     const began = performance.now();
     craft.mutate(undefined, {
-      onSuccess: async (outcome) => {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["gifts"] }),
-          queryClient.invalidateQueries({ queryKey: ["me"] })
-        ]);
+      onSuccess: (outcome) => {
+        setStale(true);
         // The forge plays out in full even when the server answers at once.
         const wait = reduceMotion ? 0 : Math.max(0, 2600 - (performance.now() - began));
         setTimeout(() => {
@@ -499,36 +514,46 @@ export function GiftCraftSheet({
     });
   };
 
+  const refresh = () => {
+    if (!stale) return;
+    setStale(false);
+    void queryClient.invalidateQueries({ queryKey: ["gifts"] });
+    void queryClient.invalidateQueries({ queryKey: ["me"] });
+  };
   const reset = () => {
     setPhase("build");
     setResult(null);
     setError("");
+    // «Craft again» needs the collection without the burned gifts.
+    if (stale) {
+      setStale(false);
+      void queryClient.invalidateQueries({ queryKey: ["gifts", "mine"] });
+    }
   };
   const close = (next: boolean) => {
     if (phase === "forging") return;
     onOpenChange(next);
-    if (!next) reset();
+    if (!next) {
+      reset();
+      refresh();
+    }
   };
 
   const slot = (index: number) => {
     const gift = placed[index];
     const side = index < 2 ? "left" : "right";
     return (
-      <motion.div
+      <div
         key={index}
         className="anvil-slot"
         data-filled={gift ? "true" : "false"}
-        animate={
-          phase === "forging" && gift && !reduceMotion
-            ? { x: side === "left" ? [0, 30, 96] : [0, -30, -96], scale: [1, 1.05, 0.2], opacity: [1, 1, 0] }
-            : { x: 0, scale: 1, opacity: 1 }
-        }
-        transition={{ duration: phase === "forging" ? 0.9 : 0.25, delay: phase === "forging" ? index * 0.12 : 0, ease: [0.5, 0, 0.75, 0] }}
+        data-forging={phase === "forging" && gift && !reduceMotion ? side : undefined}
+        style={{ "--slot-delay": `${index * 120}ms` } as React.CSSProperties}
       >
         {gift ? (
           <>
             <GiftImage {...giftArtProps(gift)} size={58} bare rounded="rounded-none" animate="hover" />
-            <span className="anvil-slot-odds">{chosen.indexOf(gift) === 0 ? CRAFT_CHANCES[0] : CRAFT_CHANCES[1] - CRAFT_CHANCES[0]}%</span>
+            <span className="anvil-slot-odds">+{chosen.indexOf(gift) <= 0 ? CRAFT_CHANCES[0] : CRAFT_CHANCES[chosen.indexOf(gift)] - CRAFT_CHANCES[chosen.indexOf(gift) - 1]}%</span>
             {phase === "build" ? (
               <button type="button" className="anvil-slot-remove" onClick={() => remove(index)} aria-label={t("Remove")}>
                 <X size={11} weight="bold" />
@@ -540,7 +565,7 @@ export function GiftCraftSheet({
             <Plus size={22} />
           </button>
         )}
-      </motion.div>
+      </div>
     );
   };
 
@@ -561,7 +586,7 @@ export function GiftCraftSheet({
 
           {phase === "success" && result ? (
             <div className="px-5 pb-6">
-              <div className="relative overflow-hidden rounded-[24px]">
+              <div className="anvil-reveal relative overflow-hidden rounded-[24px]">
                 <Stage design={designOf(result)} name={result.name} look={lookOf(result)} size={160} stamp={1} />
                 <span className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
                   <Confetti active={!reduceMotion} />
@@ -610,9 +635,25 @@ export function GiftCraftSheet({
                       .
                     </p>
                     <p className="m-0 mt-2 text-[14px] text-[var(--muted)]">{t("If it fails, these gifts are lost.")}</p>
+                    {chosen.length ? (
+                      <div className="anvil-inherit">
+                        {inheritance.map(({ key, shares }) => (
+                          <div key={key} className="anvil-inherit-row">
+                            <span className="anvil-inherit-label">{t(key === "backdrop" ? "Backdrop" : key === "model" ? "Model" : "Symbol")}</span>
+                            <span className="anvil-inherit-values">
+                              {shares.map((share) => (
+                                <span key={share.value || "random"} className="anvil-inherit-chip" data-certain={share.percent === 100 ? "true" : "false"}>
+                                  {share.value || t("random")} <b className="tabular">{share.percent}%</b>
+                                </span>
+                              ))}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
                     {help ? (
                       <p className="anvil-help">
-                        {t("One gift gives 20%, two 45%, three 70%, four 95%. Each trait of the new gift is rolled once per gift on the anvil, and the rarest roll is kept.")}
+                        {t("Only copies of one gift go on the anvil. One gives 20%, two 45%, three 70%, four 95%. Each trait of the new gift is taken from the gifts on the anvil by share: four black backdrops make a black one for certain; a plain gift adds a random roll.")}
                       </p>
                     ) : null}
 
