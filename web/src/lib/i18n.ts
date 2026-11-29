@@ -617,6 +617,16 @@ const RU: Record<string, string> = {
   "No hashtag topics yet": "Пока нет тем с хештегами",
   "No one found": "Никого не нашли",
   "edited": "ред.",
+  "Search conversations": "Поиск по чатам",
+  "Chat filters": "Фильтры чатов",
+  "All": "Все",
+  "Pinned": "Закреплённые",
+  "New folder": "Новая папка",
+  "Folder name": "Название папки",
+  "Archive is empty": "Архив пуст",
+  "Nothing pinned": "Ничего не закреплено",
+  "Start your first conversation": "Начните первую переписку",
+  "typing…": "печатает…",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

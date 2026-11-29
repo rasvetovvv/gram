@@ -758,6 +758,8 @@ export function ChatView() {
       data-active-chat={Boolean(activeChat)}
     >
       <div className="chat-split flex min-h-0 flex-1 flex-col">
+        {/* Wide screens: one wallpaper under the whole screen, the list floating on it. */}
+        <div className="chat-wallpaper chat-split-wall" aria-hidden />
         <section className={`chat-split-list ${activeChat ? "hidden" : "flex"} min-h-0 flex-1 flex-col overflow-y-auto`}>
           <ChatList chats={chats} isLoading={isLoading} activeId={activeId} />
         </section>
@@ -906,9 +908,9 @@ export function ChatView() {
               onScroll={onScroll}
               /* `touch-pan-y` so a horizontal drag is not stolen from a swipeable child, and the
                  padding is tighter on a phone where the wallpaper margin is wasted width. */
-              className="relative z-10 min-h-0 flex-1 touch-pan-y overflow-y-auto overflow-x-clip overscroll-contain px-1.5 pb-1.5 sm:px-2.5 sm:pb-2"
+              className="chat-thread-scroll relative z-10 min-h-0 flex-1 touch-pan-y overflow-y-auto overflow-x-clip overscroll-contain px-1.5 pb-1.5 sm:px-2.5 sm:pb-2"
             >
-              <div className="flex min-h-full flex-col gap-1 sm:px-2 min-[1000px]:px-4">
+              <div className="chat-column flex min-h-full flex-col gap-1 sm:px-2 min-[1000px]:px-4">
                 {/* An auto margin rather than `justify-end`: with justify-end a thread taller
                     than the viewport is clipped at the top and cannot be scrolled back to. */}
                 <div aria-hidden className="mt-auto" />

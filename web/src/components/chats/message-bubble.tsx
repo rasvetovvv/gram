@@ -180,7 +180,8 @@ function ClaimableGiftCard({
 }
 
 /** One formatter for every bubble: building one per row per render is pure waste. */
-const TIME_FORMAT = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit" });
+// 24-hour, as the reference and Telegram write it: «11:15», never «11:15 AM».
+const TIME_FORMAT = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 /**
  * Who wrote this, above their words — the line a group needs and a direct chat does not.

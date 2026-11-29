@@ -5981,3 +5981,117 @@ textarea.post-backdrop-text { min-height: 1.5em; text-align: center; }
   .explore-card { margin-inline: 12px; }
 }
 
+/*
+ * Chats, second pass against the reference (unixgram /dashboard/messages):
+ * - the doodle wallpaper covers the whole screen, the list floats on it as a 360px card
+ *   (16px from every edge, #131315, 7% ring and a soft drop), and the conversation is not a
+ *   framed pane — its header and composer pills float straight on the wallpaper;
+ * - default doodles are violet outlines on near-black, clearly visible, not a 7% ghost;
+ * - folder tabs sit in one tinted pill track with a solid violet active tab;
+ * - the open chat's row is filled violet; incoming bubbles are #1c1c1f.
+ */
+:root { --bubble-in: #1c1c1f; }
+
+html:not([data-chat-wallpaper]) .chat-wallpaper,
+html[data-chat-wallpaper="graphite"] .chat-wallpaper { background: #060607; }
+html:not([data-chat-wallpaper]) .chat-wallpaper::after,
+html[data-chat-wallpaper="graphite"] .chat-wallpaper::after {
+  background: #7d6be0;
+  -webkit-mask: url("/chat-pattern.svg") 0 0 / 220px 220px repeat;
+  mask: url("/chat-pattern.svg") 0 0 / 220px 220px repeat;
+  opacity: 0.3;
+}
+
+.chat-topbar {
+  background: rgba(19, 19, 21, 0.94);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 5px rgba(0, 0, 0, 0.35);
+}
+.chat-composer-shell {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: #131315;
+}
+
+.folder-tabs.folder-track {
+  height: auto;
+  margin: 2px 12px 8px;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+.folder-track .folder-tab {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  color: #8b8b92;
+  font-size: 15px;
+  font-weight: 600;
+  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.12s ease;
+}
+.folder-track .folder-tab:hover { color: #f7f7f7; }
+.folder-track .folder-tab:active { transform: scale(0.96); }
+.folder-track .folder-tab.is-active {
+  background: #6d5fc4;
+  color: #fff;
+  box-shadow: 0 6px 18px -8px rgba(109, 95, 196, 0.9);
+}
+.folder-track .folder-tab.is-active .folder-count { background: rgba(255, 255, 255, 0.25) !important; color: #fff !important; }
+
+.chat-list-search {
+  display: flex;
+  height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
+}
+.chat-list-search:focus-within { background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
+.chat-list-search input { min-width: 0; flex: 1; border: 0; background: transparent; color: #f7f7f7; font-size: 15px; outline: none; }
+.chat-list-search input::placeholder { color: #8b8b92; }
+
+.chat-row[data-active="true"] { background: #6d5fc4 !important; }
+.chat-row[data-active="true"] * { color: #fff !important; -webkit-text-fill-color: #fff; text-shadow: none !important; }
+.chat-row[data-active="true"] .chat-row-unread { background: #fff !important; color: #6d5fc4 !important; -webkit-text-fill-color: #6d5fc4; }
+
+.chat-split-wall { display: none; }
+@media (min-width: 1000px) {
+  .chat-split { position: relative; gap: 16px !important; padding: 16px !important; }
+  .chat-split > .chat-split-wall { display: block; z-index: 0; }
+  .chat-split > .chat-split-list,
+  .chat-split > .chat-split-thread,
+  .chat-split > .chat-split-empty { position: relative; z-index: 1; }
+  .chat-split-list {
+    width: 360px !important;
+    background: #131315 !important;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 32px -12px rgba(0, 0, 0, 0.6) !important;
+  }
+  .chat-split-thread,
+  .chat-split-empty { border-radius: 0 !important; background: transparent; box-shadow: none !important; }
+  .chat-split-thread > .chat-wallpaper,
+  .chat-split-empty > .chat-wallpaper { display: none; }
+  .chat-split > .chat-info-sheet { background: #131315 !important; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 32px -12px rgba(0, 0, 0, 0.6) !important; }
+}
+
+/* The conversation reads in one centred column on wide screens, as the reference keeps it. */
+.chat-split-list { scrollbar-width: none; }
+.chat-split-list::-webkit-scrollbar { display: none; }
+@media (min-width: 1000px) {
+  .chat-split-thread > :not(.chat-wallpaper):not(.chat-thread-scroll) {
+    width: 100%;
+    max-width: 760px;
+    margin-inline: auto;
+  }
+  .chat-thread-scroll > .chat-column { width: 100%; max-width: 760px; margin-inline: auto; }
+}
+/* Denser doodles: a smaller tile reads as hand-drawn texture rather than a grid of icons. */
+html:not([data-chat-wallpaper]) .chat-wallpaper::after,
+html[data-chat-wallpaper="graphite"] .chat-wallpaper::after {
+  -webkit-mask-size: 150px 150px;
+  mask-size: 150px 150px;
+  opacity: 0.26;
+}
+

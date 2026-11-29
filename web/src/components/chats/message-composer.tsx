@@ -146,7 +146,7 @@ export const MessageComposer = forwardRef<ComposerHandle, {
   const pickSticker = useCallback((slug: string) => stickerHandler.current?.(slug), []);
   const canSticker = Boolean(onSticker);
   const { notify } = useToast();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const voice = useVoiceRecorder();
   const toggleVoice = async () => {
     if (!onVoice) {
@@ -409,8 +409,8 @@ export const MessageComposer = forwardRef<ComposerHandle, {
               }
             }}
             maxLength={2000}
-            placeholder="Message"
-            aria-label="Message"
+            placeholder={locale === "ru" ? "Сообщение" : "Message"}
+            aria-label={locale === "ru" ? "Сообщение" : "Message"}
             className="max-h-[140px] min-h-9 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:text-[var(--dim)]"
           />
           <input
