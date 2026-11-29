@@ -2,17 +2,15 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import * as Popover from "@radix-ui/react-popover";
 import * as Tabs from "@radix-ui/react-tabs";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import {
   ArrowLeft,
   Check,
   Clock,
   FileText,
   AtSign,
-  Copy,
   ChevronLeft,
   Crown,
   Edit3,
@@ -20,7 +18,6 @@ import {
   Flag,
   Ban,
   EyeOff,
-  Flame,
   Gift as GiftIcon,
   Globe,
   Code2,
@@ -83,6 +80,7 @@ import { BalanceCard, BalancePill } from "./balance-card";
 import { ProfileViewsButton } from "./profile-views";
 import { StickerLayer, StickerTray, useStickerEditor } from "./stickers";
 import { AmbientEffect, CursorTrail } from "./profile-effects";
+import { StreakBadge } from "./streak-badge";
 import { avatarRing, cardFrame, cardPattern, levelColor, namePlate, profileIcons, profileLayout, profileTint } from "@/lib/profile-looks";
 import { ConnectionsDialog, ProfileQrDialog } from "./profile-overlays";
 import { RelatedUsernames } from "./username-ownership";
@@ -131,7 +129,6 @@ export function ProfileView({ username }: { username: string }) {
   const [giftSheetOpen, setGiftSheetOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [cancelSubOpen, setCancelSubOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
   const { notify } = useToast();
   const openPremium = useUiStore((state) => state.openPremium);
   const [coverSheet, setCoverSheet] = useState(false);
@@ -298,20 +295,6 @@ export function ProfileView({ username }: { username: string }) {
     }
   }
 
-  async function copyUsername() {
-    const handle = `@${profile!.username}`;
-    try {
-      await navigator.clipboard.writeText(handle);
-    } catch {
-      // Clipboard access can be denied; say so rather than showing a false confirmation.
-      notify("Couldn't copy username");
-      return;
-    }
-    notify(`${handle} copied`);
-    // A toast alone is easy to miss next to the tapped handle, so the control confirms too.
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1400);
-  }
 
   async function toggleSong() {
     const player = audioRef.current;
@@ -494,44 +477,22 @@ export function ProfileView({ username }: { username: string }) {
             <NameMarks marks={profile.name_marks} size={20} />
             {profile.is_premium ? <button type="button" onClick={() => openPremium()} className="inline-grid place-items-center border-0 bg-transparent p-0 transition-transform hover:scale-110 active:scale-95" aria-label="Open GRAM Premium"><PremiumMark size={18} profileColor={profile.profile_color} /></button> : null}
             {identityGift ? <GiftDetailTrigger gift={identityGift} me={meQuery.data?.username} className="inline-grid size-7 place-items-center rounded-full border-0 bg-transparent p-0 transition-transform duration-150 hover:scale-[1.08] active:scale-95"><GiftImage {...giftArtProps(identityGift)} size={26} bare animate="hover" /></GiftDetailTrigger> : null}
-            {(profile.streak_days ?? 0) > 0 ? <StreakBadge days={profile.streak_days ?? 0} isMe={isMe} /> : null}
           </div>
           {profile.role_title ? <p className="mb-0 mt-1 text-sm font-semibold text-[var(--muted)]">{profile.role_title}</p> : null}
-          <button
-            className="mt-1 flex min-h-9 items-center gap-1.5 rounded-md border-0 bg-transparent px-1 text-base text-[var(--dim)] transition-colors active:scale-[0.98]"
-            onClick={copyUsername}
-            aria-label={`Copy @${profile.username}`}
-          >
-            <span style={copied ? { color: "var(--online)" } : undefined}>@{profile.username}</span>
-            <AnimatePresence initial={false} mode="wait">
-              {copied ? (
-                <motion.span
-                  key="done"
-                  initial={{ opacity: 0, scale: 0.6 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.6 }}
-                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className="grid size-[18px] place-items-center rounded-full bg-[var(--online)] text-black"
-                >
-                  <Check size={12} strokeWidth={3.4} />
-                </motion.span>
-              ) : (
-                <motion.span
-                  key="copy"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.14 }}
-                  className="text-[var(--faint)]"
-                >
-                  <Copy size={14} />
-                </motion.span>
-              )}
-            </AnimatePresence>
-          </button>
           <div className="profile-presence mt-1 flex items-center gap-2">
             <RatingBadge profile={profile} isMe={isMe} />
             <p className={`m-0 text-sm ${profile.is_online ? "font-medium text-[var(--online)]" : "text-[var(--dim)]"}`}>{presenceText(profile)}</p>
+            {/* The handle lives in the rows below, as on the reference; the streak sits at the end
+                of the presence line instead. */}
+            {(profile.streak_days ?? 0) > 0 ? (
+              <StreakBadge
+                days={profile.streak_days ?? 0}
+                best={profile.streak_best ?? 0}
+                total={profile.streak_total ?? 0}
+                today={Boolean(profile.streak_today)}
+                isMe={isMe}
+              />
+            ) : null}
           </div>
           {/* Followers and following under the presence line, as the reference sets them. */}
           <p className="profile-counts">
@@ -1158,10 +1119,6 @@ function FeaturedCommunityCard({ community, latestPost }: { community: Community
 }
 
 /**
- * The streak counts consecutive days with a visit, so the popover explains the rule
- * instead of leaving a bare number next to the name.
- */
-/**
  * The gifts the owner arranged over their cover.
  *
  * Scattered rather than stacked in a corner, and kept to the right half so the avatar and the
@@ -1311,43 +1268,6 @@ function CoverGifts({
   );
 }
 
-function StreakBadge({ days, isMe }: { days: number; isMe: boolean }) {
-  const word = days === 1 ? "day" : "days";
-  return (
-    <Popover.Root>
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          className="inline-flex h-7 items-center gap-1 rounded-full border-0 bg-[#32191d] px-2 text-xs font-extrabold text-[#ff7285] transition-transform hover:scale-105 active:scale-95"
-          aria-label={`Streak: ${days} ${word} in a row`}
-        >
-          <Flame size={14} fill="currentColor" />
-          {days}
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          side="bottom"
-          align="start"
-          sideOffset={10}
-          collisionPadding={12}
-          className="z-[90] w-[min(20rem,calc(100vw-24px))] rounded-[20px] border border-[var(--sheet-line)] bg-[var(--sheet)] px-5 py-[18px] outline-none"
-        >
-          <h3 className="m-0 text-xl font-extrabold">Streak</h3>
-          <p className="mb-0 mt-3 text-[15px] leading-6 text-[var(--muted)]">
-            A streak of {days} {word} in a row. One flame is added per day when you open GRAM,
-            and it burns out if you miss a day.
-          </p>
-          {isMe ? (
-            <p className="mb-0 mt-2 text-[13px] leading-5 text-[var(--dim)]">
-              Today&apos;s visit already counts.
-            </p>
-          ) : null}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
 function ProfileRule() {
   return <div aria-hidden className="mb-3 h-px bg-[var(--line-structural)]" />;
 }

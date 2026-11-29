@@ -272,6 +272,10 @@ class UserProfileDetails(Base):
     # Authored by the profile owner and shown to every visitor, not a viewer-private memo.
     profile_note: Mapped[str | None] = mapped_column(String(200), nullable=True)
     streak_days: Mapped[int] = mapped_column(Integer, default=0)
+    # The longest run so far and every day with a visit, for the streak card's record and
+    # day-count rows. Both only ever grow.
+    streak_best: Mapped[int] = mapped_column(Integer, default=0)
+    streak_total: Mapped[int] = mapped_column(Integer, default=0)
     streak_updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

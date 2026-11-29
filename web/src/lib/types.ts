@@ -121,6 +121,10 @@ export type User = {
   /** Special check-marks after the name, in the owner's order. */
   name_marks?: string[];
   streak_days?: number;
+  /** The longest run, every day with a visit, and whether today's visit already counts. */
+  streak_best?: number;
+  streak_total?: number;
+  streak_today?: boolean;
   /** Spending rating (see RatingBadge). Points and the next threshold reach the owner only. */
   rating_level?: number;
   rating_progress?: number;

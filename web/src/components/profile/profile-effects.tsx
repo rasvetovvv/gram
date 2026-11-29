@@ -1,7 +1,8 @@
 "use client";
 
 import { useReducedMotion } from "framer-motion";
-import { useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 
 /**
  * A profile's own weather: a live background behind the page and a trail that follows a
@@ -383,13 +384,20 @@ const MAX_ALIVE = 48;
  * particle runs one Web Animation and removes itself; at most a few dozen exist at a time.
  * Touch counts too: a finger dragging over the page leaves the same trail.
  */
+/** Nothing to subscribe to: the value only differs between the server and the browser. */
+const subscribeNothing = () => () => undefined;
+
 export function CursorTrail({ kind }: { kind?: string | null }) {
   const reduceMotion = useReducedMotion();
   const trail = profileTrail(kind);
   const layer = useRef<HTMLDivElement>(null);
+  // The layer lives in <body>, outside the page column: wide windows scale that column (CSS
+  // zoom), and a fixed layer inside it multiplied the pointer's coordinates, so the trail drew
+  // away from the cursor. Pointer coordinates and this layer now share the same unscaled space.
+  const mounted = useSyncExternalStore(subscribeNothing, () => true, () => false);
 
   useEffect(() => {
-    if (trail === "none" || reduceMotion) return;
+    if (trail === "none" || reduceMotion || !mounted) return;
     const host = layer.current;
     if (!host) return;
     const motion = TRAILS[trail];
@@ -450,8 +458,8 @@ export function CursorTrail({ kind }: { kind?: string | null }) {
       document.removeEventListener("pointerleave", onLeave);
       host.replaceChildren();
     };
-  }, [trail, reduceMotion]);
+  }, [trail, reduceMotion, mounted]);
 
-  if (trail === "none" || reduceMotion) return null;
-  return <div ref={layer} className="trail-layer" aria-hidden />;
+  if (trail === "none" || reduceMotion || !mounted) return null;
+  return createPortal(<div ref={layer} className="trail-layer" aria-hidden />, document.body);
 }

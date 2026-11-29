@@ -768,6 +768,22 @@ const RU: Record<string, string> = {
   "Memo — required, or the payment is lost": "Memo — обязательно, иначе платёж потеряется",
   "Waiting for the payment…": "Ждём оплату…",
   "The payment did not go through": "Оплата не прошла",
+  "Streak": "Огоньки",
+  "Spark": "Искра",
+  "Crimson flame": "Малиновое пламя",
+  "Blue flame": "Синее пламя",
+  "Eternal flame": "Вечное пламя",
+  "Common": "Обычный",
+  "Uncommon": "Необычный",
+  "Status": "Статус",
+  "Streak is active today": "Серия активна сегодня",
+  "Open GRAM today to keep it": "Зайдите сегодня, чтобы продлить",
+  "Not counted today yet": "Сегодня ещё не засчитан",
+  "Record": "Рекорд",
+  "Total days": "Всего дней",
+  "maximum": "максимальный",
+  "of": "из",
+  "Flames grow by one for every day you open GRAM. Miss a day and the run starts again; Premium forgives one.": "Огоньки растут на +1 за каждый день, когда вы заходите в GRAM. Пропустите день — серия начнётся заново; Premium прощает один пропуск.",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

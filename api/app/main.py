@@ -1375,6 +1375,14 @@ async def render_profile(
         ),
         role_title=details.role_title if details else None,
         streak_days=details.streak_days if details else 0,
+        # An account from before these counters existed has at least its current run behind it.
+        streak_best=max(details.streak_best or 0, details.streak_days or 0) if details else 0,
+        streak_total=max(details.streak_total or 0, details.streak_days or 0) if details else 0,
+        streak_today=bool(
+            details
+            and details.streak_updated_at
+            and _as_utc(details.streak_updated_at).date() == utcnow().date()
+        ),
         rating_level=rating.level,
         rating_progress=rating.progress,
         # Shown to everyone, as on the reference: the pill over the rating bar reads «5.8K / 8.7K».
@@ -3367,6 +3375,8 @@ async def touch_daily_streak(session: AsyncSession, me: User) -> None:
         details.streak_days = (details.streak_days or 0) + 1
     else:
         details.streak_days = 1
+    details.streak_total = (details.streak_total or 0) + 1
+    details.streak_best = max(details.streak_best or 0, details.streak_days)
     details.streak_updated_at = now
     details.last_seen_at = now
     await session.commit()

@@ -278,6 +278,10 @@ class UserProfile(UserCompact):
     featured_community_slugs: list[str] = Field(default_factory=list)
     role_title: str | None = None
     streak_days: int = 0
+    # The record run, the number of days with a visit, and whether today already counts.
+    streak_best: int = 0
+    streak_total: int = 0
+    streak_today: bool = False
     # Rating (app/rating.py). Everyone sees the level and how far into it the account is; only the
     # owner sees the points behind them, which would otherwise publish what somebody spends.
     rating_level: int = 0
