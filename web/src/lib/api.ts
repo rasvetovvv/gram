@@ -1,4 +1,7 @@
 import type {
+  CryptoCoin,
+  CryptoInvoice,
+  CryptoStatus,
   AccountSettings,
   AccountSlot,
   AdminAction,
@@ -861,6 +864,18 @@ export const api = {
     }),
   /** What a top-up costs in Telegram Stars: our prices, Telegram's charge. */
   starPackages: () => request<StarPackage[]>("/api/stars/packages"),
+  /** Whether crypto payments are switched on at all, and what they are priced in. */
+  cryptoStatus: () => request<CryptoStatus>("/api/crypto/status"),
+  /** Which coins can pay this pack, with the provider's own minimums and an estimate. */
+  cryptoCoins: (packageSlug: string) =>
+    request<CryptoCoin[]>(`/api/crypto/coins?package=${encodeURIComponent(packageSlug)}`),
+  /** Open (or reuse) an invoice: the server returns the exact sum, address and memo to pay. */
+  createCryptoInvoice: (packageSlug: string, currency: string) =>
+    request<CryptoInvoice>("/api/crypto/invoices", {
+      method: "POST",
+      body: JSON.stringify({ package: packageSlug, currency })
+    }),
+  cryptoInvoice: (id: string) => request<CryptoInvoice>(`/api/crypto/invoices/${encodeURIComponent(id)}`),
   /** Open an order and get the deep link that pays for it inside the bot. */
   createStarOrder: (packageSlug: string) =>
     request<StarOrder>("/api/stars/orders", {

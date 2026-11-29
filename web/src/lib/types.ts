@@ -997,6 +997,46 @@ export type StarPackage = {
   /** Site stars per Telegram Star, so a bigger pack can visibly be the better deal. */
   per_xtr: number;
   bonus_percent: number;
+  /** The same pack in fiat, which a crypto payment is quoted from. */
+  price_fiat: number;
+  fiat_currency: string;
+};
+
+/** Whether the crypto rail is on, and the terms it runs on. */
+export type CryptoStatus = { enabled: boolean; price_currency: string; min_payout_stars: number };
+
+/** One coin a pack can be paid in; `available` is per amount, with the reason when not. */
+export type CryptoCoin = {
+  currency: string;
+  asset: string;
+  network: string;
+  available: boolean;
+  estimated_amount?: number | null;
+  min_amount?: number | null;
+  unavailable_reason?: string | null;
+};
+
+/** A crypto top-up as its buyer watches it settle. */
+export type CryptoInvoice = {
+  id: string;
+  package_slug: string;
+  stars: number;
+  price_amount: number;
+  price_currency: string;
+  pay_currency: string;
+  asset_label: string;
+  network_label: string;
+  pay_amount: number;
+  pay_address: string;
+  payin_extra_id?: string | null;
+  status: "pending" | "paid" | "expired" | "cancelled" | "underpaid" | "failed";
+  provider_status: string;
+  actually_paid: number;
+  provider_note?: string | null;
+  created_at: string;
+  expires_at?: string | null;
+  credited_at?: string | null;
+  cancellable: boolean;
 };
 
 /** An order for stars, paid inside our Telegram bot. */

@@ -23,6 +23,7 @@ import {
   Star,
   Store,
   UsersRound,
+  WalletCards,
   WandSparkles,
   X
 } from "@/components/icons";
@@ -55,7 +56,8 @@ const RAIL = [
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/chats", label: "Messages", icon: MessageCircle },
   { href: "/communities", label: "Channels", icon: UsersRound },
-  { href: "/stars", label: "Stars", icon: Star }
+  { href: "/stars", label: "Stars", icon: Star },
+  { href: "/wallet", label: "Wallet", icon: WalletCards }
 ] as const;
 
 function active(pathname: string, href: string) {
