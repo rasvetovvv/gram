@@ -48,6 +48,7 @@ import { PostLinkCard } from "./post-link-card";
 import { PostMusicCard, useRecordView } from "./post-music";
 import { PostPoll } from "./post-poll";
 import { PostBackdrop } from "./post-backdrop";
+import { useLocale } from "@/lib/i18n";
 import { POSTER_MAX_LENGTH } from "@/lib/post-backgrounds";
 import { PostReportSheet } from "./post-report-sheet";
 import { PostVideo } from "./post-video";
@@ -75,6 +76,7 @@ export function PostCard({
   /** Off on the post's own page, where there is nowhere further to open. */
   openOnClick?: boolean;
 }) {
+  const { t } = useLocale();
   const queryClient = useQueryClient();
   const router = useRouter();
   const viewRef = useRecordView(post.id);
@@ -362,6 +364,9 @@ export function PostCard({
           </span>
         ) : null}
         <div className="flex items-start justify-between gap-2">
+          {/* Name and its marks on the first line, «@handle · time» under it, as the reference
+              does: on a phone a row of badges used to squeeze the name itself out of sight. */}
+          <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-1 leading-tight">
             {channel ? (
               <>
@@ -372,10 +377,6 @@ export function PostCard({
                   <span className="truncate">{channel.title}</span>
                 </Link>
                 {channel.verified ? <VerifiedMark /> : null}
-                <span className="shrink-0 whitespace-nowrap text-[13px] text-[var(--dim)]">
-                  @{channel.slug} · {relativeTime(post.created_at)}
-                  {post.edited_at ? " · edited" : ""}
-                </span>
               </>
             ) : null}
             {channel ? null : post.author.is_admin ? <AdminMark size={15} /> : null}
@@ -420,12 +421,11 @@ export function PostCard({
                 <GiftImage {...giftArtProps(post.author.name_gift)} size={20} bare />
               </GiftDetailTrigger>
             ) : null}
-            {channel ? null : (
-              <span className="shrink-0 whitespace-nowrap text-[13px] text-[var(--dim)]">
-                @{post.author.username} · {relativeTime(post.created_at)}
-                {post.edited_at ? " · edited" : ""}
-              </span>
-            )}
+          </div>
+          <span className="mt-0.5 block truncate text-[13px] leading-[18px] text-[var(--dim)]">
+            @{channel ? channel.slug : post.author.username} · {relativeTime(post.created_at)}
+            {post.edited_at ? ` · ${t("edited")}` : ""}
+          </span>
           </div>
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>

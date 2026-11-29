@@ -490,12 +490,13 @@ export const api = {
       body: JSON.stringify({ content })
     }),
 
-  feed: (options: { mode?: "for_you" | "following"; author?: string; hashtag?: string; wall?: string; limit?: number } = {}) => {
+  feed: (options: { mode?: "for_you" | "following"; author?: string; hashtag?: string; wall?: string; q?: string; limit?: number } = {}) => {
     const search = new URLSearchParams();
     if (options.mode) search.set("mode", options.mode);
     if (options.author) search.set("author", options.author);
     if (options.wall) search.set("wall", options.wall);
     if (options.hashtag) search.set("hashtag", options.hashtag);
+    if (options.q) search.set("q", options.q);
     if (options.limit) search.set("limit", String(options.limit));
     const query = search.toString();
     return request<Post[]>(`/api/feed${query ? `?${query}` : ""}`);

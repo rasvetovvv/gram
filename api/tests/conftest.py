@@ -13,11 +13,12 @@ os.environ.setdefault("EMAIL_OTP_SECRET", "test-only-email-otp-secret-0123456789
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from app import main as main_module
-from app.db import Base, get_session
+from app.db import Base, _unicode_lower, get_session
 from app.main import app
 from app.seed import seed_database
 
@@ -30,6 +31,8 @@ async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
         poolclass=StaticPool,
         connect_args={"check_same_thread": False},
     )
+    # The same Unicode-aware lower() the app's own SQLite engine gets.
+    event.listen(test_engine.sync_engine, "connect", _unicode_lower)
     factory = async_sessionmaker(test_engine, expire_on_commit=False)
     async with test_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)

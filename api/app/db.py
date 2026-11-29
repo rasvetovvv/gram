@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from sqlalchemy import inspect, select, text, update
+from sqlalchemy import event, inspect, select, text, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -23,7 +23,23 @@ class Base(DeclarativeBase):
 
 def build_engine(url: str = DATABASE_URL) -> AsyncEngine:
     """Create an engine suitable for PostgreSQL and test SQLite alike."""
-    return create_async_engine(url, pool_pre_ping=not url.startswith("sqlite"))
+    built = create_async_engine(url, pool_pre_ping=not url.startswith("sqlite"))
+    if url.startswith("sqlite"):
+        event.listen(built.sync_engine, "connect", _unicode_lower)
+    return built
+
+
+def _unicode_lower(dbapi_connection: object, _record: object) -> None:
+    """Make SQLite's `lower()` fold every alphabet, as Postgres does.
+
+    The built-in one folds ASCII only, so a local search for «редкий» missed «Редкий» while the
+    server found it. Overriding the function keeps every `func.lower(...)` query the same on both.
+    """
+    dbapi_connection.create_function("lower", 1, _lower)  # type: ignore[attr-defined]
+
+
+def _lower(value: object) -> object:
+    return value.lower() if isinstance(value, str) else value
 
 
 engine = build_engine()

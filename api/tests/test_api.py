@@ -1479,6 +1479,12 @@ async def test_explore_search_trends_and_hashtag_feed(client: AsyncClient) -> No
     empty = await client.get("/api/search", params={"q": "zzzzzz"})
     assert empty.json() == {"query": "zzzzzz", "people": [], "communities": [], "tags": []}
 
+    # Explore's post results: the words anywhere in the text, case aside.
+    await client.post("/api/feed", json={"content": "Ищу Редкий ник для коллекции"})
+    found = await client.get("/api/feed", params={"q": "редкий НИК"})
+    assert found.status_code == 200, found.text
+    assert [post["content"] for post in found.json()] == ["Ищу Редкий ник для коллекции"]
+
 
 async def test_security_sessions_password_change_and_account_deletion(
     client: AsyncClient,

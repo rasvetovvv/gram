@@ -5545,8 +5545,13 @@ async def read_feed(  # noqa: C901, PLR0913, PLR0917
     hashtag: Annotated[str | None, Query(max_length=40)] = None,
     wall: Annotated[str | None, Query(max_length=32)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    q: Annotated[str | None, Query(max_length=80)] = None,
 ) -> list[FeedPost]:
     query = select(Post, User).join(User, Post.author_id == User.id)
+    # Explore's «Посты»: words anywhere in the text, under every rule the feed already applies.
+    needle = (q or "").strip().lower()
+    if needle:
+        query = query.where(func.lower(Post.content).like(f"%{needle}%"))
     author_user: User | None = None
     if author:
         author_user = await resolve_user(session, author)
