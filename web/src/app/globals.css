@@ -5545,19 +5545,21 @@ li[data-mine="true"] .race-row { background: rgba(255, 210, 75, 0.07); }
    a grey label, thin dividers. The other icon styles keep their tiles. */
 .info-row-value { font-size: 15px; line-height: 20px; }
 .info-row-label { color: var(--muted); font-size: 12.5px; line-height: 16px; }
-[data-icons="color"] .profile-meta .info-tile { display: none; }
-[data-icons="color"] .profile-meta .info-row {
+[data-icons="plain"] .profile-meta .info-tile { display: none; }
+.profile-meta .info-row-value { font-size: 16px; line-height: 21px; }
+.profile-meta .info-row-label { margin-top: 1px; font-size: 13px; }
+[data-icons="plain"] .profile-meta .info-row {
   min-height: 0;
   margin: 0;
   padding: 10px 0;
   border-radius: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
-[data-icons="color"] .profile-meta .info-row:last-child { border-bottom: 0; }
-[data-icons="color"] .profile-meta .info-row-value { font-size: 16px; line-height: 22px; color: #f4f4f5; }
-[data-icons="color"] .profile-meta .info-row-label { margin-top: 2px; color: #8a8a8a; font-size: 13.5px; line-height: 18px; }
-[data-icons="color"] .profile-meta a.info-row:hover { background: transparent; }
-[data-icons="color"] .profile-meta a.info-row .info-row-value { color: var(--theme-accent, var(--link)); }
+[data-icons="plain"] .profile-meta .info-row:last-child { border-bottom: 0; }
+[data-icons="plain"] .profile-meta .info-row-value { font-size: 16px; line-height: 22px; color: #f4f4f5; }
+[data-icons="plain"] .profile-meta .info-row-label { margin-top: 2px; color: #8a8a8a; font-size: 13.5px; line-height: 18px; }
+[data-icons="plain"] .profile-meta a.info-row:hover { background: transparent; }
+[data-icons="plain"] .profile-meta a.info-row .info-row-value { color: var(--theme-accent, var(--link)); }
 
 /* «198 подписчиков · 14 подписок» under the presence line. */
 .profile-counts {

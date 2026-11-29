@@ -603,10 +603,10 @@ export function ProfileView({ username }: { username: string }) {
           </button>
         ) : null}
 
-        <ProfileMeta profile={profile} />
         {/* Badges are a choice, so their owner gets the way to make it right where they show. */}
-        <div className="profile-badges-row mt-4 flex items-center gap-2">
-          {profile.badges?.length || isMe ? <span className="profile-section-label !mb-0 mr-1">{tr("Badges")}</span> : null}
+        {profile.badges?.length || isMe ? (
+        <div className="profile-badges-row mt-4 flex flex-wrap items-center gap-2">
+          <span className="profile-section-label !mb-0 mr-1">{tr("Badges")}</span>
           {profile.badges?.length ? <BadgeStrip badges={profile.badges} /> : null}
           {isMe ? (
             <button
@@ -619,7 +619,8 @@ export function ProfileView({ username }: { username: string }) {
             </button>
           ) : null}
         </div>
-
+        ) : null}
+        <ProfileMeta profile={profile} />
 
         {!isMe && !profile.blocked_me && profile.paid_subscription_enabled && (profile.subscription_price_stars ?? 0) > 0 ? (
           <button
@@ -1021,9 +1022,9 @@ function countWord(count: number, locale: string, kind: "followers" | "following
   return forms[2];
 }
 
-/** The stored default is the reference's card; the old cover-on-top look is «banner». */
+/** The layout slug as the page's attribute; "banner" was briefly the classic look's name. */
 function layoutAttribute(slug: string) {
-  return slug === "classic" ? "card" : slug === "banner" ? "classic" : slug;
+  return slug === "banner" ? "classic" : slug;
 }
 
 function InfoRow({

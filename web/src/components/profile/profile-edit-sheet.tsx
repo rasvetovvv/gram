@@ -1297,7 +1297,7 @@ function LayoutMini({ slug, from, to }: { slug: string; from: string; to: string
   const band = `linear-gradient(135deg, ${from}, ${to})`;
   const avatar = { background: `linear-gradient(160deg, ${from}, ${to})`, boxShadow: "0 0 0 3px #0d0d11" };
   switch (slug) {
-    case "classic":
+    case "card":
       return (
         <span className="layout-mini">
           <i style={{ left: 6, right: 6, top: 6, height: 92, borderRadius: 10, background: `radial-gradient(120% 90% at 30% 0%, ${from}, #141414 75%)` }} />
