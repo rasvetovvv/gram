@@ -42,6 +42,7 @@ import type {
   GiftModel,
   GiftPurchaseResult,
   GiftResalePage,
+  GiftAuction,
   ForbesOut,
   GiftCraftResult,
   ProfileViewer,
@@ -1131,6 +1132,21 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ price_stars: priceStars })
     }),
+  /** Running lots, ending soonest first — the «Аукционы» tab. */
+  giftAuctions: () => request<GiftAuction[]>("/api/gifts/auctions"),
+  giftAuction: (id: string) => request<GiftAuction>(`/api/gifts/auctions/${encodeURIComponent(id)}`),
+  startGiftAuction: (giftId: string, startPrice: number, hours: number) =>
+    request<GiftAuction>(`/api/gifts/${giftId}/auction`, {
+      method: "POST",
+      body: JSON.stringify({ start_price: startPrice, hours })
+    }),
+  bidGiftAuction: (id: string, amount: number) =>
+    request<GiftAuction>(`/api/gifts/auctions/${encodeURIComponent(id)}/bids`, {
+      method: "POST",
+      body: JSON.stringify({ amount })
+    }),
+  cancelGiftAuction: (id: string) =>
+    request<GiftAuction>(`/api/gifts/auctions/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   buyGift: (id: string, expectedPriceStars?: number) =>
     request<Gift>(`/api/gifts/${id}/buy`, {
       method: "POST",

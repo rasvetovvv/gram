@@ -618,6 +618,8 @@ export type Gift = {
   sale_price_stars?: number | null;
   listed_at?: string | null;
   is_listed?: boolean;
+  /** The owner's running auction for this gift, if any. */
+  auction_id?: string | null;
   /** Owners curate their profile; a hidden item stays theirs but leaves the public grid. */
   hidden_in_profile?: boolean;
   /** Pinned items lead the collection, newest pin first. */
@@ -690,6 +692,24 @@ export type GiftMarketItem = {
   listed_at: string | null;
   is_mine: boolean;
   upgraded: boolean;
+};
+
+/** An owner's lot: the highest bid when the timer ends takes the gift. */
+export type GiftAuction = {
+  id: string;
+  lot: GiftMarketItem;
+  seller: User;
+  start_price: number;
+  current_bid: number | null;
+  next_min_bid: number;
+  bids_count: number;
+  status: "active" | "sold" | "unsold" | "cancelled";
+  started_at: string;
+  ends_at: string;
+  winner: User | null;
+  is_mine: boolean;
+  leading: boolean;
+  bids: { id: string; bidder: User; amount: number; created_at: string }[];
 };
 
 export type GiftResaleTrait = "model" | "backdrop" | "symbol";

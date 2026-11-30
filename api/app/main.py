@@ -130,6 +130,8 @@ from app.models import (
     Follow,
     FollowRequest,
     Gift,
+    GiftAuction,
+    GiftAuctionBid,
     GiftCollectible,
     GiftModel,
     GiftOffer,
@@ -287,6 +289,10 @@ from app.schemas import (
     GiftCategoryOut,
     GiftCraftCreate,
     GiftCraftOut,
+    GiftAuctionBidCreate,
+    GiftAuctionBidOut,
+    GiftAuctionCreate,
+    GiftAuctionOut,
     GiftCompact,
     GiftDesignOut,
     GiftListingUpdate,
@@ -493,6 +499,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         # container with no outbound network still starts and serves everything else.
         warm = asyncio.create_task(giftart.prefetch_originals())
     presence = asyncio.create_task(_expire_presence())
+    auctions = asyncio.create_task(_settle_auctions_forever())
     wire_client = None
     wire_task: asyncio.Task[None] | None = None
     wire_pruner: asyncio.Task[None] | None = None
@@ -504,6 +511,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         wire_pruner = asyncio.create_task(run_wire_outbox_pruner(SessionFactory))
     yield
     presence.cancel()
+    auctions.cancel()
     for task in (wire_task, wire_pruner):
         if task is not None:
             task.cancel()
@@ -2356,6 +2364,7 @@ async def render_gift(session: AsyncSession, gift: Gift, owner: User, me: User) 
         sale_price_stars=gift.sale_price_stars,
         listed_at=gift.listed_at,
         is_listed=gift.sale_price_stars is not None,
+        auction_id=await _active_auction_id(session, gift.id),
         hidden_in_profile=gift.hidden_in_profile,
         is_pinned=gift.pinned_at is not None,
         offers_disabled=gift.offers_disabled,
@@ -14368,6 +14377,412 @@ async def read_gift_market(
     return await listed_gifts(session, me, query.limit(limit), sort=sort)
 
 
+# Gift auctions — an owner's lot, as the reference runs them.
+AUCTION_STEP_PERCENT = 5
+# A bid this close to the end pushes the end back to this far away, so a lot cannot be sniped.
+AUCTION_SNIPE_WINDOW = timedelta(minutes=1)
+AUCTION_SWEEP_SECONDS = 30
+
+
+def _next_min_bid(auction: GiftAuction) -> int:
+    if auction.current_bid is None:
+        return auction.start_price
+    return max(
+        auction.current_bid + 1, -(-auction.current_bid * (100 + AUCTION_STEP_PERCENT) // 100)
+    )
+
+
+async def _active_auction_id(session: AsyncSession, gift_id: uuid.UUID) -> uuid.UUID | None:
+    return await session.scalar(
+        select(GiftAuction.id).where(
+            GiftAuction.gift_id == gift_id, GiftAuction.status == "active"
+        )
+    )
+
+
+async def _refuse_auctioned(session: AsyncSession, gift_ids: list[uuid.UUID]) -> None:
+    """A gift on the block belongs to the auction until it ends."""
+    if not gift_ids:
+        return
+    busy = await session.scalar(
+        select(GiftAuction.id).where(
+            GiftAuction.gift_id.in_(gift_ids), GiftAuction.status == "active"
+        )
+    )
+    if busy is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Подарок выставлен на аукцион"
+        )
+
+
+async def render_auction(
+    session: AsyncSession, auction: GiftAuction, me: User, *, with_bids: bool = False
+) -> GiftAuctionOut:
+    gift = await session.get(Gift, auction.gift_id)
+    seller = await session.get(User, auction.seller_id)
+    if gift is None or seller is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Лот не найден")
+    collectible = await session.get(GiftCollectible, gift.id)
+    lot = market_item_out(gift, seller, collectible, me)
+    lot.price_stars = auction.current_bid or auction.start_price
+    leader = (
+        await session.get(User, auction.current_bidder_id) if auction.current_bidder_id else None
+    )
+    bids: list[GiftAuctionBidOut] = []
+    if with_bids:
+        rows = (
+            await session.execute(
+                select(GiftAuctionBid, User)
+                .join(User, User.id == GiftAuctionBid.bidder_id)
+                .where(GiftAuctionBid.auction_id == auction.id)
+                .order_by(GiftAuctionBid.amount.desc(), GiftAuctionBid.created_at)
+                .limit(50)
+            )
+        ).all()
+        bids = [
+            GiftAuctionBidOut(
+                id=bid.id, bidder=compact_user(user), amount=bid.amount, created_at=bid.created_at
+            )
+            for bid, user in rows
+        ]
+    return GiftAuctionOut(
+        id=auction.id,
+        lot=lot,
+        seller=compact_user(seller),
+        start_price=auction.start_price,
+        current_bid=auction.current_bid,
+        next_min_bid=_next_min_bid(auction),
+        bids_count=auction.bids_count,
+        status=auction.status,  # type: ignore[arg-type]
+        started_at=auction.started_at,
+        ends_at=auction.ends_at,
+        winner=compact_user(leader) if leader and auction.status == "sold" else None,
+        is_mine=auction.seller_id == me.id,
+        leading=auction.current_bidder_id == me.id,
+        bids=bids,
+    )
+
+
+async def _settle_auction(session: AsyncSession, auction: GiftAuction) -> bool:
+    """
+    Close a lot whose time is up: the gift goes to the leading bid, the held stars to the seller.
+
+    The status is claimed first, so two sweeps or a sweep and a late page load settle it once.
+    """
+    if auction.status != "active" or _as_utc(auction.ends_at) > utcnow():
+        return False
+    outcome = "sold" if auction.current_bidder_id and auction.current_bid else "unsold"
+    claimed = await session.scalar(
+        update(GiftAuction)
+        .where(GiftAuction.id == auction.id, GiftAuction.status == "active")
+        .values(status=outcome, settled_at=utcnow())
+        .returning(GiftAuction.id)
+    )
+    if claimed is None:
+        return False
+    gift = await session.get(Gift, auction.gift_id)
+    if gift is None:
+        return True
+    title = f"«{gift.name}» #{gift.serial_number}"
+    if outcome == "unsold":
+        session.add(
+            Notification(
+                user_id=auction.seller_id,
+                actor_id=None,
+                kind=NotificationKind.GIFT,
+                text=f"Аукцион {title} завершился без ставок — подарок остаётся у вас",
+                entity_id=str(gift.id),
+            )
+        )
+        return True
+    winner_id = auction.current_bidder_id
+    price = auction.current_bid or 0
+    if winner_id is None:  # «sold» was decided from a leader, so this cannot happen
+        return True
+    seller_wallet = await _wallet_for_update(session, auction.seller_id)
+    _ledger_change(
+        session,
+        seller_wallet,
+        price,
+        kind="gift_auction_sale",
+        description=f"Аукцион {gift.name} #{gift.serial_number}",
+        correlation_id=auction.id,
+        counterparty_id=winner_id,
+        entity_type="gift",
+        entity_id=str(gift.id),
+    )
+    await session.execute(
+        delete(GiftShowcase).where(
+            GiftShowcase.user_id == auction.seller_id, GiftShowcase.gift_id == gift.id
+        )
+    )
+    now = utcnow()
+    session.add(
+        GiftTransfer(
+            gift_id=gift.id,
+            from_user_id=auction.seller_id,
+            to_user_id=winner_id,
+            note=f"Аукцион: победная ставка {price} Stars",
+            transferred_at=now,
+        )
+    )
+    gift.owner_id = winner_id
+    gift.received_at = now
+    gift.sale_price_stars = None
+    gift.listed_at = None
+    gift.message = None
+    gift.sender_id = auction.seller_id
+    gift.sender_hidden = False
+    await session.execute(
+        update(GiftOffer)
+        .where(GiftOffer.gift_id == gift.id, GiftOffer.status == "pending")
+        .values(status="rejected", resolved_at=now)
+    )
+    session.add_all(
+        [
+            Notification(
+                user_id=winner_id,
+                actor_id=auction.seller_id,
+                kind=NotificationKind.GIFT,
+                text=f"Вы выиграли аукцион: {title} за {price} ★",
+                entity_id=str(gift.id),
+            ),
+            Notification(
+                user_id=auction.seller_id,
+                actor_id=winner_id,
+                kind=NotificationKind.GIFT,
+                text=f"Аукцион {title} завершён: продано за {price} ★",
+                entity_id=str(gift.id),
+            ),
+        ]
+    )
+    return True
+
+
+async def _settle_due_auctions(session: AsyncSession) -> int:
+    """Every lot whose timer has run out. Compared in Python, like the presence sweep."""
+    active = (
+        await session.scalars(select(GiftAuction).where(GiftAuction.status == "active"))
+    ).all()
+    settled = 0
+    for auction in active:
+        if await _settle_auction(session, auction):
+            settled += 1
+    if settled:
+        await session.commit()
+    return settled
+
+
+async def _settle_auctions_forever() -> None:
+    while True:
+        await asyncio.sleep(AUCTION_SWEEP_SECONDS)
+        try:
+            async with SessionFactory() as session:
+                await _settle_due_auctions(session)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # a housekeeping sweep must not take the app down
+            logging.getLogger("gram.auctions").exception("auction sweep failed")
+
+
+@app.post(
+    "/api/gifts/{gift_id}/auction",
+    response_model=GiftAuctionOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["gifts"],
+)
+async def start_gift_auction(
+    gift_id: uuid.UUID, payload: GiftAuctionCreate, session: SessionDep, me: CurrentUser
+) -> GiftAuctionOut:
+    """Put an owned collectible on the block for a start price and a time."""
+    gift = await session.scalar(select(Gift).where(Gift.id == gift_id).with_for_update())
+    if gift is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
+    if gift.owner_id != me.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Вы не владеете этим подарком"
+        )
+    if gift.upgraded_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="На аукцион выставляются только улучшенные подарки",
+        )
+    if gift.sale_price_stars is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Сначала снимите подарок с продажи",
+        )
+    await _refuse_auctioned(session, [gift.id])
+    now = utcnow()
+    auction = GiftAuction(
+        gift_id=gift.id,
+        seller_id=me.id,
+        start_price=payload.start_price,
+        started_at=now,
+        ends_at=now + timedelta(hours=payload.hours),
+    )
+    session.add(auction)
+    await session.commit()
+    await session.refresh(auction)
+    return await render_auction(session, auction, me, with_bids=True)
+
+
+@app.get("/api/gifts/auctions", response_model=list[GiftAuctionOut], tags=["gifts"])
+async def read_gift_auctions(session: SessionDep, me: CurrentUser) -> list[GiftAuctionOut]:
+    """Running lots, the ones ending soonest first — the «Аукционы» tab."""
+    await _settle_due_auctions(session)
+    rows = (
+        await session.scalars(
+            select(GiftAuction)
+            .where(GiftAuction.status == "active")
+            .order_by(GiftAuction.ends_at)
+            .limit(60)
+        )
+    ).all()
+    return [await render_auction(session, auction, me) for auction in rows]
+
+
+@app.get("/api/gifts/auctions/{auction_id}", response_model=GiftAuctionOut, tags=["gifts"])
+async def read_gift_auction(
+    auction_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> GiftAuctionOut:
+    auction = await session.get(GiftAuction, auction_id)
+    if auction is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Лот не найден")
+    if await _settle_auction(session, auction):
+        await session.commit()
+        await session.refresh(auction)
+    return await render_auction(session, auction, me, with_bids=True)
+
+
+@app.post(
+    "/api/gifts/auctions/{auction_id}/bids", response_model=GiftAuctionOut, tags=["gifts"]
+)
+async def bid_on_gift_auction(
+    auction_id: uuid.UUID, payload: GiftAuctionBidCreate, session: SessionDep, me: CurrentUser
+) -> GiftAuctionOut:
+    """
+    Raise the lot. The stars leave now; whoever led before gets theirs back at once.
+
+    The lot row is claimed by the bid count it was read with, so two bids against the same
+    price cannot both win: the second is told the price moved.
+    """
+    auction = await session.get(GiftAuction, auction_id)
+    if auction is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Лот не найден")
+    if await _settle_auction(session, auction):
+        await session.commit()
+    if auction.status != "active":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Аукцион уже завершён")
+    if auction.seller_id == me.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя ставить на свой лот"
+        )
+    minimum = _next_min_bid(auction)
+    if payload.amount < minimum:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"Ставка должна быть от {minimum} ★"
+        )
+    previous_bidder = auction.current_bidder_id
+    previous_bid = auction.current_bid
+    now = utcnow()
+    ends_at = _as_utc(auction.ends_at)
+    if ends_at - now < AUCTION_SNIPE_WINDOW:
+        ends_at = now + AUCTION_SNIPE_WINDOW
+    claimed = await session.scalar(
+        update(GiftAuction)
+        .where(
+            GiftAuction.id == auction.id,
+            GiftAuction.status == "active",
+            GiftAuction.bids_count == auction.bids_count,
+        )
+        .values(
+            current_bid=payload.amount,
+            current_bidder_id=me.id,
+            bids_count=auction.bids_count + 1,
+            ends_at=ends_at,
+        )
+        .returning(GiftAuction.id)
+    )
+    if claimed is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Ставку перебили — обновите лот"
+        )
+    gift = await session.get(Gift, auction.gift_id)
+    title = f"{gift.name} #{gift.serial_number}" if gift else "подарок"
+    # Ordered by id so two bids take the same locks in the same sequence.
+    owners = sorted({me.id, *([previous_bidder] if previous_bidder else [])}, key=str)
+    wallets = {user_id: await _wallet_for_update(session, user_id) for user_id in owners}
+    if previous_bidder and previous_bid:
+        _ledger_change(
+            session,
+            wallets[previous_bidder],
+            previous_bid,
+            kind="gift_auction_refund",
+            description=f"Ставку перебили: {title}",
+            correlation_id=auction.id,
+            entity_type="gift_auction",
+            entity_id=str(auction.id),
+        )
+    _ledger_change(
+        session,
+        wallets[me.id],
+        -payload.amount,
+        kind="gift_auction_bid",
+        description=f"Ставка на аукционе: {title}",
+        correlation_id=auction.id,
+        counterparty_id=auction.seller_id,
+        entity_type="gift_auction",
+        entity_id=str(auction.id),
+    )
+    session.add(GiftAuctionBid(auction_id=auction.id, bidder_id=me.id, amount=payload.amount))
+    if previous_bidder and previous_bidder != me.id:
+        session.add(
+            Notification(
+                user_id=previous_bidder,
+                actor_id=me.id,
+                kind=NotificationKind.GIFT,
+                text=f"Вашу ставку на {title} перебили: {payload.amount} ★. Звёзды вернулись",
+                entity_id=str(auction.gift_id),
+            )
+        )
+    await session.commit()
+    await session.refresh(auction)
+    return await render_auction(session, auction, me, with_bids=True)
+
+
+@app.post(
+    "/api/gifts/auctions/{auction_id}/cancel", response_model=GiftAuctionOut, tags=["gifts"]
+)
+async def cancel_gift_auction(
+    auction_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> GiftAuctionOut:
+    """The seller may take a lot back while nobody has bid on it."""
+    auction = await session.get(GiftAuction, auction_id)
+    if auction is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Лот не найден")
+    if auction.seller_id != me.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Это не ваш лот")
+    claimed = await session.scalar(
+        update(GiftAuction)
+        .where(
+            GiftAuction.id == auction.id,
+            GiftAuction.status == "active",
+            GiftAuction.bids_count == 0,
+        )
+        .values(status="cancelled", settled_at=utcnow())
+        .returning(GiftAuction.id)
+    )
+    if claimed is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Лот со ставками отменить нельзя — дождитесь конца",
+        )
+    await session.commit()
+    await session.refresh(auction)
+    return await render_auction(session, auction, me, with_bids=True)
+
+
 @app.get("/api/gifts/catalog/{slug}/resale", response_model=GiftResalePage, tags=["gifts"])
 async def read_gift_resale(
     slug: Annotated[str, Path(max_length=80)],
@@ -14988,6 +15403,7 @@ async def transfer_gift(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Вы не владеете этим подарком"
         )
+    await _refuse_auctioned(session, [gift.id])
     recipient = await resolve_user(session, payload.to_username)
     if recipient is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Получатель не найден")
@@ -15046,6 +15462,8 @@ async def update_gift_listing(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Вы не владеете этим подарком"
         )
+    if payload.price_stars is not None:
+        await _refuse_auctioned(session, [gift.id])
     gift.sale_price_stars = payload.price_stars
     gift.listed_at = utcnow() if payload.price_stars is not None else None
     await session.commit()
@@ -15341,6 +15759,7 @@ async def craft_gift(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Крафтить можно только свои подарки"
         )
+    await _refuse_auctioned(session, [gift.id for gift in gifts])
     if any(gift.sale_price_stars for gift in gifts):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -15627,6 +16046,7 @@ async def accept_gift_offer(offer_id: uuid.UUID, session: SessionDep, me: Curren
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Владелец подарка изменился"
         )
+    await _refuse_auctioned(session, [gift.id])
     wallets = (
         await session.scalars(
             select(StarWallet)

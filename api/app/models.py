@@ -1686,6 +1686,46 @@ class GiftOffer(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class GiftAuction(Base):
+    """
+    An owner's lot: one gift, the highest bid when the timer runs out takes it.
+
+    Bids are paid when they are made and returned the moment they are beaten, so the leading
+    bid is always money already held — settling never has to ask a wallet for anything.
+    """
+
+    __tablename__ = "gift_auctions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    gift_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("gifts.id", ondelete="CASCADE"), index=True
+    )
+    seller_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    start_price: Mapped[int] = mapped_column(Integer)
+    current_bid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    current_bidder_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    bids_count: Mapped[int] = mapped_column(Integer, default=0)
+    # active, sold, unsold or cancelled.
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class GiftAuctionBid(Base):
+    __tablename__ = "gift_auction_bids"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    auction_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("gift_auctions.id", ondelete="CASCADE"), index=True
+    )
+    bidder_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    amount: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Notification(Base):
     __tablename__ = "notifications"
 

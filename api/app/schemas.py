@@ -2327,6 +2327,8 @@ class GiftOut(ApiModel):
     sale_price_stars: int | None = None
     listed_at: datetime | None = None
     is_listed: bool = False
+    # The owner's running auction for this gift, if any.
+    auction_id: uuid.UUID | None = None
     hidden_in_profile: bool = False
     # Pinned items lead the collection, newest pin first.
     is_pinned: bool = False
@@ -2343,6 +2345,41 @@ class GiftListingUpdate(BaseModel):
     """`price_stars: null` withdraws the item from the market."""
 
     price_stars: Annotated[int | None, Field(ge=1, le=1_000_000)] = None
+
+
+class GiftAuctionCreate(BaseModel):
+    start_price: Annotated[int, Field(ge=1, le=1_000_000)]
+    hours: Literal[1, 6, 12, 24, 48, 72] = 24
+
+
+class GiftAuctionBidCreate(BaseModel):
+    amount: Annotated[int, Field(ge=1, le=10_000_000)]
+
+
+class GiftAuctionBidOut(ApiModel):
+    id: uuid.UUID
+    bidder: UserCompact
+    amount: int
+    created_at: datetime
+
+
+class GiftAuctionOut(ApiModel):
+    """A lot as the auction page and the «Аукционы» tab show it."""
+
+    id: uuid.UUID
+    lot: GiftMarketOut
+    seller: UserCompact
+    start_price: int
+    current_bid: int | None
+    next_min_bid: int
+    bids_count: int
+    status: Literal["active", "sold", "unsold", "cancelled"]
+    started_at: datetime
+    ends_at: datetime
+    winner: UserCompact | None = None
+    is_mine: bool = False
+    leading: bool = False
+    bids: list[GiftAuctionBidOut] = Field(default_factory=list)
 
 
 class GiftMarketBuy(BaseModel):

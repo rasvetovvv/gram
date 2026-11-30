@@ -9,12 +9,17 @@ import { useLocale } from "@/lib/i18n";
 import type { GiftModel } from "@/lib/types";
 import { GiftArtCredit } from "./gift-art-credit";
 import { CatalogTile, CompactCatalogTile } from "./gift-catalog-tile";
+import { GiftAuctionGrid } from "./gift-auction-grid";
 import styles from "./gift-catalog.module.css";
 
-const SCOPES: { value: GiftCatalogScope; en: string; ru: string }[] = [
+// «Аукционы» is not a catalogue scope: it lists running lots, not designs.
+type Scope = GiftCatalogScope | "auctions";
+
+const SCOPES: { value: Scope; en: string; ru: string }[] = [
   { value: "all", en: "All", ru: "Все" },
   { value: "market", en: "On the market", ru: "На маркете" },
   { value: "limited", en: "Limited", ru: "Лимитированные" },
+  { value: "auctions", en: "Auctions", ru: "Аукционы" },
   { value: "resale", en: "Available secondhand", ru: "Купить с рук" },
   { value: "available", en: "In stock", ru: "В наличии" }
 ];
@@ -49,7 +54,8 @@ export function GiftCatalogBrowser({
   const { locale } = useLocale();
   const ru = locale === "ru";
   const filtersId = useId();
-  const [scope, setScope] = useState<GiftCatalogScope>("all");
+  const [scope, setScope] = useState<Scope>("all");
+  const auctions = scope === "auctions";
   const [category, setCategory] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<GiftCatalogSort>("position");
@@ -64,7 +70,9 @@ export function GiftCatalogBrowser({
   });
   const catalog = useQuery({
     queryKey: ["gift-catalog", scope, category, query, sort],
-    queryFn: () => api.giftCatalog({ scope, category: category ?? undefined, q: query, sort })
+    queryFn: () =>
+      api.giftCatalog({ scope: auctions ? "all" : scope, category: category ?? undefined, q: query, sort }),
+    enabled: !auctions
   });
   const models = catalog.data ?? [];
 
@@ -198,7 +206,9 @@ export function GiftCatalogBrowser({
         ) : null}
       </div>
 
-      {catalog.isLoading ? (
+      {auctions ? (
+        <GiftAuctionGrid />
+      ) : catalog.isLoading ? (
         <div className={compact ? styles.grid : "mt-4 grid grid-cols-3 gap-2 sm:gap-3"} aria-busy="true">
           {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((item) => (
             <div key={item} className={compact ? `skeleton ${styles.tile}` : "skeleton aspect-[4/5] rounded-[20px]"} />

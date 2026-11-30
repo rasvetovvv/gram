@@ -10,6 +10,7 @@ import { UserAvatar } from "../user-avatar";
 import { GiftBackdrop } from "./gift-art";
 import { GiftDetailTrigger, type RichGift } from "./gift-gallery";
 import { GiftUpgradeStage } from "./gift-upgrade";
+import { GiftAuctionFold } from "./gift-auction-fold";
 
 /**
  * One collectible at an address of its own.
@@ -122,6 +123,9 @@ export function GiftDetailView({ id }: { id: string }) {
             {gift.sender ? `Gifted by @${gift.sender.username}` : "Issued by GRAM"}
             {gift.received_at ? ` · ${relativeTime(gift.received_at)}` : ""}
           </p>
+
+          {/* A lot on the block is reachable from its own page, for the owner and for bidders. */}
+          <GiftAuctionFold gift={gift} mine={Boolean(gift.is_owned_by_me)} />
 
           <GiftDetailTrigger
             gift={gift}

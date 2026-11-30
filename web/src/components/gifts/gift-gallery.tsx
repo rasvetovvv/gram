@@ -34,6 +34,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
+import { GiftAuctionFold } from "./gift-auction-fold";
 import { nickStyle } from "@/lib/profile-color";
 import type { Gift as GiftType } from "@/lib/types";
 import { plural, relativeTime } from "@/lib/utils";
@@ -842,6 +843,7 @@ function GiftDialog({
                 </button>
               ) : null}
               {buyNow.error ? <p className="gift-popup-error">{buyNow.error.message}</p> : null}
+              <GiftAuctionFold gift={gift} mine={mine} />
 
               {mine ? (
                 <>

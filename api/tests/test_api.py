@@ -21,6 +21,7 @@ from app.models import (
     AuthIdentity,
     EmailLoginChallenge,
     Gift,
+    GiftAuction,
     GiftCollectible,
     GiftModel,
     LegalReport,
@@ -28,6 +29,7 @@ from app.models import (
     PendingRegistration,
     RefreshSession,
     StarPurchase,
+    StarWallet,
     User,
     UserProfileDetails,
 )
@@ -1958,6 +1960,101 @@ async def test_buying_a_limited_design_mints_a_plain_gift_that_upgrades_for_star
         for item in (await client.get("/api/notifications")).json()
         if item["entity_id"] == mine["id"]
     ]
+
+
+async def _auction_lots(client: AsyncClient, db_session: AsyncSession) -> tuple[Gift, Gift]:
+    """Two bidders with 1000 ★ each, and leon's plain gift and upgraded gift."""
+    await register_partner(client, "bidder_one")
+    await register_partner(client, "bidder_two")
+    owner = (await db_session.scalars(select(User).where(User.username == "leon"))).one()
+    now = utcnow()
+    plain = Gift(
+        slug="test-lot-001", name="Test lot", serial_number=1, edition_size=10, owner_id=owner.id
+    )
+    lot = Gift(
+        slug="test-lot-002",
+        name="Test lot",
+        serial_number=2,
+        edition_size=10,
+        owner_id=owner.id,
+        upgraded_at=now,
+    )
+    db_session.add_all([plain, lot])
+    await db_session.flush()
+    db_session.add(
+        GiftCollectible(
+            gift_id=lot.id, model="Comet", backdrop="Teal", symbol="Star", provenance_hash="x"
+        )
+    )
+    for name in ("bidder_one", "bidder_two"):
+        user = (await db_session.scalars(select(User).where(User.username == name))).one()
+        wallet = await db_session.get(StarWallet, user.id) or StarWallet(user_id=user.id)
+        wallet.balance = 1000
+        db_session.add(wallet)
+    await db_session.commit()
+    return plain, lot
+
+
+async def test_gift_auction_bids_refunds_lock_and_settlement(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """An owner's lot: +5% steps, outbid stars come straight back, the leader takes the gift."""
+    plain, lot = await _auction_lots(client, db_session)
+    await login_demo(client)
+    refused = await client.post(f"/api/gifts/{plain.id}/auction", json={"start_price": 100})
+    assert refused.status_code == 409
+    started = await client.post(
+        f"/api/gifts/{lot.id}/auction", json={"start_price": 100, "hours": 1}
+    )
+    assert started.status_code == 201, started.text
+    auction = started.json()
+    path = f"/api/gifts/auctions/{auction['id']}"
+    assert auction["next_min_bid"] == 100
+    assert (await client.post(f"{path}/bids", json={"amount": 500})).status_code == 400
+    # On the block, the gift cannot be given away or listed.
+    moved = await client.post(f"/api/gifts/{lot.id}/transfer", json={"to_username": "bidder_one"})
+    assert moved.status_code == 409
+    listed = await client.put(f"/api/gifts/{lot.id}/listing", json={"price_stars": 10})
+    assert listed.status_code == 409
+    assert (await client.get(f"/api/gifts/{lot.id}")).json()["auction_id"] == auction["id"]
+
+    await login_as(client, "bidder_one")
+    low = await client.post(f"{path}/bids", json={"amount": 99})
+    assert low.status_code == 409
+    first = await client.post(f"{path}/bids", json={"amount": 100})
+    assert first.status_code == 200, first.text
+    assert first.json()["next_min_bid"] == 105
+    assert first.json()["leading"] is True
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == 900
+
+    await login_as(client, "bidder_two")
+    assert (await client.post(f"{path}/bids", json={"amount": 104})).status_code == 409
+    second = await client.post(f"{path}/bids", json={"amount": 150})
+    assert second.status_code == 200, second.text
+    assert [bid["amount"] for bid in second.json()["bids"]] == [150, 100]
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == 850
+    await login_as(client, "bidder_one")
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == 1000
+
+    # A lot with bids cannot be withdrawn.
+    await login_demo(client)
+    seller_before = (await client.get("/api/stars/wallet")).json()["balance"]
+    assert (await client.post(f"{path}/cancel")).status_code == 409
+
+    # Time runs out: the gift moves to the leader, the held stars to the seller.
+    stored = await db_session.get(GiftAuction, uuid.UUID(auction["id"]))
+    assert stored is not None
+    stored.ends_at = utcnow() - timedelta(seconds=1)
+    await db_session.commit()
+    closed = (await client.get(path)).json()
+    assert closed["status"] == "sold"
+    assert closed["winner"]["username"] == "bidder_two"
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == seller_before + 150
+    await login_as(client, "bidder_two")
+    gift = (await client.get(f"/api/gifts/{lot.id}")).json()
+    assert gift["owner_username"] == "bidder_two"
+    assert gift["auction_id"] is None
+    assert (await client.get("/api/gifts/auctions")).json() == []
 
 
 async def test_gift_resale_filters_and_sorts_before_paging(
