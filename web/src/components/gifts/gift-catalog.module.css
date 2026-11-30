@@ -1,0 +1,147 @@
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.scopes {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.scopes::-webkit-scrollbar {
+  display: none;
+}
+
+.scope,
+.filtersToggle {
+  flex: none;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: #22202a;
+  color: #dfdce8;
+}
+
+.scope {
+  min-width: 52px;
+  padding: 0 14px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.scope[aria-pressed="true"] {
+  background: #ded5ff;
+  color: #241646;
+}
+
+.filtersToggle {
+  display: grid;
+  width: 32px;
+  place-items: center;
+}
+
+.filtersToggle[data-active="true"] {
+  background: #424247;
+  color: white;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.tile {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  height: 144px;
+  min-width: 0;
+  align-items: end;
+  gap: 3px;
+  overflow: hidden;
+  border: 1px solid #33303c;
+  border-radius: 14px;
+  background: #201e26;
+  padding: 8px 9px 10px;
+  text-align: left;
+}
+
+.tile:disabled {
+  opacity: .55;
+}
+
+.tile:focus-visible,
+.scope:focus-visible,
+.filtersToggle:focus-visible {
+  outline: 2px solid #85cbff;
+  outline-offset: -3px;
+}
+
+.art {
+  display: block;
+  justify-self: center;
+  width: min(100%, 70px);
+  max-height: 100%;
+  aspect-ratio: 1;
+}
+
+.status {
+  position: absolute;
+  top: 7px;
+  left: 8px;
+  z-index: 1;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #303735;
+  color: #b3e1ca;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+}
+
+.status[data-limited="true"] {
+  background: #3e305e;
+  color: #deceff;
+}
+
+.name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: #faf8ff;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 15px;
+}
+
+.price {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  color: #d7c9fa;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.price svg {
+  flex: none;
+  color: #b49aef;
+}
+
+.price[data-sold-out="true"] {
+  color: #aaa5b4;
+}

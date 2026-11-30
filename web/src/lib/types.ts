@@ -689,6 +689,14 @@ export type GiftMarketItem = {
   owner: User;
   listed_at: string | null;
   is_mine: boolean;
+  upgraded: boolean;
+};
+
+export type GiftResaleTrait = "model" | "backdrop" | "symbol";
+export type GiftResalePage = {
+  items: GiftMarketItem[];
+  total: number;
+  facets: Record<GiftResaleTrait, { name: string; count: number }[]>;
 };
 
 export type GiftDesign = GiftModel & {

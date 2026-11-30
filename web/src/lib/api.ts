@@ -41,6 +41,7 @@ import type {
   GiftMarketItem,
   GiftModel,
   GiftPurchaseResult,
+  GiftResalePage,
   ForbesOut,
   GiftCraftResult,
   ProfileViewer,
@@ -142,6 +143,14 @@ export type AdminAccountDeleteInput = {
   communities?: "transfer" | "delete";
 };export type GiftCatalogSort = "position" | "price-asc" | "price-desc" | "rarity" | "supply";
 export type GiftMarketSort = "recent" | "price-asc" | "price-desc";
+export type GiftResaleQuery = {
+  sort?: "price-asc" | "recent" | "number";
+  model?: string[];
+  backdrop?: string[];
+  symbol?: string[];
+  offset?: number;
+  limit?: number;
+};
 
 /**
  * Artwork lives behind our own API, not on the source CDN.
@@ -1066,6 +1075,18 @@ export const api = {
   },
   giftCategories: () => request<GiftCategory[]>("/api/gifts/categories"),
   giftDesign: (slug: string) => request<GiftDesign>(`/api/gifts/catalog/${encodeURIComponent(slug)}`),
+  giftResale: (slug: string, query: GiftResaleQuery = {}) => {
+    const params = new URLSearchParams();
+    if (query.sort) params.set("sort", query.sort);
+    if (query.offset !== undefined) params.set("offset", String(query.offset));
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    for (const trait of ["model", "backdrop", "symbol"] as const) {
+      for (const name of query[trait] ?? []) params.append(trait, name);
+    }
+    return request<GiftResalePage>(
+      `/api/gifts/catalog/${encodeURIComponent(slug)}/resale?${params}`
+    );
+  },
   giftMarket: (query: { design?: string; sort?: GiftMarketSort } = {}) => {
     const params = new URLSearchParams({ sort: query.sort ?? "recent" });
     if (query.design) params.set("design", query.design);
@@ -1110,7 +1131,13 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ price_stars: priceStars })
     }),
-  buyGift: (id: string) => request<Gift>(`/api/gifts/${id}/buy`, { method: "POST" }),
+  buyGift: (id: string, expectedPriceStars?: number) =>
+    request<Gift>(`/api/gifts/${id}/buy`, {
+      method: "POST",
+      body: expectedPriceStars === undefined
+        ? undefined
+        : JSON.stringify({ expected_price_stars: expectedPriceStars })
+    }),
   transferGift: (id: string, toUsername: string) =>
     request<Gift>(`/api/gifts/${id}/transfer`, {
       method: "POST",

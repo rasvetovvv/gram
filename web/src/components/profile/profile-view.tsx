@@ -128,6 +128,15 @@ export function ProfileView({ username }: { username: string }) {
     requestedTab && PROFILE_TABS.includes(requestedTab) ? requestedTab : null
   );
   const [giftSheetOpen, setGiftSheetOpen] = useState(false);
+  const giftFromLink = searchParams.get("gift") === "1";
+  function changeGiftSheet(open: boolean) {
+    setGiftSheetOpen(open);
+    if (!open && giftFromLink) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("gift");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+  }
   const [editOpen, setEditOpen] = useState(false);
   const [cancelSubOpen, setCancelSubOpen] = useState(false);
   const { notify } = useToast();
@@ -416,6 +425,9 @@ export function ProfileView({ username }: { username: string }) {
                   <span className="tabular">{profile.stickers?.length ?? 0}</span>
                 </button>
                 <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
+                <button className="views-pill" onClick={() => setGiftSheetOpen(true)} aria-label={tr("Buy a gift")} title={tr("Buy a gift")}>
+                  <GiftIcon size={16} />
+                </button>
                 <button className="profile-primary-action" onClick={() => setEditOpen(true)}><Edit3 size={16} />{tr("Edit")}</button>
               </>
             ) : profile.blocked_me ? (
@@ -711,7 +723,7 @@ export function ProfileView({ username }: { username: string }) {
       {isMe ? (
         <BadgePickerSheet open={badgePickerOpen} onOpenChange={setBadgePickerOpen} />
       ) : null}
-      <GiftPurchaseSheet recipient={profile.username} open={giftSheetOpen} onOpenChange={setGiftSheetOpen} />
+      <GiftPurchaseSheet recipient={profile.username} open={!profile.blocked_me && (giftSheetOpen || giftFromLink)} onOpenChange={changeGiftSheet} />
       <ProfileEditSheet open={editOpen} onOpenChange={setEditOpen} />
       {isMe ? (
         <CoverGiftsSheet

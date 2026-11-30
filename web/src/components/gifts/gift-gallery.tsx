@@ -546,11 +546,13 @@ function GiftDialog({
     onError: (error: Error) => setFeedback(error.message),
   });
   const listing = useMutation({
-    mutationFn: (price: number | null) => api.setGiftListing(gift.id, price),    onSuccess: async (updated) => {
+    mutationFn: (price: number | null) => api.setGiftListing(gift.id, price),
+    onSuccess: async (updated) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["gifts"] }),
         queryClient.invalidateQueries({ queryKey: ["gift", gift.id] }),
         queryClient.invalidateQueries({ queryKey: ["gift-market"] }),
+        queryClient.invalidateQueries({ queryKey: ["gift-resale"] }),
         queryClient.invalidateQueries({ queryKey: ["gift-catalog"] }),
         queryClient.invalidateQueries({ queryKey: ["gift-design"] }),
       ]);
@@ -618,12 +620,15 @@ function GiftDialog({
     },
   });
   const buyNow = useMutation({
-    mutationFn: () => api.buyGift(gift.id),
+    mutationFn: () => api.buyGift(gift.id, gift.sale_price_stars ?? undefined),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["gifts"] }),
         queryClient.invalidateQueries({ queryKey: ["gift", gift.id] }),
         queryClient.invalidateQueries({ queryKey: ["gift-market"] }),
+        queryClient.invalidateQueries({ queryKey: ["gift-resale"] }),
+        queryClient.invalidateQueries({ queryKey: ["gift-design"] }),
+        queryClient.invalidateQueries({ queryKey: ["gift-catalog"] }),
         queryClient.invalidateQueries({ queryKey: ["me"] }),
         queryClient.invalidateQueries({ queryKey: ["stars-wallet"] }),
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),

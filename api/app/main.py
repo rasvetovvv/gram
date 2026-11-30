@@ -39,7 +39,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import String, and_, delete, func, or_, select, update
+from sqlalchemy import Select, String, and_, delete, func, or_, select, update
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -290,6 +290,7 @@ from app.schemas import (
     GiftCompact,
     GiftDesignOut,
     GiftListingUpdate,
+    GiftMarketBuy,
     GiftMarketOut,
     GiftModelOut,
     GiftOfferCreate,
@@ -298,6 +299,9 @@ from app.schemas import (
     GiftProvenanceOut,
     GiftPurchaseOut,
     GiftPurchaseRequest,
+    GiftResaleFacet,
+    GiftResalePage,
+    GiftResaleQuery,
     GiftShowcaseRequest,
     GiftTransferCreate,
     GiftVariantOut,
@@ -14310,24 +14314,39 @@ def market_item_out(
         owner=compact_user(owner),
         listed_at=gift.listed_at,
         is_mine=gift.owner_id == me.id,
+        upgraded=gift.upgraded_at is not None,
     )
 
 
-async def listed_gifts(
-    session: AsyncSession, me: User, *, design: str | None = None, limit: int = 60
-) -> list[GiftMarketOut]:
-    """Everything currently for sale outright, newest listing first."""
+def gift_listings_query(design: str | None) -> Select[tuple[Gift, User, GiftCollectible]]:
     query = (
         select(Gift, User, GiftCollectible)
+        .select_from(Gift)
         .join(User, Gift.owner_id == User.id)
         .outerjoin(GiftCollectible, GiftCollectible.gift_id == Gift.id)
         .where(Gift.sale_price_stars.is_not(None))
-        .order_by(Gift.listed_at.desc().nullslast(), Gift.sale_price_stars)
-        .limit(limit)
     )
-    if design:
-        query = query.where(Gift.slug.like(f"{design}-%"))
-    rows = (await session.execute(query)).all()
+    if design is not None:
+        # A mint appends its numeric serial; older copies may have only the design name.
+        query = query.where(Gift.slug.regexp_match(rf"^{re.escape(design)}(-[0-9]+)?$"))
+    return query
+
+
+async def listed_gifts(
+    session: AsyncSession,
+    me: User,
+    query: Select[tuple[Gift, User, GiftCollectible]],
+    *,
+    sort: str = "recent",
+) -> list[GiftMarketOut]:
+    order = {
+        "recent": (Gift.listed_at.desc().nullslast(), Gift.sale_price_stars),
+        "price-asc": (Gift.sale_price_stars.asc(), Gift.serial_number),
+        "price-desc": (Gift.sale_price_stars.desc(), Gift.serial_number),
+        "number": (Gift.serial_number.asc(), Gift.sale_price_stars),
+    }
+    page = query.order_by(*order[sort], Gift.id)
+    rows = (await session.execute(page)).all()
     return [market_item_out(gift, owner, collectible, me) for gift, owner, collectible in rows]
 
 
@@ -14345,14 +14364,46 @@ async def read_gift_market(
     Offers ask an owner to consider a number; a listing is an answer already given, so this
     is the shelf where "купить" means one action instead of a negotiation.
     """
-    items = await listed_gifts(
-        session, me, design=design.strip().lower() if design else None, limit=limit
+    query = gift_listings_query(design.strip().lower() if design else None)
+    return await listed_gifts(session, me, query.limit(limit), sort=sort)
+
+
+@app.get("/api/gifts/catalog/{slug}/resale", response_model=GiftResalePage, tags=["gifts"])
+async def read_gift_resale(
+    slug: Annotated[str, Path(max_length=80)],
+    filters: Annotated[GiftResaleQuery, Query()],
+    session: SessionDep,
+    me: CurrentUser,
+) -> GiftResalePage:
+    design = await session.scalar(
+        select(GiftModel.slug).where(GiftModel.slug == slug.strip().lower())
     )
-    if sort == "price-asc":
-        items.sort(key=lambda item: item.price_stars)
-    elif sort == "price-desc":
-        items.sort(key=lambda item: -item.price_stars)
-    return items
+    if design is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
+    base = gift_listings_query(design)
+    matching = base
+    facets = {}
+    for name, column, selected in (
+        ("model", GiftCollectible.model, filters.model),
+        ("backdrop", GiftCollectible.backdrop, filters.backdrop),
+        ("symbol", GiftCollectible.symbol, filters.symbol),
+    ):
+        counts = (
+            base.with_only_columns(column, func.count())
+            .where(column != "")
+            .group_by(column)
+            .order_by(func.count().desc(), column)
+        )
+        facets[name] = [
+            GiftResaleFacet(name=value, count=count)
+            for value, count in (await session.execute(counts)).all()
+        ]
+        if selected:
+            matching = matching.where(column.in_(selected))
+    total = await session.scalar(matching.with_only_columns(func.count()))
+    page = matching.offset(filters.offset).limit(filters.limit)
+    items = await listed_gifts(session, me, page, sort=filters.sort)
+    return GiftResalePage(items=items, total=total or 0, facets=facets)
 
 
 def _variants(pool: list[dict[str, Any]]) -> list[GiftVariantOut]:
@@ -14402,7 +14453,7 @@ async def read_gift_design(slug: str, session: SessionDep, me: CurrentUser) -> G
         models=_variants(pool(model.models_pool, model.model_name)),
         backdrops=backdrops,
         symbols=_variants(pool(model.symbols_pool, model.symbol)),
-        resale=await listed_gifts(session, me, design=model.slug, limit=40),
+        resale=await listed_gifts(session, me, gift_listings_query(model.slug).limit(40)),
     )
 
 
@@ -15003,7 +15054,9 @@ async def update_gift_listing(
 
 
 @app.post("/api/gifts/{gift_id}/buy", response_model=GiftOut, tags=["gifts"])
-async def buy_listed_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUser) -> GiftOut:
+async def buy_listed_gift(
+    gift_id: uuid.UUID, session: SessionDep, me: CurrentUser, payload: GiftMarketBuy | None = None
+) -> GiftOut:
     """
     Buy a listed item outright at its asking price.
 
@@ -15018,10 +15071,26 @@ async def buy_listed_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUs
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Подарок не выставлен на продажу"
         )
+    if (
+        payload is not None
+        and payload.expected_price_stars is not None
+        and price != payload.expected_price_stars
+    ):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Цена подарка изменилась")
     if gift.owner_id == me.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Подарок уже принадлежит вам"
         )
+    # SQLite has no row-level FOR UPDATE. Claim the observed listing before touching the
+    # wallets; a failed settlement rolls back this update in the same transaction.
+    claimed = await session.scalar(
+        update(Gift)
+        .where(Gift.id == gift.id, Gift.owner_id == gift.owner_id, Gift.sale_price_stars == price)
+        .values(sale_price_stars=None, listed_at=None)
+        .returning(Gift.id)
+    )
+    if claimed is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Лот изменился")
     seller = await session.get(User, gift.owner_id)
     if seller is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Владелец не найден")
@@ -15079,8 +15148,6 @@ async def buy_listed_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUs
     )
     gift.owner_id = me.id
     gift.received_at = bought_at
-    gift.sale_price_stars = None
-    gift.listed_at = None
     # Buying a listed item does not upgrade it: a plain gift stays plain for its new owner,
     # who can roll it themselves. The note belonged to the previous owner.
     gift.message = None

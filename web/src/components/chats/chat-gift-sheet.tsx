@@ -78,7 +78,7 @@ export function ChatGiftSheet({
   const members = (info.data?.members ?? []).filter((entry) => entry.user.id !== me.data?.id);
   const chosen = members.find((entry) => entry.user.username === target);
   // In a group nothing is picked by default: guessing a recipient would spend Stars for them.
-  const ready = !isGroup || claimable || Boolean(target);
+  const ready = isGroup ? claimable || Boolean(chosen) : Boolean(chat.participant?.username);
 
   function close() {
     onOpenChange(false);
@@ -118,6 +118,8 @@ export function ChatGiftSheet({
           recipientAvatar={chosen?.user.avatar_url ?? chat.participant?.avatar_url}
           balance={balance}
           allowMessage
+          allowQuantity={false}
+          recipientReady={ready}
           actionLabel={claimable ? "Leave in the chat" : "Send"}
           submitting={send.isPending}
           errorMessage={send.error?.message}

@@ -2053,6 +2053,30 @@ class GiftMarketOut(ApiModel):
     owner: UserCompact
     listed_at: datetime | None
     is_mine: bool
+    upgraded: bool
+
+
+GiftTraitName = Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class GiftResaleQuery(BaseModel):
+    sort: Literal["price-asc", "recent", "number"] = "price-asc"
+    model: list[GiftTraitName] = Field(default_factory=list, max_length=128)
+    backdrop: list[GiftTraitName] = Field(default_factory=list, max_length=128)
+    symbol: list[GiftTraitName] = Field(default_factory=list, max_length=128)
+    offset: int = Field(default=0, ge=0, le=2**31 - 1)
+    limit: int = Field(default=40, ge=1, le=120)
+
+
+class GiftResaleFacet(ApiModel):
+    name: str
+    count: int
+
+
+class GiftResalePage(ApiModel):
+    items: list[GiftMarketOut]
+    total: int
+    facets: dict[str, list[GiftResaleFacet]]
 
 
 class GiftDesignOut(GiftModelOut):
@@ -2319,6 +2343,10 @@ class GiftListingUpdate(BaseModel):
     """`price_stars: null` withdraws the item from the market."""
 
     price_stars: Annotated[int | None, Field(ge=1, le=1_000_000)] = None
+
+
+class GiftMarketBuy(BaseModel):
+    expected_price_stars: Annotated[int | None, Field(ge=1, le=1_000_000)] = None
 
 
 class GiftTransferCreate(BaseModel):

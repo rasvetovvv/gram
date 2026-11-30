@@ -20,6 +20,9 @@ from app.main import utcnow
 from app.models import (
     AuthIdentity,
     EmailLoginChallenge,
+    Gift,
+    GiftCollectible,
+    GiftModel,
     LegalReport,
     Message,
     PendingRegistration,
@@ -1957,6 +1960,80 @@ async def test_buying_a_limited_design_mints_a_plain_gift_that_upgrades_for_star
     ]
 
 
+async def test_gift_resale_filters_and_sorts_before_paging(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    await login_demo(client)
+    owner = (await db_session.scalars(select(User).where(User.username == "leon"))).one()
+    slug = "test-gift-resale"
+    db_session.add(GiftModel(slug=slug, name="Test edition"))
+    now = utcnow()
+    for serial, suffix, price, days, backdrop in (
+        (10, "", 100, None, ""),
+        (8, "-008", 250, 1, "Teal"),
+        (9, "-009", 200, 2, "Cobalt"),
+        (1, "-variant-001", 5, 0, "Teal"),
+    ):
+        gift = Gift(
+            slug=slug + suffix,
+            name="Test edition",
+            serial_number=serial,
+            edition_size=20,
+            owner_id=owner.id,
+            sale_price_stars=price,
+            listed_at=now - timedelta(days=days) if days is not None else None,
+            upgraded_at=now if backdrop else None,
+        )
+        db_session.add(gift)
+        await db_session.flush()
+        if backdrop:
+            db_session.add(
+                GiftCollectible(
+                    gift_id=gift.id,
+                    model="Comet",
+                    backdrop=backdrop,
+                    symbol="Star",
+                    provenance_hash=gift.id.hex,
+                )
+            )
+    await db_session.commit()
+    path = f"/api/gifts/catalog/{slug}/resale"
+    first = (await client.get(path, params={"limit": 1})).json()
+    assert first["total"] == 3
+    assert [item["serial_number"] for item in first["items"]] == [10]
+    assert first["items"][0]["upgraded"] is False
+    assert first["facets"]["model"] == [{"name": "Comet", "count": 2}]
+    assert first["facets"]["backdrop"] == [
+        {"name": "Cobalt", "count": 1},
+        {"name": "Teal", "count": 1},
+    ]
+
+    second = (
+        await client.get(
+            path,
+            params={
+                "sort": "number",
+                "model": "Comet",
+                "backdrop": ["Cobalt", "Teal"],
+                "symbol": "Star",
+                "limit": 1,
+                "offset": 1,
+            },
+        )
+    ).json()
+    assert second["total"] == 2
+    assert [item["serial_number"] for item in second["items"]] == [9]
+    assert second["items"][0]["upgraded"] is True
+    assert second["facets"] == first["facets"]
+    recent = (await client.get(path, params={"sort": "recent"})).json()
+    assert [item["serial_number"] for item in recent["items"]] == [8, 9, 10]
+    no_match = (await client.get(path, params={"model": "Comet", "backdrop": "Other"})).json()
+    assert no_match["total"] == 0
+    assert no_match["items"] == []
+    assert (await client.get(path, params={"limit": 121})).status_code == 422
+    assert (await client.get("/api/gifts/catalog/unknown-design/resale")).status_code == 404
+
+
 async def test_listing_a_gift_lets_another_account_buy_it_outright(client: AsyncClient) -> None:
     """A listed price is an answer already given, so buying takes one action, not a bid."""
     await login_demo(client)
@@ -1995,7 +2072,13 @@ async def test_listing_a_gift_lets_another_account_buy_it_outright(client: Async
     broke = await client.post(f"/api/gifts/{gift['id']}/buy")
     assert broke.status_code == 409, broke.text
     await client.post("/api/stars/top-up", json={"amount": 1000})
-    bought = await client.post(f"/api/gifts/{gift['id']}/buy")
+    changed = await client.post(
+        f"/api/gifts/{gift['id']}/buy", json={"expected_price_stars": 600}
+    )
+    assert changed.status_code == 409
+    assert "Цена" in changed.json()["detail"]
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == opening_balance + 1000
+    bought = await client.post(f"/api/gifts/{gift['id']}/buy", json={"expected_price_stars": 640})
     assert bought.status_code == 200, bought.text
     assert bought.json()["owner_username"] == "collector"
     assert bought.json()["is_listed"] is False

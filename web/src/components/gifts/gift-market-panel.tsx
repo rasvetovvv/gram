@@ -33,10 +33,11 @@ export function GiftMarketPanel({ balance }: { balance: number }) {
   });
 
   const buy = useMutation({
-    mutationFn: (item: GiftMarketItem) => api.buyGift(item.gift_id),
+    mutationFn: (item: GiftMarketItem) => api.buyGift(item.gift_id, item.price_stars),
     onSuccess: async (gift) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["gift-market"] }),
+        queryClient.invalidateQueries({ queryKey: ["gift-resale"] }),
         queryClient.invalidateQueries({ queryKey: ["gift-catalog"] }),
         queryClient.invalidateQueries({ queryKey: ["gift-design"] }),
         queryClient.invalidateQueries({ queryKey: ["gifts"] }),
