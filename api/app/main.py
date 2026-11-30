@@ -132,6 +132,8 @@ from app.models import (
     Gift,
     GiftAuction,
     GiftAuctionBid,
+    GiftRelease,
+    GiftReleaseBid,
     GiftCollectible,
     GiftModel,
     GiftOffer,
@@ -291,6 +293,9 @@ from app.schemas import (
     GiftCraftCreate,
     GiftCraftOut,
     GiftAuctionBidCreate,
+    GiftReleaseBidOut,
+    GiftReleaseCreate,
+    GiftReleaseOut,
     GiftAuctionBidOut,
     GiftAuctionCreate,
     GiftAuctionOut,
@@ -14677,6 +14682,7 @@ async def _settle_auctions_forever() -> None:
             async with SessionFactory() as session:
                 await _settle_due_auctions(session)
                 await _expire_offers(session)
+                await _advance_due_releases(session)
         except asyncio.CancelledError:
             raise
         except Exception:  # a housekeeping sweep must not take the app down
@@ -14879,6 +14885,320 @@ async def cancel_gift_auction(
     await session.commit()
     await session.refresh(auction)
     return await render_auction(session, auction, me, with_bids=True)
+
+
+# Round releases — GRAM's own auctions of new gifts, as the reference runs them.
+
+
+def _per_round(release: GiftRelease) -> int:
+    return -(-release.total_gifts // release.rounds)
+
+
+def _ranked_bids(release_id: uuid.UUID) -> Select[tuple[GiftReleaseBid]]:
+    return (
+        select(GiftReleaseBid)
+        .where(GiftReleaseBid.release_id == release_id, GiftReleaseBid.status == "active")
+        .order_by(GiftReleaseBid.amount.desc(), GiftReleaseBid.raised_at, GiftReleaseBid.id)
+    )
+
+
+async def _refund_release_bid(session: AsyncSession, bid: GiftReleaseBid, title: str) -> None:
+    wallet = await _wallet_for_update(session, bid.bidder_id)
+    _ledger_change(
+        session,
+        wallet,
+        bid.amount,
+        kind="gift_release_refund",
+        description=f"Возврат ставки: {title}",
+        correlation_id=bid.id,
+        entity_type="gift_release",
+        entity_id=str(bid.release_id),
+    )
+    bid.status = "refunded"
+
+
+async def _award_release_round(session: AsyncSession, release: GiftRelease) -> None:
+    """Give this round's gifts to the best bids; a mint that fails returns that bid instead."""
+    model = await session.scalar(select(GiftModel).where(GiftModel.slug == release.model_slug))
+    places = min(_per_round(release), release.gifts_left)
+    winners = (await session.scalars(_ranked_bids(release.id).limit(places))).all()
+    for bid in winners:
+        bidder = await session.get(User, bid.bidder_id)
+        if model is None or bidder is None:
+            await _refund_release_bid(session, bid, release.title)
+            continue
+        try:
+            gift = await _mint_gift(session, model, owner=bidder, buyer=bidder, free=True)
+        except HTTPException:
+            await _refund_release_bid(session, bid, release.title)
+            continue
+        bid.status = "won"
+        bid.won_round = release.current_round
+        bid.gift_id = gift.id
+        release.gifts_left -= 1
+        session.add(
+            Notification(
+                user_id=bid.bidder_id,
+                actor_id=None,
+                kind=NotificationKind.GIFT,
+                text=(
+                    f"Ваша ставка {bid.amount} ★ выиграла в раунде {release.current_round}: "
+                    f"«{model.name}» #{gift.serial_number} теперь ваш"
+                ),
+                entity_id=str(gift.id),
+            )
+        )
+
+
+async def _finish_release(session: AsyncSession, release: GiftRelease, outcome: str) -> None:
+    """Close the release and return every bid that did not win."""
+    release.status = outcome
+    for bid in (await session.scalars(_ranked_bids(release.id))).all():
+        await _refund_release_bid(session, bid, release.title)
+        session.add(
+            Notification(
+                user_id=bid.bidder_id,
+                actor_id=None,
+                kind=NotificationKind.GIFT,
+                text=f"«{release.title}» завершён — ставка {bid.amount} ★ вернулась полностью",
+                entity_id=str(release.id),
+            )
+        )
+
+
+async def _advance_release(session: AsyncSession, release: GiftRelease) -> bool:
+    """
+    Bring a release up to now: start it, close every round whose time is up, finish it.
+
+    Each round is claimed by number before its winners are picked, so two sweeps (or a sweep and
+    a page load) can never pick a round twice. Returns whether anything changed.
+    """
+    now = utcnow()
+    changed = False
+    if release.status == "scheduled" and _as_utc(release.starts_at) <= now:
+        started = await session.scalar(
+            update(GiftRelease)
+            .where(GiftRelease.id == release.id, GiftRelease.status == "scheduled")
+            .values(
+                status="active",
+                current_round=1,
+                round_ends_at=_as_utc(release.starts_at)
+                + timedelta(minutes=release.round_minutes),
+            )
+            .returning(GiftRelease.id)
+        )
+        if started is None:
+            return False
+        await session.refresh(release)
+        changed = True
+    while (
+        release.status == "active"
+        and release.round_ends_at is not None
+        and _as_utc(release.round_ends_at) <= now
+    ):
+        claimed = await session.scalar(
+            update(GiftRelease)
+            .where(
+                GiftRelease.id == release.id,
+                GiftRelease.status == "active",
+                GiftRelease.awarded_round < release.current_round,
+            )
+            .values(awarded_round=release.current_round)
+            .returning(GiftRelease.id)
+        )
+        if claimed is None:
+            break
+        await _award_release_round(session, release)
+        changed = True
+        if release.current_round >= release.rounds or release.gifts_left <= 0:
+            await _finish_release(session, release, "finished")
+            break
+        release.current_round += 1
+        release.round_ends_at = _as_utc(release.round_ends_at) + timedelta(
+            minutes=release.round_minutes
+        )
+    if changed:
+        await session.commit()
+        await session.refresh(release)
+    return changed
+
+
+async def _advance_due_releases(session: AsyncSession) -> None:
+    open_releases = (
+        await session.scalars(
+            select(GiftRelease).where(GiftRelease.status.in_(["scheduled", "active"]))
+        )
+    ).all()
+    for release in open_releases:
+        await _advance_release(session, release)
+
+
+async def render_release(
+    session: AsyncSession, release: GiftRelease, me: User, *, with_bids: bool = False
+) -> GiftReleaseOut:
+    model = await session.scalar(select(GiftModel).where(GiftModel.slug == release.model_slug))
+    if model is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Дизайн не найден")
+    minted, resale = await catalog_metrics(session)
+    ranked = list((await session.scalars(_ranked_bids(release.id))).all())
+    places = min(_per_round(release), release.gifts_left)
+    mine = next((bid for bid in ranked if bid.bidder_id == me.id), None)
+    won = await session.scalar(
+        select(func.count())
+        .select_from(GiftReleaseBid)
+        .where(
+            GiftReleaseBid.release_id == release.id,
+            GiftReleaseBid.bidder_id == me.id,
+            GiftReleaseBid.status == "won",
+        )
+    )
+    shown: list[GiftReleaseBidOut] = []
+    if with_bids:
+        recent = (
+            await session.scalars(
+                select(GiftReleaseBid)
+                .where(GiftReleaseBid.release_id == release.id)
+                .order_by(
+                    (GiftReleaseBid.status == "active").desc(),
+                    GiftReleaseBid.amount.desc(),
+                    GiftReleaseBid.raised_at,
+                )
+                .limit(50)
+            )
+        ).all()
+        for bid in recent:
+            bidder = await session.get(User, bid.bidder_id)
+            if bidder is None:
+                continue
+            shown.append(
+                GiftReleaseBidOut(
+                    id=bid.id,
+                    bidder=compact_user(bidder),
+                    amount=bid.amount,
+                    status=bid.status,  # type: ignore[arg-type]
+                    won_round=bid.won_round,
+                    raised_at=bid.raised_at,
+                )
+            )
+    return GiftReleaseOut(
+        id=release.id,
+        design=gift_model_out(model, minted, resale),
+        title=release.title,
+        description=release.description,
+        total_gifts=release.total_gifts,
+        rounds=release.rounds,
+        per_round=_per_round(release),
+        round_minutes=release.round_minutes,
+        extension_seconds=release.extension_seconds,
+        min_bid=release.min_bid,
+        starts_at=release.starts_at,
+        status=release.status,  # type: ignore[arg-type]
+        current_round=release.current_round,
+        round_ends_at=release.round_ends_at,
+        gifts_left=release.gifts_left,
+        cutoff=ranked[places - 1].amount if places and len(ranked) >= places else None,
+        my_bid=mine.amount if mine else None,
+        my_rank=ranked.index(mine) + 1 if mine else None,
+        my_won=int(won or 0),
+        bids_count=len(ranked),
+        bids=shown,
+    )
+
+
+@app.get("/api/gifts/releases", response_model=list[GiftReleaseOut], tags=["gifts"])
+async def read_gift_releases(session: SessionDep, me: CurrentUser) -> list[GiftReleaseOut]:
+    """Upcoming and running round releases — the gold tiles of the «Аукционы» tab."""
+    await _advance_due_releases(session)
+    rows = (
+        await session.scalars(
+            select(GiftRelease)
+            .where(GiftRelease.status.in_(["scheduled", "active"]))
+            .order_by(GiftRelease.starts_at)
+            .limit(30)
+        )
+    ).all()
+    return [await render_release(session, release, me) for release in rows]
+
+
+@app.get("/api/gifts/releases/{release_id}", response_model=GiftReleaseOut, tags=["gifts"])
+async def read_gift_release(
+    release_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> GiftReleaseOut:
+    release = await session.get(GiftRelease, release_id)
+    if release is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Выпуск не найден")
+    await _advance_release(session, release)
+    return await render_release(session, release, me, with_bids=True)
+
+
+@app.post(
+    "/api/gifts/releases/{release_id}/bids", response_model=GiftReleaseOut, tags=["gifts"]
+)
+async def bid_on_gift_release(
+    release_id: uuid.UUID, payload: GiftAuctionBidCreate, session: SessionDep, me: CurrentUser
+) -> GiftReleaseOut:
+    """
+    Place or raise your bid. A new bid is paid in full, a raise pays only the difference.
+
+    Allowed before the start too («Ранняя ставка»). A bid that reaches the winning places in
+    the round's last moments extends the round, so nobody wins by waiting for the final second.
+    """
+    release = await session.get(GiftRelease, release_id)
+    if release is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Выпуск не найден")
+    await _advance_release(session, release)
+    if release.status not in {"scheduled", "active"}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Выпуск уже завершён")
+    if payload.amount < release.min_bid:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Ставка должна быть от {release.min_bid} ★",
+        )
+    now = utcnow()
+    mine = await session.scalar(
+        select(GiftReleaseBid).where(
+            GiftReleaseBid.release_id == release.id,
+            GiftReleaseBid.bidder_id == me.id,
+            GiftReleaseBid.status == "active",
+        )
+    )
+    previous = mine.amount if mine else 0
+    if mine is not None and payload.amount <= previous:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Новая ставка должна быть больше {previous} ★",
+        )
+    wallet = await _wallet_for_update(session, me.id)
+    if mine is None:
+        mine = GiftReleaseBid(release_id=release.id, bidder_id=me.id, amount=payload.amount)
+        session.add(mine)
+        await session.flush()
+    _ledger_change(
+        session,
+        wallet,
+        -(payload.amount - previous),
+        kind="gift_release_bid",
+        description=(
+            f"Ставка: {release.title}" if not previous else f"Повышение ставки: {release.title}"
+        ),
+        correlation_id=mine.id,
+        entity_type="gift_release",
+        entity_id=str(release.id),
+    )
+    mine.amount = payload.amount
+    mine.raised_at = now
+    await session.flush()
+    if release.status == "active" and release.round_ends_at is not None:
+        ends = _as_utc(release.round_ends_at)
+        window = timedelta(seconds=release.extension_seconds)
+        if window and ends - now < window:
+            ranked = list((await session.scalars(_ranked_bids(release.id))).all())
+            places = min(_per_round(release), release.gifts_left)
+            if mine in ranked[:places]:
+                release.round_ends_at = now + window
+    await session.commit()
+    await session.refresh(release)
+    return await render_release(session, release, me, with_bids=True)
 
 
 @app.get("/api/gifts/catalog/{slug}/resale", response_model=GiftResalePage, tags=["gifts"])
@@ -18910,6 +19230,110 @@ async def admin_update_gift(  # noqa: C901, PLR0915
     await session.refresh(gift)
     owner = await session.get(User, gift.owner_id)
     return await render_gift(session, gift, owner or admin, admin)
+
+
+@app.get("/api/admin/gift-releases", response_model=list[GiftReleaseOut], tags=["admin"])
+async def admin_gift_releases(session: SessionDep, admin: AdminUser) -> list[GiftReleaseOut]:
+    """Every release, newest first, for the panel."""
+    rows = (
+        await session.scalars(
+            select(GiftRelease).order_by(GiftRelease.created_at.desc()).limit(50)
+        )
+    ).all()
+    return [await render_release(session, release, admin) for release in rows]
+
+
+@app.post(
+    "/api/admin/gift-releases",
+    response_model=GiftReleaseOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["admin"],
+)
+async def admin_create_gift_release(
+    payload: GiftReleaseCreate, session: SessionDep, admin: AdminUser
+) -> GiftReleaseOut:
+    """Open a round release. The design must have room in its edition for every gift."""
+    model = await session.scalar(
+        select(GiftModel).where(func.lower(GiftModel.slug) == payload.model_slug.strip().lower())
+    )
+    if model is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Дизайн не найден")
+    minted = int(
+        await session.scalar(
+            select(func.count()).select_from(Gift).where(Gift.slug.like(f"{model.slug}-%"))
+        )
+        or 0
+    )
+    if model.edition_size - minted < payload.total_gifts:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"В тираже «{model.name}» осталось {model.edition_size - minted}",
+        )
+    if payload.rounds > payload.total_gifts:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Раундов не может быть больше, чем подарков",
+        )
+    release = GiftRelease(
+        model_slug=model.slug,
+        title=(payload.title or model.name).strip(),
+        description=payload.description.strip(),
+        total_gifts=payload.total_gifts,
+        rounds=payload.rounds,
+        round_minutes=payload.round_minutes,
+        extension_seconds=payload.extension_seconds,
+        min_bid=payload.min_bid,
+        starts_at=payload.starts_at,
+        gifts_left=payload.total_gifts,
+        created_by=admin.id,
+    )
+    session.add(release)
+    await session.flush()
+    _audit(
+        session,
+        admin,
+        "gift_release_created",
+        target_type="gift_release",
+        target_id=str(release.id),
+        target_label=release.title,
+        details={"design": model.slug, "gifts": payload.total_gifts, "rounds": payload.rounds},
+    )
+    await session.commit()
+    await session.refresh(release)
+    return await render_release(session, release, admin, with_bids=True)
+
+
+@app.post(
+    "/api/admin/gift-releases/{release_id}/cancel", response_model=GiftReleaseOut, tags=["admin"]
+)
+async def admin_cancel_gift_release(
+    release_id: uuid.UUID, session: SessionDep, admin: AdminUser
+) -> GiftReleaseOut:
+    """Stop a release; every bid still in play is returned in full. Won gifts stay won."""
+    release = await session.get(GiftRelease, release_id)
+    if release is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Выпуск не найден")
+    claimed = await session.scalar(
+        update(GiftRelease)
+        .where(GiftRelease.id == release.id, GiftRelease.status.in_(["scheduled", "active"]))
+        .values(status="cancelled")
+        .returning(GiftRelease.id)
+    )
+    if claimed is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Выпуск уже завершён")
+    await session.refresh(release)
+    await _finish_release(session, release, "cancelled")
+    _audit(
+        session,
+        admin,
+        "gift_release_cancelled",
+        target_type="gift_release",
+        target_id=str(release.id),
+        target_label=release.title,
+    )
+    await session.commit()
+    await session.refresh(release)
+    return await render_release(session, release, admin, with_bids=True)
 
 
 @app.post("/api/admin/gifts/{gift_id}/transfer", response_model=GiftOut, tags=["admin"])

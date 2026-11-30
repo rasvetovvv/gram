@@ -13,9 +13,10 @@ import styles from "./gift-auction.module.css";
 export function GiftAuctionGrid({ onLeave }: { onLeave?: () => void }) {
   const { t, locale } = useLocale();
   const auctions = useQuery({ queryKey: ["gift-auctions"], queryFn: api.giftAuctions, refetchInterval: 30_000 });
+  const releases = useQuery({ queryKey: ["gift-releases"], queryFn: api.giftReleases, refetchInterval: 30_000 });
   const fmt = (value: number) => value.toLocaleString(locale === "ru" ? "ru-RU" : "en-US");
 
-  if (auctions.isPending) {
+  if (auctions.isPending || releases.isPending) {
     return (
       <div className={styles.grid} aria-busy="true">
         {[0, 1, 2, 3, 4, 5].map((index) => <span key={index} className={`skeleton ${styles.tileSkeleton}`} />)}
@@ -30,7 +31,8 @@ export function GiftAuctionGrid({ onLeave }: { onLeave?: () => void }) {
       </div>
     );
   }
-  if (!auctions.data.length) {
+  const rounds = releases.data ?? [];
+  if (!auctions.data.length && !rounds.length) {
     return (
       <div className="empty-state">
         <Gavel className="mx-auto mb-3 text-[var(--stars)]" />
@@ -41,6 +43,30 @@ export function GiftAuctionGrid({ onLeave }: { onLeave?: () => void }) {
   }
   return (
     <div className={styles.grid}>
+      {/* GRAM's own round releases first, gold like the reference's, «скоро» until they start. */}
+      {rounds.map((release) => (
+        <Link
+          key={release.id}
+          href={`/gift/release/${release.id}`}
+          className={styles.tile}
+          onClick={onLeave}
+          aria-label={`${release.title} · ${t("from")} ${release.min_bid} ★`}
+        >
+          <span className={`${styles.tileBackdrop} ${styles.releaseHero}`}>
+            <span className={`${styles.ribbon} ${release.status === "scheduled" ? styles.soon : styles.round}`}>
+              {release.status === "scheduled" ? t("soon") : `${release.current_round}/${release.rounds}`}
+            </span>
+            <GiftImage {...giftArtProps(release.design)} upgraded={false} bare rounded="" size={76} animate="hover" />
+            <span className={styles.from}>
+              <Star size={14} weight="fill" />
+              <span>
+                <small>{t("from")}</small>
+                {fmt(Math.max(release.min_bid, release.cutoff ?? 0))}
+              </span>
+            </span>
+          </span>
+        </Link>
+      ))}
       {auctions.data.map((auction) => (
         <Link
           key={auction.id}

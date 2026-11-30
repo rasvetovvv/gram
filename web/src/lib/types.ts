@@ -718,6 +718,50 @@ export type GiftAuction = {
   bids: { id: string; bidder: User; amount: number; created_at: string }[];
 };
 
+/** A round release: new gifts of one design sold over rounds to the best bids. */
+export type GiftRelease = {
+  id: string;
+  design: GiftModel;
+  title: string;
+  description: string;
+  total_gifts: number;
+  rounds: number;
+  per_round: number;
+  round_minutes: number;
+  extension_seconds: number;
+  min_bid: number;
+  starts_at: string;
+  status: "scheduled" | "active" | "finished" | "cancelled";
+  current_round: number;
+  round_ends_at: string | null;
+  gifts_left: number;
+  cutoff: number | null;
+  my_bid: number | null;
+  my_rank: number | null;
+  my_won: number;
+  bids_count: number;
+  bids: {
+    id: string;
+    bidder: User;
+    amount: number;
+    status: "active" | "won" | "refunded";
+    won_round: number | null;
+    raised_at: string;
+  }[];
+};
+
+export type GiftReleaseCreateInput = {
+  model_slug: string;
+  title?: string;
+  description?: string;
+  total_gifts: number;
+  rounds: number;
+  round_minutes: number;
+  extension_seconds: number;
+  min_bid: number;
+  starts_at: string;
+};
+
 export type GiftResaleTrait = "model" | "backdrop" | "symbol";
 export type GiftResalePage = {
   items: GiftMarketItem[];

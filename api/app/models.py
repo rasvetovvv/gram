@@ -1741,6 +1741,63 @@ class GiftAuction(Base):
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class GiftRelease(Base):
+    """
+    A round release: GRAM sells `total_gifts` new gifts of one design over `rounds` rounds.
+
+    At the end of each round the best bids win a gift each; the rest carry over. After the last
+    round whoever did not win gets their stars back. Bids are paid when made, so a winner's
+    stars are already in hand and a loser's are only ever returned.
+    """
+
+    __tablename__ = "gift_releases"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    model_slug: Mapped[str] = mapped_column(String(80), index=True)
+    title: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(String(300), default="")
+    total_gifts: Mapped[int] = mapped_column(Integer)
+    rounds: Mapped[int] = mapped_column(Integer)
+    round_minutes: Mapped[int] = mapped_column(Integer)
+    # A bid that enters the winning places this close to the end pushes the end back this far.
+    extension_seconds: Mapped[int] = mapped_column(Integer, default=300)
+    min_bid: Mapped[int] = mapped_column(Integer)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # scheduled, active, finished or cancelled.
+    status: Mapped[str] = mapped_column(String(16), default="scheduled", index=True)
+    current_round: Mapped[int] = mapped_column(Integer, default=0)
+    # The last round whose winners were picked: claimed before picking, so it happens once.
+    awarded_round: Mapped[int] = mapped_column(Integer, default=0)
+    round_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    gifts_left: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GiftReleaseBid(Base):
+    """One person's bid in a release; raised in place, so each person holds one at a time."""
+
+    __tablename__ = "gift_release_bids"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    release_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("gift_releases.id", ondelete="CASCADE"), index=True
+    )
+    bidder_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    amount: Mapped[int] = mapped_column(Integer)
+    # active, won or refunded.
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Ties go to whoever reached the amount first, so raising moves you behind earlier equals.
+    raised_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    won_round: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    gift_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gifts.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class GiftAuctionBid(Base):
     __tablename__ = "gift_auction_bids"
 

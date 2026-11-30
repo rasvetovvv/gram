@@ -259,3 +259,27 @@
   .table > div { padding: 0 16px; }
   .section { padding: 16px; }
 }
+
+/* Round releases: a gold hero, a note under the title, ranks in the bid list. */
+.releaseHero {
+  background:
+    radial-gradient(circle at 50% 34%, rgba(110, 80, 10, 0.55), transparent 55%),
+    linear-gradient(160deg, #d6aa3f, #a8771c 45%, #f2c75a);
+}
+.releaseNote {
+  max-width: 44ch;
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 21px;
+  color: rgba(255, 255, 255, 0.92);
+}
+.rank {
+  width: 22px;
+  flex: none;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #8a8a93;
+}
+.soon { background: #c98a1b; }
+.round { background: #3a7bd5; }

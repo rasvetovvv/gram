@@ -43,6 +43,8 @@ import type {
   GiftPurchaseResult,
   GiftResalePage,
   GiftAuction,
+  GiftRelease,
+  GiftReleaseCreateInput,
   ForbesOut,
   GiftCraftResult,
   ProfileViewer,
@@ -1149,6 +1151,20 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ price_stars: priceStars })
     }),
+  /** Upcoming and running round releases. */
+  giftReleases: () => request<GiftRelease[]>("/api/gifts/releases"),
+  giftRelease: (id: string) => request<GiftRelease>(`/api/gifts/releases/${encodeURIComponent(id)}`),
+  /** Place or raise your bid; a raise pays only the difference. */
+  bidGiftRelease: (id: string, amount: number) =>
+    request<GiftRelease>(`/api/gifts/releases/${encodeURIComponent(id)}/bids`, {
+      method: "POST",
+      body: JSON.stringify({ amount })
+    }),
+  adminGiftReleases: () => request<GiftRelease[]>("/api/admin/gift-releases"),
+  adminCreateGiftRelease: (input: GiftReleaseCreateInput) =>
+    request<GiftRelease>("/api/admin/gift-releases", { method: "POST", body: JSON.stringify(input) }),
+  adminCancelGiftRelease: (id: string) =>
+    request<GiftRelease>(`/api/admin/gift-releases/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   /** Running lots, ending soonest first — the «Аукционы» tab. */
   giftAuctions: () => request<GiftAuction[]>("/api/gifts/auctions"),
   giftAuction: (id: string) => request<GiftAuction>(`/api/gifts/auctions/${encodeURIComponent(id)}`),

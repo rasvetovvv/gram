@@ -18,6 +18,7 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import { compactNumber } from "@/lib/utils";
 import { AdminDesignsPanel } from "./admin-designs";
+import { AdminReleasesPanel } from "./admin-releases";
 import { AdminBroadcastPanel, AdminFinancePanel } from "./admin-finance";
 import { AdminUsersPanel } from "./admin-users";
 import {
@@ -162,6 +163,10 @@ export function AdminView() {
             <Gift size={16} />
             Gifts
           </Tabs.Trigger>
+          <Tabs.Trigger value="releases" className={TAB}>
+            <Gift size={16} />
+            Auctions
+          </Tabs.Trigger>
           <Tabs.Trigger value="audit" className={TAB}>
             <AlertTriangle size={16} />
             Audit log
@@ -189,6 +194,9 @@ export function AdminView() {
         </Tabs.Content>
         <Tabs.Content value="designs" className="panel-enter outline-none">
           <AdminDesignsPanel />
+        </Tabs.Content>
+        <Tabs.Content value="releases" className="panel-enter outline-none">
+          <AdminReleasesPanel />
         </Tabs.Content>
         <Tabs.Content value="audit" className="panel-enter outline-none">
           <AdminAuditPanel />

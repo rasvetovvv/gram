@@ -2429,6 +2429,56 @@ class GiftAuctionOut(ApiModel):
     bids: list[GiftAuctionBidOut] = Field(default_factory=list)
 
 
+class GiftReleaseCreate(BaseModel):
+    """Staff open a round release of one catalogue design."""
+
+    model_slug: Annotated[str, Field(min_length=1, max_length=80)]
+    title: Annotated[str | None, Field(max_length=100)] = None
+    description: Annotated[str, Field(max_length=300)] = ""
+    total_gifts: Annotated[int, Field(ge=1, le=10_000)]
+    rounds: Annotated[int, Field(ge=1, le=100)] = 1
+    round_minutes: Annotated[int, Field(ge=1, le=10_080)] = 1440
+    extension_seconds: Annotated[int, Field(ge=0, le=3600)] = 300
+    min_bid: Annotated[int, Field(ge=1, le=1_000_000)]
+    starts_at: datetime
+
+
+class GiftReleaseBidOut(ApiModel):
+    id: uuid.UUID
+    bidder: UserCompact
+    amount: int
+    status: Literal["active", "won", "refunded"]
+    won_round: int | None = None
+    raised_at: datetime
+
+
+class GiftReleaseOut(ApiModel):
+    """A round release as its page and the «Аукционы» tab show it."""
+
+    id: uuid.UUID
+    design: GiftModelOut
+    title: str
+    description: str
+    total_gifts: int
+    rounds: int
+    per_round: int
+    round_minutes: int
+    extension_seconds: int
+    min_bid: int
+    starts_at: datetime
+    status: Literal["scheduled", "active", "finished", "cancelled"]
+    current_round: int
+    round_ends_at: datetime | None
+    gifts_left: int
+    # The amount that currently makes the winning places, if they are full.
+    cutoff: int | None = None
+    my_bid: int | None = None
+    my_rank: int | None = None
+    my_won: int = 0
+    bids_count: int = 0
+    bids: list[GiftReleaseBidOut] = Field(default_factory=list)
+
+
 class GiftMarketBuy(BaseModel):
     expected_price_stars: Annotated[int | None, Field(ge=1, le=1_000_000)] = None
 

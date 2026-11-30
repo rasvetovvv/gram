@@ -25,6 +25,7 @@ from app.models import (
     GiftCollectible,
     GiftModel,
     GiftOffer,
+    GiftRelease,
     LegalReport,
     Message,
     PendingRegistration,
@@ -2213,6 +2214,84 @@ async def test_profile_accepts_the_unixgram_frames(client: AsyncClient) -> None:
     ringed = await client.patch("/api/users/me", json={"avatar_ring": "laurel"})
     assert ringed.json()["avatar_ring"] == "laurel"
     assert (await client.patch("/api/users/me", json={"card_frame": "lava"})).status_code == 422
+
+
+async def test_round_release_places_carry_over_and_refunds(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """
+    A round release: 2 gifts over 2 rounds, 1 per round. The best bid wins each round, a bid
+    that misses carries over, and whoever never wins gets every star back at the end.
+    """
+    await _auction_lots(client, db_session)  # bidder_one and bidder_two, 1000 ★ each
+    await register_partner(client, "bidder_three")
+    three = (await db_session.scalars(select(User).where(User.username == "bidder_three"))).one()
+    wallet = await db_session.get(StarWallet, three.id) or StarWallet(user_id=three.id)
+    wallet.balance = 1000
+    db_session.add(wallet)
+    await db_session.execute(update(User).where(User.username == "leon").values(is_admin=True))
+    await db_session.commit()
+
+    await login_demo(client)
+    design = (await client.get("/api/gifts/catalog")).json()[0]["slug"]
+    created = await client.post(
+        "/api/admin/gift-releases",
+        json={
+            "model_slug": design,
+            "title": "Золотой выпуск",
+            "total_gifts": 2,
+            "rounds": 2,
+            "round_minutes": 60,
+            "min_bid": 100,
+            "starts_at": (utcnow() + timedelta(hours=1)).isoformat(),
+        },
+    )
+    assert created.status_code == 201, created.text
+    release = created.json()
+    path = f"/api/gifts/releases/{release['id']}"
+    assert (release["status"], release["per_round"]) == ("scheduled", 1)
+
+    async def bid(name: str, amount: int) -> dict:
+        await login_as(client, name)
+        placed = await client.post(f"{path}/bids", json={"amount": amount})
+        assert placed.status_code == 200, placed.text
+        return placed.json()
+
+    # Early bids before the start; a raise pays only the difference.
+    assert (await bid("bidder_one", 300))["my_rank"] == 1
+    await bid("bidder_two", 200)
+    await bid("bidder_three", 150)
+    raised = await bid("bidder_three", 250)
+    assert raised["my_bid"] == 250
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == 750
+    lower = await client.post(f"{path}/bids", json={"amount": 200})
+    assert lower.status_code == 409
+
+    # Round 1 ends: the best bid wins; the others carry over.
+    stored = await db_session.get(GiftRelease, uuid.UUID(release["id"]))
+    assert stored is not None
+    stored.starts_at = utcnow() - timedelta(minutes=61)
+    await db_session.commit()
+    after_one = (await client.get(path)).json()
+    assert after_one["current_round"] == 2
+    assert after_one["gifts_left"] == 1
+    statuses = {item["bidder"]["username"]: item["status"] for item in after_one["bids"]}
+    assert statuses == {"bidder_one": "won", "bidder_three": "active", "bidder_two": "active"}
+
+    # Round 2 ends: the next best wins, the last is returned in full.
+    await db_session.refresh(stored)
+    stored.round_ends_at = utcnow() - timedelta(seconds=1)
+    await db_session.commit()
+    done = (await client.get(path)).json()
+    assert done["status"] == "finished"
+    assert done["gifts_left"] == 0
+    await login_as(client, "bidder_two")
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == 1000
+    await login_as(client, "bidder_three")
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == 750
+    mine = (await client.get("/api/gifts")).json()
+    assert any(gift["slug"].startswith(f"{design}-") for gift in mine)
+    assert (await client.post(f"{path}/bids", json={"amount": 999})).status_code == 409
 
 
 async def test_gift_resale_filters_and_sorts_before_paging(
