@@ -39,7 +39,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import String, and_, delete, func, or_, select, update
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -1374,6 +1375,8 @@ async def render_profile(
             or ([details.featured_community_slug] if details and details.featured_community_slug else [])
         ),
         role_title=details.role_title if details else None,
+        profile_links=list((details.profile_links if details else None) or []),
+        extra_tags=list((details.extra_tags if details else None) or []),
         streak_days=details.streak_days if details else 0,
         # An account from before these counters existed has at least its current run behind it.
         streak_best=max(details.streak_best or 0, details.streak_days or 0) if details else 0,
@@ -3550,8 +3553,23 @@ async def update_current_profile(  # noqa: C901, PLR0912, PLR0915
         "featured_community_slugs",
         "role_title",
         "streak_days",
+        "profile_links",
+        "extra_tags",
     }
     detail_fields = {field: fields.pop(field) for field in detail_field_names if field in fields}
+    links = detail_fields.get("profile_links")
+    if links and len(links) > FREE_PROFILE_LINKS:
+        await _require_premium(
+            session,
+            me,
+            f"Больше {FREE_PROFILE_LINKS} ссылок в профиле — возможность GRAM Premium "
+            f"(с ним до {PREMIUM_PROFILE_LINKS})",
+        )
+    if "extra_tags" in detail_fields and detail_fields["extra_tags"] is not None:
+        # Lower-case and without the # or @ people type out of habit, each one once.
+        detail_fields["extra_tags"] = list(
+            dict.fromkeys(tag.strip().lstrip("#@").lower() for tag in detail_fields["extra_tags"])
+        )
     # Two of the remaining fields are Premium's, and both refusals name the price rather than the
     # rule: a long description, and a name colour. Keeping a colour already chosen is free — the
     # subscription pays for choosing, and a lapsed one does not strip a profile bare.
@@ -5271,6 +5289,20 @@ async def _drop_following(session: AsyncSession, follower: User, followed: User)
     followed.followers_count = max(0, followed.followers_count - 1)
 
 
+@app.get("/api/users/me/blocked", response_model=list[UserCompact], tags=["social graph"])
+async def read_my_blocked(session: SessionDep, me: CurrentUser) -> list[UserCompact]:
+    """Everyone I have blocked, newest first — the «Чёрный список» in privacy settings."""
+    rows = (
+        await session.scalars(
+            select(User)
+            .join(UserBlock, UserBlock.blocked_id == User.id)
+            .where(UserBlock.blocker_id == me.id)
+            .order_by(UserBlock.created_at.desc())
+        )
+    ).all()
+    return [compact_user(user) for user in rows]
+
+
 @app.post("/api/users/{username}/block", response_model=DetailResponse, tags=["social graph"])
 async def block_user(username: str, session: SessionDep, me: CurrentUser) -> DetailResponse:
     """
@@ -5537,14 +5569,21 @@ async def search_everything(
     if not needle:
         return SearchResults(query=q)
     pattern = f"%{needle}%"
+    # Extra tags live in a JSON list, written with non-ASCII letters escaped, so a Cyrillic tag is
+    # looked for in that spelling too; "!" escapes so the backslashes stay literal on Postgres.
+    escaped = json.dumps(needle)[1:-1]
+    tags_text = func.lower(sql_cast(UserProfileDetails.extra_tags, String))
     users = (
         await session.scalars(
             select(User)
+            .outerjoin(UserProfileDetails, UserProfileDetails.user_id == User.id)
             .where(
                 or_(
                     func.lower(User.username).like(pattern),
                     func.lower(User.display_name).like(pattern),
                     func.lower(User.bio).like(pattern),
+                    tags_text.like(pattern, escape="!"),
+                    tags_text.like(f"%{escaped}%", escape="!"),
                 )
             )
             .order_by(User.is_verified.desc(), User.followers_count.desc())
@@ -7454,7 +7493,7 @@ async def open_saved_chat(session: SessionDep, me: CurrentUser) -> ChatSummary:
 async def create_group_chat(
     payload: GroupCreate, session: SessionDep, me: CurrentUser
 ) -> ChatSummary:
-    members = await _resolve_members(session, payload.members, exclude={me.id})
+    members = await _resolve_members(session, payload.members, exclude={me.id}, inviter=me)
     if not members:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Добавьте хотя бы одного участника"
@@ -7638,9 +7677,18 @@ async def join_group_by_invite(
 
 
 async def _resolve_members(
-    session: AsyncSession, usernames: list[str], *, exclude: set[uuid.UUID]
+    session: AsyncSession,
+    usernames: list[str],
+    *,
+    exclude: set[uuid.UUID],
+    inviter: User | None = None,
 ) -> list[User]:
-    """Turn a list of handles into users, refusing the whole call on the first bad one."""
+    """
+    Turn a list of handles into users, refusing the whole call on the first bad one.
+
+    With an `inviter`, each person's own rule about being put into group chats is honoured:
+    everyone, only people they follow, or nobody.
+    """
     resolved: list[User] = []
     seen: set[uuid.UUID] = set(exclude)
     for username in usernames:
@@ -7651,9 +7699,30 @@ async def _resolve_members(
             )
         if user.id in seen:
             continue
+        if inviter is not None and not await _may_add_to_group(session, user, inviter):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"@{user.username} не принимает приглашения в беседы",
+            )
         seen.add(user.id)
         resolved.append(user)
     return resolved
+
+
+async def _may_add_to_group(session: AsyncSession, user: User, inviter: User) -> bool:
+    settings = await session.get(UserSettings, user.id)
+    rule = settings.who_can_add_to_groups if settings else "everyone"
+    if rule == "nobody":
+        return False
+    if rule == "following":
+        return bool(
+            await session.scalar(
+                select(Follow.id).where(
+                    Follow.follower_id == user.id, Follow.following_id == inviter.id
+                )
+            )
+        )
+    return True
 
 
 @app.patch("/api/chats/{chat_id}", response_model=ChatSummary, tags=["chats"])
@@ -7711,7 +7780,7 @@ async def add_group_members(
             )
         ).all()
     )
-    added = await _resolve_members(session, payload.members, exclude=existing)
+    added = await _resolve_members(session, payload.members, exclude=existing, inviter=me)
     if not added:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Эти пользователи уже в группе"
@@ -11472,6 +11541,9 @@ PREMIUM_UPLOAD_FACTOR = 4
 # Posts a free account may publish in ten minutes; Premium has no pause.
 FREE_POSTS_PER_WINDOW = 10
 POST_WINDOW_MINUTES = 10
+# Links on a profile.
+FREE_PROFILE_LINKS = 6
+PREMIUM_PROFILE_LINKS = 12
 # Channels shown on a profile.
 FREE_PROFILE_CHANNELS = 3
 PREMIUM_PROFILE_CHANNELS = 6
@@ -11540,6 +11612,7 @@ PREMIUM_LIMITS: tuple[tuple[str, str, int, int], ...] = (
     ("post-length", "Длина поста", FREE_POST_LENGTH, PREMIUM_POST_LENGTH),
     ("post-photos", "Фото в посте", FREE_POST_IMAGES, PREMIUM_POST_IMAGES),
     ("bio-length", "Описание профиля", FREE_BIO_LENGTH, PREMIUM_BIO_LENGTH),
+    ("profile-links", "Ссылки в профиле", FREE_PROFILE_LINKS, PREMIUM_PROFILE_LINKS),
     ("profile-channels", "Каналы в профиле", FREE_PROFILE_CHANNELS, PREMIUM_PROFILE_CHANNELS),
     ("special-marks", "Особые галочки", FREE_BADGE_SLOTS, PREMIUM_BADGE_SLOTS),
     ("cover-gifts", "Витрины в шапке", 1, COVER_SLOT_COUNT),

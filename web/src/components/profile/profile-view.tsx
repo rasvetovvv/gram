@@ -1,5 +1,6 @@
 "use client";
 
+import { linkService } from "@/lib/profile-links";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -990,6 +991,7 @@ function layoutAttribute(slug: string) {
 
 function InfoRow({
   tile,
+  color,
   icon: Icon,
   value,
   label,
@@ -997,6 +999,8 @@ function InfoRow({
   wrap = false
 }: {
   tile: keyof typeof INFO_TILES;
+  /** A tile in a service's own colour (a profile link), in place of the row kind's. */
+  color?: string;
   icon: typeof MapPin;
   value: React.ReactNode;
   label: string;
@@ -1009,7 +1013,14 @@ function InfoRow({
     <>
       <span
         className="info-tile grid size-[34px] flex-none place-items-center rounded-[10px] text-white"
-        style={{ "--tile": INFO_TILES[tile], "--tile-solid": INFO_SOLID[tile] } as CSSProperties}
+        style={
+          (color
+            ? {
+                "--tile": `linear-gradient(160deg, color-mix(in srgb, ${color} 72%, white), color-mix(in srgb, ${color} 88%, black))`,
+                "--tile-solid": color
+              }
+            : { "--tile": INFO_TILES[tile], "--tile-solid": INFO_SOLID[tile] }) as CSSProperties
+        }
         aria-hidden
       >
         <Icon size={18} weight="fill" />
@@ -1076,6 +1087,29 @@ function ProfileMeta({ profile }: { profile: User }) {
       {birthday ? <InfoRow tile="birthday" icon={GiftIcon} value={birthday} label="Birthday" /> : null}
       {profile.github_url ? <InfoRow tile="github" icon={Code2} value={socialHandle(profile.github_url)} label="GitHub" href={profile.github_url} /> : null}
       {profile.telegram_url ? <InfoRow tile="telegram" icon={Send} value={socialHandle(profile.telegram_url)} label="Telegram" href={profile.telegram_url} /> : null}
+      {(profile.profile_links ?? []).map((link, index) => {
+        const service = linkService(link.url);
+        return (
+          <InfoRow
+            key={`${index}-${link.url}`}
+            tile="website"
+            color={service.tile}
+            icon={service.icon}
+            value={link.title || (service.name === "Website" ? service.host : socialHandle(link.url))}
+            label={service.name === "Website" ? service.host : service.name}
+            href={link.url}
+          />
+        );
+      })}
+      {profile.extra_tags?.length ? (
+        <div className="profile-extra-tags" aria-label="Tags">
+          {profile.extra_tags.map((tag) => (
+            <Link key={tag} href={`/discover?q=${encodeURIComponent(tag)}`} className="profile-tag-chip">
+              #{tag}
+            </Link>
+          ))}
+        </div>
+      ) : null}
       <InfoRow
         tile="joined"
         icon={Clock}

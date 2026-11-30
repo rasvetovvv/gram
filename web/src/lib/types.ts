@@ -121,6 +121,10 @@ export type User = {
   /** Special check-marks after the name, in the owner's order. */
   name_marks?: string[];
   streak_days?: number;
+  /** Links on the profile in the owner's order; the icon comes from the address. */
+  profile_links?: { url: string; title: string }[];
+  /** Extra words to be found by, shown as #chips. */
+  extra_tags?: string[];
   /** The longest run, every day with a visit, and whether today's visit already counts. */
   streak_best?: number;
   streak_total?: number;
@@ -749,6 +753,8 @@ export type AccountSettings = {
   ghost_read?: boolean;
   /** Premium: watch stories without appearing among their viewers. */
   ghost_stories?: boolean;
+  /** Who may put me into a group chat. */
+  who_can_add_to_groups?: "everyone" | "following" | "nobody";
   status_emoji: string | null;
   status_text: string | null;
   notify_likes: boolean;
@@ -823,6 +829,8 @@ export type ProfileUpdateInput = {
   profile_song_url?: string | null;
   featured_community_slug?: string | null;
   /** Up to three of the owner's own communities, in the order they chose. */
+  profile_links?: { url: string; title: string }[];
+  extra_tags?: string[];
   featured_community_slugs?: string[];
   role_title?: string | null;
   profile_color?: string | null;

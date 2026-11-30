@@ -7078,3 +7078,101 @@ button.wallet-row:disabled { opacity: 0.5; }
    off the screen and let the whole profile scroll sideways. */
 .profile-details { overflow-x: clip; }
 
+/* Profile links and extra tags: the editor rows in «Аккаунт», the #chips on the profile. */
+.profile-link-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1.4fr) minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 8px;
+}
+.profile-link-row__icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.profile-link-row__remove {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  color: var(--muted);
+  transition: background 160ms ease, color 160ms ease;
+}
+.profile-link-row__remove:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+.profile-link-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  border-radius: var(--control-radius);
+  border: 1px dashed var(--line);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.9rem;
+  transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+}
+.profile-link-add:hover {
+  border-color: color-mix(in srgb, var(--theme-from, var(--primary)) 60%, transparent);
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.03);
+}
+@media (max-width: 520px) {
+  .profile-link-row {
+    grid-template-columns: 34px minmax(0, 1fr) 32px;
+  }
+  .profile-link-row > input:nth-of-type(2) {
+    grid-column: 2;
+  }
+}
+.profile-tags-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: var(--control-radius);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.profile-tags-field:focus-within {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-from, var(--primary)) 70%, transparent);
+}
+.profile-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--theme-from, var(--primary)) 16%, transparent);
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: background 160ms ease;
+}
+.profile-tag-chip button {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.profile-tag-chip button:hover {
+  color: var(--ink);
+}
+a.profile-tag-chip:hover {
+  background: color-mix(in srgb, var(--theme-from, var(--primary)) 26%, transparent);
+}
+.profile-extra-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px 4px;
+}

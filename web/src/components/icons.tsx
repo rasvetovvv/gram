@@ -90,6 +90,15 @@ import {
   Moon as PhMoon,
   NotePencil,
   Palette as PhPalette,
+  GithubLogo as PhGithubLogo,
+  YoutubeLogo as PhYoutubeLogo,
+  InstagramLogo as PhInstagramLogo,
+  DiscordLogo as PhDiscordLogo,
+  TwitchLogo as PhTwitchLogo,
+  SpotifyLogo as PhSpotifyLogo,
+  TiktokLogo as PhTiktokLogo,
+  XLogo as PhXLogo,
+  TelegramLogo as PhTelegramLogo,
   PaperPlaneTilt,
   Paperclip as PhPaperclip,
   Pause as PhPause,
@@ -297,6 +306,15 @@ export const Moon = icon(PhMoon, "Moon");
 export const MoreHorizontal = icon(DotsThree, "MoreHorizontal");
 export const NotebookPen = icon(NotePencil, "NotebookPen");
 export const Palette = icon(PhPalette, "Palette");
+export const GithubLogo = icon(PhGithubLogo, "GithubLogo");
+export const YoutubeLogo = icon(PhYoutubeLogo, "YoutubeLogo");
+export const InstagramLogo = icon(PhInstagramLogo, "InstagramLogo");
+export const DiscordLogo = icon(PhDiscordLogo, "DiscordLogo");
+export const TwitchLogo = icon(PhTwitchLogo, "TwitchLogo");
+export const SpotifyLogo = icon(PhSpotifyLogo, "SpotifyLogo");
+export const TiktokLogo = icon(PhTiktokLogo, "TiktokLogo");
+export const XLogo = icon(PhXLogo, "XLogo");
+export const TelegramLogo = icon(PhTelegramLogo, "TelegramLogo");
 export const Paperclip = icon(PhPaperclip, "Paperclip");
 export const Pause = icon(PhPause, "Pause");
 export const PenLine = icon(PencilLine, "PenLine");

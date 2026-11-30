@@ -439,6 +439,8 @@ export const api = {
     request<{ detail: string }>(`/api/users/${userPath(username)}/block`, { method: "POST" }),
   unblockUser: (username: string) =>
     request<{ detail: string }>(`/api/users/${userPath(username)}/block`, { method: "DELETE" }),
+  /** Everyone I have blocked, newest first. */
+  myBlocked: () => request<User[]>("/api/users/me/blocked"),
   followers: (username: string) =>
     request<User[]>(`/api/users/${userPath(username)}/followers`),
   following: (username: string) =>

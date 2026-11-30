@@ -880,6 +880,22 @@ const RU: Record<string, string> = {
   "Received gifts, offers and transfers.": "Полученные подарки, предложения и передачи.",
   "Stars and subscriptions": "Звёзды и подписки",
   "Transfers and paid subscriptions.": "Переводы и платные подписки.",
+  "Links": "Ссылки",
+  "The icon is picked from the address — Telegram, GitHub, YouTube and others.": "Иконка подбирается по адресу — Telegram, GitHub, YouTube и другие.",
+  "Caption": "Подпись",
+  "Add link": "Добавить ссылку",
+  "Up to 12 links with": "До 12 ссылок с",
+  "Extra tags": "Доп. теги",
+  "Words people can find you by. Shown on your profile as #tags.": "Слова, по которым вас найдут. В профиле видны как #теги.",
+  "anime, code, music": "аниме, код, музыка",
+  "Who can add me to group chats": "Кто может добавлять меня в беседы",
+  "Anyone can add you to a group chat.": "Любой может добавить вас в беседу.",
+  "Others are told you don't accept invitations.": "Остальные увидят, что вы не принимаете приглашения.",
+  "Nobody can add you to a group chat.": "Никто не сможет добавить вас в беседу.",
+  "Block list": "Чёрный список",
+  "Couldn't load the list.": "Не удалось загрузить список.",
+  "You haven't blocked anyone. Blocked people can't message you, follow you or see your posts.": "Вы никого не заблокировали. Заблокированные не могут писать вам, подписываться и видеть ваши записи.",
+  "Unblock": "Разблокировать",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

@@ -2880,6 +2880,47 @@ async def test_a_premium_viewer_can_watch_stories_unseen(client: AsyncClient) ->
     assert all(row["user"]["username"] != "watcher2" for row in viewers)
 
 
+async def test_profile_links_tags_group_rule_and_blocked_list(client: AsyncClient) -> None:
+    """The settings unixgram has: links (6 / 12), extra tags, who may add me, my block list."""
+    await register_partner(client, "linker")
+    await login_as(client, "linker")
+    links = [{"url": f"site{n}.example", "title": f"Сайт {n}"} for n in range(7)]
+    refused = await client.patch("/api/users/me", json={"profile_links": links})
+    assert refused.status_code == 402, refused.text
+    saved = await client.patch(
+        "/api/users/me",
+        json={"profile_links": links[:6], "extra_tags": ["#Аниме", "code", "code"]},
+    )
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["profile_links"][0]["url"] == "https://site0.example"
+    assert body["extra_tags"] == ["аниме", "code"]
+    # People are found by their extra tags, Cyrillic ones included.
+    for query in ("аниме", "#code"):
+        found = (await client.get("/api/search", params={"q": query})).json()
+        assert "linker" in [person["username"] for person in found["people"]], query
+    bad = await client.patch(
+        "/api/users/me", json={"profile_links": [{"url": "javascript:alert(1)"}]}
+    )
+    assert bad.status_code == 422
+
+    # Nobody may put me into a group; then only people I follow may.
+    closed = await client.patch("/api/users/me/settings", json={"who_can_add_to_groups": "nobody"})
+    assert closed.json()["who_can_add_to_groups"] == "nobody"
+    await client.post("/api/auth/logout")
+    await login_demo(client)
+    refused_group = await client.post(
+        "/api/chats/groups", json={"title": "Без спроса", "members": ["linker"]}
+    )
+    assert refused_group.status_code == 403
+    assert "linker" in refused_group.json()["detail"]
+
+    # My block list names whom I blocked.
+    assert (await client.post("/api/users/linker/block")).status_code == 200
+    blocked = (await client.get("/api/users/me/blocked")).json()
+    assert [user["username"] for user in blocked] == ["linker"]
+
+
 async def register_partner(client: AsyncClient, username: str) -> None:
     """Seeded demo users have no password, so a second real account has to be registered."""
     created = await client.post(

@@ -244,6 +244,8 @@ class UserSettings(Base):
     comment_access: Mapped[str] = mapped_column(String(16), default="everyone")
     # Whether visitors see the birthday on the profile; the owner always does.
     show_birthday: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Who may put me into a group chat: everyone, only people I follow, or nobody.
+    who_can_add_to_groups: Mapped[str] = mapped_column(String(16), default="everyone")
     # Premium: read without telling the other side, until I write back.
     ghost_read: Mapped[bool] = mapped_column(Boolean, default=False)
     # Premium: watch stories without appearing among their viewers.
@@ -275,6 +277,11 @@ class UserProfileDetails(Base):
     role_title: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Authored by the profile owner and shown to every visitor, not a viewer-private memo.
     profile_note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # Links on the profile, in the owner's order: [{"url": ..., "title": ...}]. The icon is chosen
+    # by the reader from the address, so nothing about it is stored.
+    profile_links: Mapped[list[dict[str, str]] | None] = mapped_column(JSON, nullable=True)
+    # Extra tags the owner adds to be found by: lower-case words, shown as #chips on the profile.
+    extra_tags: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     streak_days: Mapped[int] = mapped_column(Integer, default=0)
     # The longest run so far and every day with a visit, for the streak card's record and
     # day-count rows. Both only ever grow.

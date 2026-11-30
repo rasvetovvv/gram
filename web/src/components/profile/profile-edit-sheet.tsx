@@ -38,6 +38,7 @@ import { AmbientEffect, CursorTrail, PROFILE_EFFECTS, PROFILE_TRAILS } from "./p
 import { AVATAR_RINGS, CARD_FRAMES, CARD_PATTERNS, LEVEL_COLORS, NAME_PLATES, PROFILE_ICON_STYLES, PROFILE_LAYOUTS, PROFILE_TINTS, levelColor } from "@/lib/profile-looks";
 import { NAME_MARKS, NAME_MARKS_FREE, NAME_MARKS_PREMIUM, knownNameMarks } from "@/lib/name-marks";
 import { NameMark, NameMarks } from "../name-marks";
+import { LinksEditor, TagsEditor } from "./profile-links-editor";
 import { Gift as GiftGlyph, Globe, MapPin } from "@/components/icons";
 import { profileTheme } from "@/lib/profile-color";
 
@@ -69,6 +70,13 @@ const schema = z.object({
   location: z.string().trim().max(80, "No more than 80 characters"),
   role_title: z.string().trim().max(100, "No more than 100 characters"),
   interests: z.string().max(240, "That list is too long"),
+  profile_links: z.array(
+    z.object({
+      url: z.string().trim().max(500, "That link is too long"),
+      title: z.string().trim().max(40, "No more than 40 characters"),
+    }),
+  ),
+  extra_tags: z.array(z.string()),
   profile_color: z.string(),
   name_font: z.string(),
   name_effect: z.string(),
@@ -228,6 +236,8 @@ export function ProfileEditSheet({
       location: "",
       role_title: "",
       interests: "",
+      profile_links: [],
+      extra_tags: [],
       profile_color: "default",
       name_font: "default",
       name_effect: "none",
@@ -284,6 +294,11 @@ export function ProfileEditSheet({
       location: profile.location ?? "",
       role_title: profile.role_title ?? "",
       interests: (profile.interests ?? []).join(", "),
+      profile_links: (profile.profile_links ?? []).map((link) => ({
+        url: link.url,
+        title: link.title ?? "",
+      })),
+      extra_tags: profile.extra_tags ?? [],
       profile_color: profile.profile_color ?? "default",
       name_font: profile.name_font ?? "default",
       name_effect: profile.name_effect ?? "none",
@@ -343,6 +358,9 @@ export function ProfileEditSheet({
           .map((item) => item.trim())
           .filter(Boolean)
           .slice(0, 12),
+        // Empty rows are a half-typed draft, not a link.
+        profile_links: values.profile_links.filter((link) => link.url.trim()),
+        extra_tags: values.extra_tags,
         website_url: values.website_url || null,
         birthday: values.birthday || null,
         github_url: values.github_url || null,
@@ -411,6 +429,8 @@ export function ProfileEditSheet({
   const pattern = useWatch({ control: form.control, name: "card_pattern" });
   const plate = useWatch({ control: form.control, name: "name_plate" });
   const marks = useWatch({ control: form.control, name: "name_marks" });
+  const links = useWatch({ control: form.control, name: "profile_links" });
+  const tags = useWatch({ control: form.control, name: "extra_tags" });
   const previewName = useWatch({ control: form.control, name: "display_name" });
   // What Premium unlocks on this sheet: a name colour, and twice the description.
   const premium = Boolean(me.data?.is_premium);
@@ -617,6 +637,17 @@ export function ProfileEditSheet({
                         {...form.register("interests")}
                       />
                     </Field>
+                    <TagsEditor
+                      value={tags ?? []}
+                      onChange={(next) => form.setValue("extra_tags", next, { shouldDirty: true })}
+                    />
+                    <LinksEditor
+                      value={links ?? []}
+                      premium={premium}
+                      onChange={(next) =>
+                        form.setValue("profile_links", next, { shouldDirty: true })
+                      }
+                    />
                     <Field label="Birthday" hint="Shown on your profile">
                       <input
                         className="field px-4"

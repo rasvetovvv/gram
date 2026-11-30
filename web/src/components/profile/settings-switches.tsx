@@ -1,12 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Crown, Eye, Lock, Smile } from "@/components/icons";
+import { Crown, Eye, Globe, Lock, Smile } from "@/components/icons";
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { AccountSettings, Audience, MessagePrivacy } from "@/lib/types";
-import { useLocale } from "@/lib/i18n";
+import { LOCALES, useLocale } from "@/lib/i18n";
+import { UserAvatar } from "../user-avatar";
 import { useToast } from "../ui/toast";
 
 /**
@@ -196,6 +197,21 @@ export function PrivacySettings() {
               }
             ]}
           />
+          <Choice<"everyone" | "following" | "nobody">
+            label="Who can add me to group chats"
+            value={settings.who_can_add_to_groups ?? "everyone"}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ who_can_add_to_groups: next })}
+            options={[
+              { value: "everyone", title: "Everyone", hint: "Anyone can add you to a group chat." },
+              {
+                value: "following",
+                title: "Only people I follow",
+                hint: "Others are told you don't accept invitations."
+              },
+              { value: "nobody", title: "Nobody", hint: "Nobody can add you to a group chat." }
+            ]}
+          />
           <Toggle
             label="Accept usernames"
             hint="Off — nobody can transfer a username to you. It doesn't stop people from buying a username you've listed."
@@ -261,11 +277,102 @@ export function PrivacySettings() {
             onChange={(next) => update.mutate({ comment_access: next })}
             options={audience("comment on your posts")}
           />
+          <LanguageChoice />
+          <BlockedList />
           <p className="m-0 flex items-start gap-2 rounded-[14px] bg-white/[0.04] p-3 text-[0.8rem] leading-5 text-[var(--muted)]">
             <Lock size={14} className="mt-0.5 flex-none" />
             {t("Notes about other people are visible only to you — this doesn't depend on settings.")}
           </p>
         </>
+      )}
+    </div>
+  );
+}
+
+/** «Язык»: the interface language, kept on this device. */
+function LanguageChoice() {
+  const { locale, setLocale, t } = useLocale();
+  return (
+    <div className="grid gap-1.5 rounded-[16px] bg-[var(--surface-raised)] p-3">
+      <span className="flex items-center gap-2 text-[0.95rem] font-bold">
+        <Globe size={16} className="text-[var(--muted)]" />
+        {t("Language")}
+      </span>
+      <div role="radiogroup" aria-label={t("Language")} className="grid grid-cols-2 gap-1.5">
+        {LOCALES.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={locale === option.value}
+            onClick={() => setLocale(option.value)}
+            className={`rounded-[12px] px-3 py-2 text-[0.9rem] font-semibold transition-colors ${
+              locale === option.value
+                ? "bg-[var(--primary)] text-white"
+                : "bg-white/[0.05] text-[var(--ink)] hover:bg-white/[0.09]"
+            }`}
+          >
+            {option.native}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** «Чёрный список»: whom I blocked, each with a way back. */
+function BlockedList() {
+  const { t } = useLocale();
+  const queryClient = useQueryClient();
+  const blocked = useQuery({ queryKey: ["my-blocked"], queryFn: api.myBlocked });
+  const unblock = useMutation({
+    mutationFn: (username: string) => api.unblockUser(username),
+    onSuccess: async (_, username) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["my-blocked"] }),
+        queryClient.invalidateQueries({ queryKey: ["profile", username] }),
+      ]);
+    }
+  });
+  const people = blocked.data ?? [];
+  return (
+    <div className="grid gap-1.5 rounded-[16px] bg-[var(--surface-raised)] p-3">
+      <span className="flex items-baseline justify-between gap-2">
+        <span className="text-[0.95rem] font-bold">{t("Block list")}</span>
+        {people.length ? (
+          <span className="text-[0.8rem] text-[var(--muted)]">{people.length}</span>
+        ) : null}
+      </span>
+      {blocked.isLoading ? (
+        <span className="block h-10 animate-pulse rounded-[12px] bg-white/[0.05]" />
+      ) : blocked.isError ? (
+        <span className="text-[0.8rem] text-[var(--danger)]">{t("Couldn't load the list.")}</span>
+      ) : people.length === 0 ? (
+        <span className="text-[0.8rem] leading-5 text-[var(--muted)]">
+          {t("You haven't blocked anyone. Blocked people can't message you, follow you or see your posts.")}
+        </span>
+      ) : (
+        <ul className="m-0 grid list-none gap-1 p-0">
+          {people.map((person) => (
+            <li key={person.id} className="flex items-center gap-3 rounded-[12px] px-1 py-1.5">
+              <Link href={`/u/${person.username}`} className="flex min-w-0 flex-1 items-center gap-3">
+                <UserAvatar src={person.avatar_url} name={person.display_name} size={36} />
+                <span className="min-w-0">
+                  <span className="block truncate text-[0.9rem] font-semibold">{person.display_name}</span>
+                  <span className="block truncate text-[0.78rem] text-[var(--muted)]">@{person.username}</span>
+                </span>
+              </Link>
+              <button
+                type="button"
+                className="flex-none rounded-full bg-white/[0.07] px-3 py-1.5 text-[0.8rem] font-semibold hover:bg-white/[0.12] disabled:opacity-50"
+                disabled={unblock.isPending && unblock.variables === person.username}
+                onClick={() => unblock.mutate(person.username)}
+              >
+                {t("Unblock")}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

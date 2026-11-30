@@ -277,6 +277,8 @@ class UserProfile(UserCompact):
     # first of them.
     featured_community_slugs: list[str] = Field(default_factory=list)
     role_title: str | None = None
+    profile_links: list[ProfileLink] = Field(default_factory=list)
+    extra_tags: list[str] = Field(default_factory=list)
     streak_days: int = 0
     # The record run, the number of days with a visit, and whether today already counts.
     streak_best: int = 0
@@ -342,6 +344,7 @@ class UserSettingsOut(ApiModel):
     show_birthday: bool = True
     ghost_read: bool = False
     ghost_stories: bool = False
+    who_can_add_to_groups: Literal["everyone", "following", "nobody"] = "everyone"
     status_emoji: str | None = None
     status_text: str | None = None
     notify_likes: bool = True
@@ -365,6 +368,7 @@ class UserSettingsUpdate(BaseModel):
     show_birthday: bool | None = None
     ghost_read: bool | None = None
     ghost_stories: bool | None = None
+    who_can_add_to_groups: Literal["everyone", "following", "nobody"] | None = None
     status_emoji: Annotated[str | None, Field(max_length=8)] = None
     status_text: Annotated[str | None, Field(max_length=40)] = None
     notify_likes: bool | None = None
@@ -439,6 +443,37 @@ class DetailResponse(BaseModel):
     detail: str
 
 
+class ProfileLink(BaseModel):
+    """One link on a profile. Only http(s): anything else in a link is an attack surface."""
+
+    url: Annotated[str, Field(min_length=4, max_length=500)]
+    title: Annotated[str, Field(max_length=40)] = ""
+
+    @field_validator("url")
+    @classmethod
+    def http_only(cls, value: str) -> str:
+        cleaned = value.strip()
+        scheme = urlsplit(cleaned).scheme.lower()
+        # `javascript:…`, `data:…` and the like: a scheme that is not a website.
+        foreign = scheme not in {"http", "https"} and "://" not in cleaned
+        if scheme and foreign and "." not in scheme:
+            raise ValueError("Ссылка должна вести на сайт: http:// или https://")
+        if "://" not in cleaned:
+            cleaned = f"https://{cleaned}"
+        parts = urlsplit(cleaned)
+        if parts.scheme not in {"http", "https"} or not parts.netloc:
+            raise ValueError("Ссылка должна вести на сайт: http:// или https://")
+        return cleaned
+
+
+# Typed the way people type them — «#Аниме», «@code» — and kept as plain lower-case words.
+ExtraTag = Annotated[
+    str,
+    BeforeValidator(lambda value: str(value).strip().lstrip("#@").lower()),
+    Field(min_length=1, max_length=24, pattern=r"^[a-zа-яё0-9_]+$"),
+]
+
+
 class ProfileUpdate(BaseModel):
     username: Username | None = None
     display_name: Annotated[str | None, Field(min_length=1, max_length=80)] = None
@@ -452,6 +487,9 @@ class ProfileUpdate(BaseModel):
     related_usernames: Annotated[list[str] | None, Field(max_length=MAX_OWNED_USERNAMES)] = None
     # Which of the owner's communities the profile shows; every slug has to be theirs.
     featured_community_slugs: Annotated[list[CommunitySlug] | None, Field(max_length=6)] = None
+    # Six links for everyone, twelve with Premium — the endpoint refuses the difference.
+    profile_links: Annotated[list[ProfileLink] | None, Field(max_length=12)] = None
+    extra_tags: Annotated[list[ExtraTag] | None, Field(max_length=10)] = None
     interests: Annotated[list[str] | None, Field(max_length=12)] = None
     onboarding_complete: bool | None = None
     website_url: Annotated[str | None, Field(max_length=500)] = None
