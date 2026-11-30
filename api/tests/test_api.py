@@ -651,6 +651,46 @@ async def test_channel_addresses_join_the_handle_market(client: AsyncClient) -> 
     assert "аккаунт" in named.json()["detail"]
 
 
+async def test_new_channel_slug_check_topic_and_avatar(client: AsyncClient) -> None:
+    """«Новый канал»: the address is checked while typed, then the channel gets its picture."""
+    await login_demo(client)
+
+    async def check(slug: str) -> dict:
+        answer = await client.get("/api/communities/slug-available", params={"slug": slug})
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    assert (await check("@Fresh_News"))["available"] is True
+    assert (await check("ab"))["available"] is False
+    assert (await check("9lives"))["available"] is False
+    assert (await check("leon"))["available"] is False  # my own username
+
+    created = await client.post(
+        "/api/communities",
+        json={"slug": "fresh_news", "title": "Свежие новости", "category": "Новости"},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["category"] == "Новости"
+    assert (await check("fresh_news"))["available"] is False
+
+    picture = BytesIO()
+    Image.new("RGB", (32, 32), "#3b9bff").save(picture, format="PNG")
+    uploaded = await client.post(
+        "/api/communities/fresh_news/avatar",
+        files={"file": ("a.png", picture.getvalue(), "image/png")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["avatar_url"].startswith("/media/community-avatars/")
+
+    await register_partner(client, "outsider")
+    await login_as(client, "outsider")
+    foreign = await client.post(
+        "/api/communities/fresh_news/avatar",
+        files={"file": ("a.png", picture.getvalue(), "image/png")},
+    )
+    assert foreign.status_code == 403
+
+
 async def test_username_offers_hold_stars_until_the_owner_answers(client: AsyncClient) -> None:
     """
     A bid is money, not a message.

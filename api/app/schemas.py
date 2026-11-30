@@ -1893,6 +1893,14 @@ class CommunityUpdate(BaseModel):
     cover_url: Annotated[str | None, Field(max_length=500)] = None
 
 
+class SlugAvailability(BaseModel):
+    """Whether a channel address can be taken, and if not, why — the «✓ свободна» line."""
+
+    slug: str
+    available: bool
+    reason: str | None = None
+
+
 class CommunityCreate(BaseModel):
     slug: CommunitySlug
     title: Annotated[str, Field(min_length=1, max_length=100)]

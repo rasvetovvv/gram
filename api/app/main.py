@@ -354,6 +354,7 @@ from app.schemas import (
     ReactionToggle,
     RegisterRequest,
     SearchResults,
+    SlugAvailability,
     StarLedgerOut,
     StarPackageOut,
     StarPayoutCreate,
@@ -12118,6 +12119,41 @@ async def promote_community(
     return await render_community(session, community, me)
 
 
+# A new channel's address: 3 to 32 characters, a letter first, then letters, digits and _.
+CHANNEL_SLUG_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,31}$")
+
+
+@app.get(
+    "/api/communities/slug-available", response_model=SlugAvailability, tags=["communities"]
+)
+async def check_channel_slug(
+    session: SessionDep,
+    me: CurrentUser,
+    slug: Annotated[str, Query(min_length=1, max_length=64)],
+) -> SlugAvailability:
+    """
+    Whether «Новый канал» may take this address, asked while the owner types.
+
+    The same rules the create call applies, so a green tick here is never refused there.
+    """
+    wanted = slug.strip().removeprefix("@").lower()
+    if not CHANNEL_SLUG_PATTERN.fullmatch(wanted):
+        return SlugAvailability(
+            slug=wanted,
+            available=False,
+            reason="Ссылка: 3–32 символа — латиница, цифры и _, первой идёт буква",
+        )
+    reason = await _handle_conflict(session, wanted, user_id=me.id)
+    if reason is None:
+        reserved = await session.scalar(
+            select(func.count()).select_from(User).where(func.lower(User.username) == wanted)
+        )
+        if reserved:
+            # My own username: a person and a channel never share one address.
+            reason = "Это имя пользователя уже занято"
+    return SlugAvailability(slug=wanted, available=reason is None, reason=reason)
+
+
 @app.post(
     "/api/communities",
     response_model=CommunityOut,
@@ -12127,9 +12163,13 @@ async def promote_community(
 async def create_community(
     payload: CommunityCreate, session: SessionDep, me: CurrentUser
 ) -> CommunityOut:
-    # A channel's address is a handle like any other, so it cannot already be an account, another
-    # channel or somebody else's collectible.
+    # A channel's address is a handle like any other, so it cannot already be an account (mine
+    # included), another channel or somebody else's collectible.
     await _refuse_taken_handle(session, payload.slug, user_id=me.id)
+    if payload.slug.lower() == me.username.lower():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Это имя пользователя уже занято"
+        )
     community = Community(
         slug=payload.slug,
         title=payload.title.strip(),
@@ -12392,6 +12432,29 @@ async def update_community(
             setattr(community, field, None)
         elif value is not None:
             setattr(community, field, value)
+    await session.commit()
+    await session.refresh(community)
+    return await render_community(session, community, me)
+
+
+@app.post("/api/communities/{slug}/avatar", response_model=CommunityOut, tags=["communities"])
+async def upload_community_avatar(
+    slug: str, session: SessionDep, me: CurrentUser, file: Annotated[UploadFile, File()]
+) -> CommunityOut:
+    """The channel's picture, uploaded by its owner — the camera circle in «Новый канал»."""
+    community = await _resolve_community(session, slug)
+    if community is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
+    if community.owner_id != me.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Настройки канала доступны владельцу"
+        )
+    kind = (file.content_type or "").lower()
+    community.avatar_url = (
+        await _store_video(file, "community-avatars", community.id)
+        if kind.startswith("video/")
+        else await _store_image(file, "community-avatars", community.id)
+    )
     await session.commit()
     await session.refresh(community)
     return await render_community(session, community, me)

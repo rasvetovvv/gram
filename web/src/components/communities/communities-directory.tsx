@@ -1,15 +1,10 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, LockKeyhole, Megaphone, Plus, Search, Users, X } from "@/components/icons";
+import { Check, Megaphone, Plus, Search, Users, X } from "@/components/icons";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useSearchParams } from "next/navigation";
 import { useDeferredValue, useMemo, useState } from "react";
-import { useForm } from "react-hook-form";
-import { z } from "zod";
 import { useLocale } from "@/lib/i18n";
 import { socialApi } from "@/lib/social-api";
 import type { Community } from "@/lib/social-types";
@@ -17,27 +12,8 @@ import { BottomSheet } from "../ui/bottom-sheet";
 import { useToast } from "../ui/toast";
 import { VerifiedMark } from "../verified-mark";
 import styles from "./communities.module.css";
+import { NewChannelDialog } from "./new-channel-dialog";
 
-const communitySchema = z
-  .object({
-    title: z.string().trim().min(3, "At least 3 characters").max(48, "No more than 48 characters"),
-    slug: z
-      .string()
-      .trim()
-      .min(3, "At least 3 characters")
-      .max(32, "No more than 32 characters")
-      .regex(/^[a-z][a-z0-9_-]+$/, "Start with a letter; then Latin letters, digits, _ or -"),
-    description: z.string().trim().min(10, "Tell us a little more about the community").max(400),
-    is_paid: z.boolean(),
-    monthly_price: z.number().int().min(0).max(10000)
-  })
-  .superRefine((value, context) => {
-    if (value.is_paid && value.monthly_price < 5) {
-      context.addIssue({ code: "custom", path: ["monthly_price"], message: "From 5 stars per month" });
-    }
-  });
-
-type CommunityForm = z.infer<typeof communitySchema>;
 
 export function communityTitle(community: Community) {
   return community.title || community.name;
@@ -58,7 +34,6 @@ function messageFrom(error: unknown) {
 }
 
 export function CommunitiesDirectory() {
-  const router = useRouter();
   const queryClient = useQueryClient();
   const params = useSearchParams();
   const [query, setQuery] = useState("");
@@ -72,27 +47,6 @@ export function CommunitiesDirectory() {
       joined ? socialApi.leaveCommunity(slug) : socialApi.joinCommunity(slug),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["communities"] });
-    }
-  });
-
-  const form = useForm<CommunityForm>({
-    resolver: zodResolver(communitySchema),
-    defaultValues: {
-      title: "",
-      slug: "",
-      description: "",
-      is_paid: false,
-      monthly_price: 25
-    }
-  });
-
-  const createCommunity = useMutation({
-    mutationFn: socialApi.createCommunity,
-    onSuccess: async (community) => {
-      await queryClient.invalidateQueries({ queryKey: ["communities"] });
-      setCreateOpen(false);
-      form.reset();
-      router.push(`/c/${community.slug}`);
     }
   });
 
@@ -282,84 +236,7 @@ export function CommunitiesDirectory() {
         </div>
       )}
       {membership.isError ? <p className={styles.pageError} role="alert">{messageFrom(membership.error)}</p> : null}
-      <BottomSheet
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        title="New community"
-        description="You can change the name, address and access rules later."
-        headerRight={
-          <Dialog.Close className={styles.iconButton} aria-label="Close"><X size={20} /></Dialog.Close>
-        }
-        footer={
-          <>
-            {createCommunity.isError ? <div className="pb-2"><p className={styles.formError} role="alert">{messageFrom(createCommunity.error)}</p></div> : null}
-            {/* The submit control is pinned to the sheet footer, so it reaches the form by id. */}
-            <button className={`${styles.primaryButton} w-full`} type="submit" form="create-community-form" disabled={createCommunity.isPending}>
-              {createCommunity.isPending ? "Creating…" : "Create community"}
-            </button>
-          </>
-        }
-      >
-        <div className={styles.dialogHeading}>
-          <div>
-            <h2>New community</h2>
-            <p>You can change the name, address and access rules later.</p>
-          </div>
-        </div>
-        <form
-          id="create-community-form"
-          className={styles.communityForm}
-          onSubmit={form.handleSubmit((values) => createCommunity.mutate(values))}
-        >
-          <label>
-            <span>Name</span>
-            <input
-              autoFocus
-              placeholder="For example, Quiet Typography"
-              aria-invalid={Boolean(form.formState.errors.title)}
-              {...form.register("title", {
-                onChange: (event) => {
-                  if (!form.formState.dirtyFields.slug) {
-                    form.setValue(
-                      "slug",
-                      event.target.value
-                        .toLowerCase()
-                        .replace(/\s+/g, "_")
-                        .replace(/[^a-z0-9_]/g, "")
-                        .slice(0, 32)
-                    );
-                  }
-                }
-              })}
-            />
-            {form.formState.errors.title ? <small role="alert">{form.formState.errors.title.message}</small> : null}
-          </label>
-          <label>
-            <span>Address</span>
-            <span className={styles.slugField}><b>gram.app/</b><input placeholder="quiet_type" {...form.register("slug")} /></span>
-            {form.formState.errors.slug ? <small role="alert">{form.formState.errors.slug.message}</small> : null}
-          </label>
-          <label>
-            <span>Description</span>
-            <textarea rows={4} placeholder="What this space is about and who it's for" {...form.register("description")} />
-            {form.formState.errors.description ? <small role="alert">{form.formState.errors.description.message}</small> : null}
-          </label>
-          <div className={styles.accessRow}>
-            <span>
-              <LockKeyhole size={18} />
-              <span><strong>Paid access <em>Soon</em></strong><small>Not yet available for new communities</small></span>
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked="false"
-              aria-label="Paid access isn't available yet"
-              className={styles.switch}
-              disabled
-            ><i /></button>
-          </div>
-        </form>
-      </BottomSheet>
+      <NewChannelDialog open={createOpen} onOpenChange={setCreateOpen} />
       <PromoteSheet open={promoteOpen} onOpenChange={setPromoteOpen} channels={mine} />
     </main>
   );

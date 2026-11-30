@@ -936,6 +936,19 @@ export const api = {
   createCommunity: (payload: CommunityCreateInput) =>
     request<Community>("/api/communities", { method: "POST", body: JSON.stringify(payload) }),
   community: (slug: string) => request<Community>(`/api/communities/${encodeURIComponent(slug)}`),
+  /** Whether a new channel may take this address, and if not, why. */
+  channelSlugAvailable: (slug: string) =>
+    request<{ slug: string; available: boolean; reason: string | null }>(
+      `/api/communities/slug-available?slug=${encodeURIComponent(slug)}`
+    ),
+  uploadCommunityAvatar: (slug: string, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return request<Community>(`/api/communities/${encodeURIComponent(slug)}/avatar`, {
+      method: "POST",
+      body
+    });
+  },
   joinCommunity: (slug: string) =>
     request<Community>(`/api/communities/${encodeURIComponent(slug)}/join`, { method: "POST" }),
   leaveCommunity: (slug: string) =>
