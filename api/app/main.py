@@ -293,6 +293,7 @@ from app.schemas import (
     GiftAuctionBidOut,
     GiftAuctionCreate,
     GiftAuctionOut,
+    GiftChannelUpdate,
     GiftCompact,
     GiftDesignOut,
     GiftListingUpdate,
@@ -2321,6 +2322,7 @@ async def render_gift(session: AsyncSession, gift: Gift, owner: User, me: User) 
         else None
     )
     design = DESIGN_BY_SLUG.get(design_slug(gift.slug))
+    channel = await session.get(Community, gift.community_id) if gift.community_id else None
     return GiftOut(
         id=gift.id,
         slug=gift.slug,
@@ -2364,6 +2366,8 @@ async def render_gift(session: AsyncSession, gift: Gift, owner: User, me: User) 
         sale_price_stars=gift.sale_price_stars,
         listed_at=gift.listed_at,
         is_listed=gift.sale_price_stars is not None,
+        community_slug=channel.slug if channel else None,
+        community_title=channel.title if channel else None,
         auction_id=await _active_auction_id(session, gift.id),
         hidden_in_profile=gift.hidden_in_profile,
         is_pinned=gift.pinned_at is not None,
@@ -12635,6 +12639,52 @@ async def remove_community_admin(
     return await read_community_members(community.slug, session, me)
 
 
+@app.get("/api/communities/{slug}/gifts", response_model=list[GiftOut], tags=["communities"])
+async def read_community_gifts(slug: str, session: SessionDep, me: CurrentUser) -> list[GiftOut]:
+    """
+    The channel's «Подарки» tab: gifts sent to it, and its owner's own put on show here.
+
+    Only while the owner holds them — a gift sold or given away has left the channel.
+    """
+    community = await _resolve_community(session, slug)
+    if community is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
+    owner = await session.get(User, community.owner_id)
+    if owner is None:
+        return []
+    gifts = (
+        await session.scalars(
+            select(Gift)
+            .where(Gift.community_id == community.id, Gift.owner_id == community.owner_id)
+            .order_by(Gift.pinned_at.desc().nullslast(), Gift.received_at.desc())
+            .limit(120)
+        )
+    ).all()
+    return [await render_gift(session, gift, owner, me) for gift in gifts]
+
+
+@app.put("/api/gifts/{gift_id}/channel", response_model=GiftOut, tags=["gifts"])
+async def set_gift_channel(
+    gift_id: uuid.UUID, payload: GiftChannelUpdate, session: SessionDep, me: CurrentUser
+) -> GiftOut:
+    """Put one of your gifts on a channel you own, or take it off."""
+    gift = await session.get(Gift, gift_id)
+    if gift is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
+    if gift.owner_id != me.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Вы не владеете этим подарком"
+        )
+    if payload.community_slug is None:
+        gift.community_id = None
+    else:
+        channel = await _owned_community(session, payload.community_slug, me)
+        gift.community_id = channel.id
+    await session.commit()
+    await session.refresh(gift)
+    return await render_gift(session, gift, me, me)
+
+
 @app.post("/api/communities/{slug}/join", response_model=CommunityOut, tags=["communities"])
 async def join_community(slug: str, session: SessionDep, me: CurrentUser) -> CommunityOut:
     community = await _resolve_community(session, slug)
@@ -14870,6 +14920,28 @@ async def read_gift_design(slug: str, session: SessionDep, me: CurrentUser) -> G
     )
 
 
+async def _gift_channel_recipient(
+    session: AsyncSession, slug: str, me: User
+) -> tuple[Community, User]:
+    """A channel to gift and the person who will hold the gift for it — its owner."""
+    channel = await _resolve_community(session, slug)
+    if channel is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Канал не найден")
+    if channel.is_private and not await session.scalar(
+        select(CommunityMember.id).where(
+            CommunityMember.community_id == channel.id, CommunityMember.user_id == me.id
+        )
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Это закрытый канал")
+    owner = await session.get(User, channel.owner_id)
+    if owner is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Канал не найден")
+    if owner.id != me.id:
+        _refuse_banned_recipient(owner)
+        await _refuse_closed_inbox(session, owner, gift=True)
+    return channel, owner
+
+
 @app.post(
     "/api/gifts/purchase",
     response_model=GiftPurchaseOut,
@@ -14893,7 +14965,10 @@ async def purchase_gift(
     if model is None or not model.available:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
     recipient = me
-    if payload.to_username and payload.to_username != me.username.lower():
+    channel: Community | None = None
+    if payload.to_community:
+        channel, recipient = await _gift_channel_recipient(session, payload.to_community, me)
+    elif payload.to_username and payload.to_username != me.username.lower():
         resolved = await resolve_user(session, payload.to_username)
         if resolved is None:
             raise HTTPException(
@@ -14916,15 +14991,18 @@ async def purchase_gift(
             hide_sender=payload.hide_my_name,
         )
         minted.append(gift)
+    for gift in minted:
+        gift.community_id = channel.id if channel else None
     if recipient.id != me.id:
         sender_label = "Кто-то" if payload.hide_my_name else me.display_name
         tail = f" ×{len(minted)}" if len(minted) > 1 else ""
+        whom = f"каналу «{channel.title}»" if channel else "вам"
         session.add(
             Notification(
                 user_id=recipient.id,
                 actor_id=None if payload.hide_my_name else me.id,
                 kind=NotificationKind.GIFT,
-                text=f"{sender_label} подарил(а) вам «{model.name}»{tail}",
+                text=f"{sender_label} подарил(а) {whom} «{model.name}»{tail}",
                 entity_id=str(minted[0].id),
             )
         )

@@ -17,6 +17,8 @@ import { UserAvatar } from "../user-avatar";
 import { StaffCommunityControls } from "../admin/staff-controls";
 import { useToast } from "../ui/toast";
 import { ChannelMembersSheet } from "./channel-members-sheet";
+import { ChannelGifts } from "./channel-gifts";
+import { GiftPurchaseSheet } from "../gifts/gift-purchase-sheet";
 import { ChannelSettingsDialog } from "./channel-settings-dialog";
 import { PromoteSheet, communityTitle } from "./communities-directory";
 import { useLocale } from "@/lib/i18n";
@@ -99,6 +101,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
   const [shareNotice, setShareNotice] = useState<string | null>(null);
   const [tab, setTab] = useState("posts");
   const [showMembers, setShowMembers] = useState(false);
+  const [gifting, setGifting] = useState(false);
   const [promoting, setPromoting] = useState(false);
   const [copied, setCopied] = useState(false);
   const storyInput = useRef<HTMLInputElement>(null);
@@ -317,12 +320,12 @@ export function CommunityProfileView({ slug }: { slug: string }) {
                 <ShieldChevron size={22} />
                 <span>{t("Promote")}</span>
               </button>
-            ) : item.owner ? (
-              <Link className="ch-tile" href={`/u/${item.owner.username}?gift=1`}>
+            ) : (
+              <button type="button" className="ch-tile" onClick={() => setGifting(true)}>
                 <Gift size={22} />
                 <span>{t("Gift")}</span>
-              </Link>
-            ) : null}
+              </button>
+            )}
             {canManage ? (
               <button type="button" className="ch-tile" onClick={() => setShowMembers(true)}>
                 <ChartLineUp size={22} />
@@ -533,23 +536,12 @@ export function CommunityProfileView({ slug }: { slug: string }) {
           )}
         </Tabs.Content>
 
-        <Tabs.Content value="gifts" className="panel-enter outline-none">
-          <div className={styles.postsEmpty}>
-            <Gift size={25} />
-            <strong>No gifts yet</strong>
-            <p>
-              {item.is_owner
-                ? "Subscribers will be able to send gifts to the channel."
-                : "Be the first to send a gift to the channel."}
-            </p>
-            {/* Honest about what this button does today: the collectible goes to the owner,
-                because a channel cannot yet hold one of its own. */}
-            {item.owner && !item.is_owner ? (
-              <Link className={styles.joinButton} href={`/u/${item.owner.username}?gift=1`}>
-Gift the owner
-              </Link>
-            ) : null}
-          </div>
+        <Tabs.Content value="gifts" className="panel-enter pt-3 outline-none">
+          <ChannelGifts
+            slug={item.slug}
+            isOwner={item.is_owner}
+            onGift={item.is_owner ? undefined : () => setGifting(true)}
+          />
         </Tabs.Content>
 
         <Tabs.Content value="media" className="panel-enter outline-none">
@@ -577,6 +569,12 @@ Gift the owner
       </Tabs.Root>
 
       <ChannelMembersSheet slug={item.slug} open={showMembers} onOpenChange={setShowMembers} />
+      {/* A gift for the channel: its owner holds it, the «Подарки» tab shows it. */}
+      <GiftPurchaseSheet
+        channel={{ slug: item.slug, title, avatar_url: item.avatar_url }}
+        open={gifting}
+        onOpenChange={setGifting}
+      />
       {item.is_owner ? <PromoteSheet open={promoting} onOpenChange={setPromoting} channels={[item]} /> : null}
       {canManage ? (
         <ChannelSettingsDialog community={item} open={managing} onOpenChange={setManaging} />

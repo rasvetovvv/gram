@@ -2117,6 +2117,53 @@ async def test_gift_offers_hold_stars_and_return_them_on_every_ending(
     assert {item["id"]: item["status"] for item in outgoing}[losing] == "rejected"
 
 
+async def test_gifts_sent_to_a_channel_show_on_it_while_the_owner_keeps_them(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """A channel's «Подарки»: gifts for the channel go to its owner and are shown on it."""
+    await _auction_lots(client, db_session)  # two funded accounts
+    await login_demo(client)
+    created = await client.post(
+        "/api/communities", json={"slug": "gift_channel", "title": "Канал с подарками"}
+    )
+    assert created.status_code == 201, created.text
+    design = (await client.get("/api/gifts/catalog")).json()[0]
+
+    await login_as(client, "bidder_one")
+    sent = await client.post(
+        "/api/gifts/purchase",
+        json={"slug": design["slug"], "to_community": "gift_channel", "message": "Каналу!"},
+    )
+    assert sent.status_code == 201, sent.text
+    gift = sent.json()["gifts"][0]
+    assert gift["owner_username"] == "leon"
+    assert gift["community_slug"] == "gift_channel"
+    shown = (await client.get("/api/communities/gift_channel/gifts")).json()
+    assert [item["id"] for item in shown] == [gift["id"]]
+    # Nobody but the owner decides what the channel shows.
+    taken = await client.put(f"/api/gifts/{gift['id']}/channel", json={"community_slug": None})
+    assert taken.status_code == 403
+
+    await login_demo(client)
+    news = (await client.get("/api/notifications")).json()
+    assert any("каналу «Канал с подарками»" in item["text"] for item in news)
+    off = await client.put(f"/api/gifts/{gift['id']}/channel", json={"community_slug": None})
+    assert off.json()["community_slug"] is None
+    assert (await client.get("/api/communities/gift_channel/gifts")).json() == []
+    back = await client.put(
+        f"/api/gifts/{gift['id']}/channel", json={"community_slug": "gift_channel"}
+    )
+    assert back.json()["community_slug"] == "gift_channel"
+
+    # Given away, it leaves the channel with its old owner.
+    moved = await client.post(
+        f"/api/gifts/{gift['id']}/transfer", json={"to_username": "bidder_two"}
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["community_slug"] is None
+    assert (await client.get("/api/communities/gift_channel/gifts")).json() == []
+
+
 async def test_gift_resale_filters_and_sorts_before_paging(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:

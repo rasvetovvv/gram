@@ -1033,6 +1033,16 @@ const RU: Record<string, string> = {
   "Expired — stars returned": "Истекло — звёзды вернулись",
   "The offer expired — stars returned": "Срок предложения истёк — звёзды вернулись",
   "The offer expired": "Срок предложения истёк",
+  "for the channel «{name}»": "для канала «{name}»",
+  "Shown in the channel": "Показан в канале",
+  "Take off": "Убрать",
+  "Show in a channel": "Показать в канале",
+  "It appears on the channel's «Gifts» tab while it is yours.": "Подарок появится во вкладке «Подарки» канала, пока он ваш.",
+  "Show in": "Показать в",
+  "Show in the channel": "Показать в канале",
+  "No gifts yet": "Подарков пока нет",
+  "Gifts sent to the channel appear here. You can also show your own from a gift's window.": "Здесь появятся подарки, отправленные каналу. Свои можно показать из окна подарка.",
+  "Be the first to send a gift to the channel.": "Отправьте каналу подарок первым.",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

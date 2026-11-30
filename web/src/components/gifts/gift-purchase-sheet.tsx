@@ -23,23 +23,27 @@ type View =
   | { kind: "design"; slug: string }
   | { kind: "done"; result: GiftPurchaseResult };
 
+/** A channel as the recipient: its owner holds the gift, the channel shows it. */
+export type GiftChannelTarget = { slug: string; title: string; avatar_url?: string | null };
+
 type PurchaseSheetProps = {
   recipient?: string;
+  channel?: GiftChannelTarget;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 };
 
 export function GiftPurchaseSheet({ open, ...props }: PurchaseSheetProps) {
   if (!open) return null;
-  return <PurchaseFlow key={props.recipient ?? ""} {...props} />;
+  return <PurchaseFlow key={props.channel?.slug ?? props.recipient ?? ""} {...props} />;
 }
 
-function PurchaseFlow({ recipient, onOpenChange }: Omit<PurchaseSheetProps, "open">) {
+function PurchaseFlow({ recipient, channel, onOpenChange }: Omit<PurchaseSheetProps, "open">) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
   const { t, locale } = useLocale();
   const openTopUp = useUiStore((state) => state.openTopUp);
-  const [mode, setMode] = useState<"self" | "other">(recipient ? "other" : "self");
+  const [mode, setMode] = useState<"self" | "other">(recipient || channel ? "other" : "self");
   const [target, setTarget] = useState(recipient ?? "");
   const [view, setView] = useState<View>({ kind: "catalog" });
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -54,14 +58,14 @@ function PurchaseFlow({ recipient, onOpenChange }: Omit<PurchaseSheetProps, "ope
   }, [view.kind]);
 
   const me = useQuery({ queryKey: ["me"], queryFn: api.currentUser });
-  const handle = mode === "other" ? (recipient ?? target).trim().replace(/^@+/, "").toLowerCase() : "";
+  const handle = mode === "other" && !channel ? (recipient ?? target).trim().replace(/^@+/, "").toLowerCase() : "";
   const profile = useQuery({
     queryKey: ["profile", handle],
     queryFn: () => api.profile(handle),
     enabled: Boolean(handle)
   });
-  const ready = mode === "self" || Boolean(profile.data && !profile.data.blocked_me);
-  const sending = mode === "other" && profile.data?.id !== me.data?.id;
+  const ready = Boolean(channel) || mode === "self" || Boolean(profile.data && !profile.data.blocked_me);
+  const sending = Boolean(channel) || (mode === "other" && profile.data?.id !== me.data?.id);
 
   const purchase = useMutation({
     mutationFn: ({
@@ -76,7 +80,8 @@ function PurchaseFlow({ recipient, onOpenChange }: Omit<PurchaseSheetProps, "ope
       quantity: number;
     }) =>
       api.purchaseGift(slug, {
-        toUsername: mode === "other" ? handle : undefined,
+        toUsername: mode === "other" && !channel ? handle : undefined,
+        toCommunity: channel?.slug,
         message: sending ? message : undefined,
         hideMyName: sending && hideMyName,
         quantity
@@ -90,7 +95,8 @@ function PurchaseFlow({ recipient, onOpenChange }: Omit<PurchaseSheetProps, "ope
         queryClient.invalidateQueries({ queryKey: ["gifts"] }),
         queryClient.invalidateQueries({ queryKey: ["me"] }),
         queryClient.invalidateQueries({ queryKey: ["stars-wallet"] }),
-        queryClient.invalidateQueries({ queryKey: ["profile", handle || me.data?.username] })
+        queryClient.invalidateQueries({ queryKey: ["profile", handle || me.data?.username] }),
+        channel ? queryClient.invalidateQueries({ queryKey: ["community-gifts", channel.slug] }) : Promise.resolve()
       ]);
       const first = result.gifts[0];
       const run = result.gifts.length;
@@ -106,9 +112,13 @@ function PurchaseFlow({ recipient, onOpenChange }: Omit<PurchaseSheetProps, "ope
   });
 
   const balance = me.data?.stars_balance ?? 0;
-  const recipientName = profile.data?.display_name ?? (handle ? `@${handle}` : null);
-  const person = mode === "self" ? me.data : profile.data;
-  const subtitle = recipientName
+  const recipientName = channel ? channel.title : profile.data?.display_name ?? (handle ? `@${handle}` : null);
+  const person = channel
+    ? { avatar_url: channel.avatar_url, display_name: channel.title }
+    : mode === "self" ? me.data : profile.data;
+  const subtitle = channel
+    ? t("for the channel «{name}»").replace("{name}", channel.title)
+    : recipientName
     ? t("for {name}").replace("{name}", recipientName)
     : mode === "self" ? t("for your collection") : t("Choose a recipient");
 
@@ -171,7 +181,7 @@ function PurchaseFlow({ recipient, onOpenChange }: Omit<PurchaseSheetProps, "ope
           <p>{subtitle}</p>
         </header>
 
-        {!recipient ? (
+        {!recipient && !channel ? (
           <RecipientSwitch
             mode={mode}
             setMode={setMode}
@@ -191,7 +201,7 @@ function PurchaseFlow({ recipient, onOpenChange }: Omit<PurchaseSheetProps, "ope
             slug={view.slug}
             recipientUsername={sending ? handle : null}
             recipientName={sending ? recipientName : null}
-            recipientAvatar={profile.data?.avatar_url}
+            recipientAvatar={channel ? channel.avatar_url : profile.data?.avatar_url}
             recipientReady={ready}
             balance={balance}
             allowMessage={sending}

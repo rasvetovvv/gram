@@ -1097,6 +1097,8 @@ export const api = {
     slug: string,
     options: {
       toUsername?: string;
+      /** A gift for a channel: its owner holds it, the channel shows it. */
+      toCommunity?: string;
       message?: string;
       hideMyName?: boolean;
       quantity?: number;
@@ -1107,10 +1109,20 @@ export const api = {
       body: JSON.stringify({
         slug,
         to_username: options.toUsername ? normalizeUsername(options.toUsername) : null,
+        to_community: options.toCommunity ?? null,
         message: options.message?.trim() || null,
         hide_my_name: Boolean(options.hideMyName),
         quantity: Math.min(10, Math.max(1, options.quantity ?? 1))
       })
+    }),
+  /** The channel's «Подарки» tab. */
+  communityGifts: (slug: string) =>
+    request<Gift[]>(`/api/communities/${encodeURIComponent(slug)}/gifts`),
+  /** Show one of your gifts on a channel you own, or take it off with null. */
+  setGiftChannel: (id: string, communitySlug: string | null) =>
+    request<Gift>(`/api/gifts/${id}/channel`, {
+      method: "PUT",
+      body: JSON.stringify({ community_slug: communitySlug })
     }),
   setGiftVisibility: (id: string, hidden: boolean) =>
     request<Gift>(`/api/gifts/${id}/visibility`, {

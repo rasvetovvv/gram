@@ -35,6 +35,7 @@ import { z } from "zod";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { GiftAuctionFold } from "./gift-auction-fold";
+import { GiftChannelFold } from "./gift-channel-fold";
 import { OfferLengthPicker, type OfferHours } from "./gift-offer-length";
 import { nickStyle } from "@/lib/profile-color";
 import type { Gift as GiftType } from "@/lib/types";
@@ -848,6 +849,7 @@ function GiftDialog({
               ) : null}
               {buyNow.error ? <p className="gift-popup-error">{buyNow.error.message}</p> : null}
               <GiftAuctionFold gift={gift} mine={mine} />
+              <GiftChannelFold gift={gift} mine={mine} />
 
               {mine ? (
                 <>

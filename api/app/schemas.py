@@ -2098,12 +2098,20 @@ class GiftCategoryOut(ApiModel):
 class GiftPurchaseRequest(BaseModel):
     slug: Annotated[str, Field(min_length=1, max_length=80)]
     to_username: UsernameInput | None = None
+    # A gift for a channel: it goes to the channel's owner and is shown on the channel.
+    to_community: CommunitySlug | None = None
     # The reference's "Добавить сообщение" and "Скрыть моё имя".
     message: Annotated[str | None, Field(max_length=200)] = None
     hide_my_name: bool = False
     # Collectors buy in runs — several serials of one design in one go. Each mint is still its
     # own numbered item with its own rolled variants; only the payment is batched.
     quantity: Annotated[int, Field(ge=1, le=10)] = 1
+
+
+class GiftChannelUpdate(BaseModel):
+    """Show an owned gift on one of your channels, or take it off (null)."""
+
+    community_slug: CommunitySlug | None = None
 
 
 class GiftVisibilityUpdate(BaseModel):
@@ -2328,6 +2336,9 @@ class GiftOut(ApiModel):
     sale_price_stars: int | None = None
     listed_at: datetime | None = None
     is_listed: bool = False
+    # The channel whose «Подарки» tab shows this gift.
+    community_slug: str | None = None
+    community_title: str | None = None
     # The owner's running auction for this gift, if any.
     auction_id: uuid.UUID | None = None
     hidden_in_profile: bool = False

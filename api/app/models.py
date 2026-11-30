@@ -22,6 +22,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -1582,6 +1583,23 @@ class Gift(Base):
     # Pinned items open the collection, newest pin first, however old the item itself is. This
     # is about order in the list; the showcase slots are about the two places on the header.
     pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Shown on this channel's «Подарки» tab. A channel cannot own anything, so the gift belongs
+    # to the channel's owner and only wears the channel's name while that person keeps it.
+    community_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("communities.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+
+@event.listens_for(Gift.owner_id, "set")
+def _gift_leaves_its_channel(target: Gift, value: Any, oldvalue: Any, _initiator: Any) -> None:
+    """
+    A gift that changes hands stops being shown on the old owner's channel.
+
+    Sales, offers, auctions, transfers and claims all move a gift by setting its owner, so this
+    one hook covers every road out instead of each of them remembering to.
+    """
+    if oldvalue is not None and value != oldvalue and isinstance(oldvalue, uuid.UUID):
+        target.community_id = None
 
 
 class GiftModel(Base):

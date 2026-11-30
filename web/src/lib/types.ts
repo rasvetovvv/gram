@@ -620,6 +620,9 @@ export type Gift = {
   is_listed?: boolean;
   /** The owner's running auction for this gift, if any. */
   auction_id?: string | null;
+  /** The channel whose «Подарки» tab shows this gift. */
+  community_slug?: string | null;
+  community_title?: string | null;
   /** Owners curate their profile; a hidden item stays theirs but leaves the public grid. */
   hidden_in_profile?: boolean;
   /** Pinned items lead the collection, newest pin first. */

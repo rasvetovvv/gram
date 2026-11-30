@@ -11,6 +11,7 @@ import { GiftBackdrop } from "./gift-art";
 import { GiftDetailTrigger, type RichGift } from "./gift-gallery";
 import { GiftUpgradeStage } from "./gift-upgrade";
 import { GiftAuctionFold } from "./gift-auction-fold";
+import { GiftChannelFold } from "./gift-channel-fold";
 
 /**
  * One collectible at an address of its own.
@@ -126,6 +127,7 @@ export function GiftDetailView({ id }: { id: string }) {
 
           {/* A lot on the block is reachable from its own page, for the owner and for bidders. */}
           <GiftAuctionFold gift={gift} mine={Boolean(gift.is_owned_by_me)} />
+          <GiftChannelFold gift={gift} mine={Boolean(gift.is_owned_by_me)} />
 
           <GiftDetailTrigger
             gift={gift}
