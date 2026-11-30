@@ -22,6 +22,7 @@ import {
   Sparkles,
   Star,
   Store,
+  UserPlus,
   UsersRound,
   WalletCards,
   WandSparkles,
@@ -57,7 +58,8 @@ const RAIL = [
   { href: "/chats", label: "Messages", icon: MessageCircle },
   { href: "/communities", label: "Channels", icon: UsersRound },
   { href: "/stars", label: "Stars", icon: Star },
-  { href: "/wallet", label: "Wallet", icon: WalletCards }
+  { href: "/wallet", label: "Wallet", icon: WalletCards },
+  { href: "/invite", label: "Invite friends", icon: UserPlus }
 ] as const;
 
 function active(pathname: string, href: string) {

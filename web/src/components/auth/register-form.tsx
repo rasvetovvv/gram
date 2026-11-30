@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
@@ -17,6 +17,19 @@ import { AuthShell } from "./auth-shell";
 import { EmailCodeStep } from "./email-code-step";
 import styles from "./auth.module.css";
 import { FormNotice, PasswordField, SubmitButton, TextField } from "./form-controls";
+
+const REF_KEY = "gram.ref";
+
+/** The invite code from `?ref=`, or the one kept from an earlier visit by that link. */
+function inviteCode(): string | undefined {
+  const fromLink = new URLSearchParams(window.location.search).get("ref")?.trim();
+  if (fromLink) return fromLink.slice(0, 32);
+  try {
+    return window.localStorage.getItem(REF_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export const registerSchema = z.object({
   email: z
@@ -61,6 +74,17 @@ export function RegisterScreen() {
     router.replace(session.user.onboarding_complete === false ? "/onboarding" : "/");
   }
 
+  // A friend's link is remembered, so a detour through «Войти» does not lose who invited you.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("ref")?.trim();
+    if (!code) return;
+    try {
+      window.localStorage.setItem(REF_KEY, code.slice(0, 32));
+    } catch {
+      // Private mode: the code still goes with this form from the address bar.
+    }
+  }, []);
+
   const register = useMutation({
     mutationFn: api.register,
     onSuccess: (result) => {
@@ -101,7 +125,7 @@ export function RegisterScreen() {
           // password as a query string into the URL and the history.
           method="post"
           className={styles.plainForm}
-          onSubmit={form.handleSubmit(({ email, password }) => register.mutate({ email, password }))}
+          onSubmit={form.handleSubmit(({ email, password }) => register.mutate({ email, password, ref: inviteCode() }))}
           noValidate
         >
           {register.isError ? (

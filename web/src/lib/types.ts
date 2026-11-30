@@ -762,6 +762,24 @@ export type GiftReleaseCreateInput = {
   starts_at: string;
 };
 
+/** «Пригласить друзей»: my link, my friends, and this month's contest. */
+export type InviteOverview = {
+  code: string;
+  came: number;
+  qualified: number;
+  earned_stars: number;
+  reward_days: number;
+  share_percent: number;
+  monthly_cap: number;
+  rewards_this_month: number;
+  friends: { user: User; joined_at: string; qualified: boolean; earned_stars: number }[];
+  contest_ends_at: string;
+  contest_min_friends: number;
+  prizes: { places: string; stars: number; premium_days: number }[];
+  leaders: { place: number; user: User; qualified: number; pending: number }[];
+  my_place: number | null;
+};
+
 export type GiftResaleTrait = "model" | "backdrop" | "symbol";
 export type GiftResalePage = {
   items: GiftMarketItem[];
@@ -880,6 +898,8 @@ export type AuthStart = AuthSession | EmailAuthChallenge;
 export type RegisterInput = {
   email: string;
   password: string;
+  /** A friend's invite code, from `?ref=` on the link they shared. */
+  ref?: string;
   username?: string;
   display_name?: string;
 };

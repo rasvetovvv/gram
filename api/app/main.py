@@ -134,6 +134,8 @@ from app.models import (
     GiftAuctionBid,
     GiftRelease,
     GiftReleaseBid,
+    Referral,
+    ReferralContestPrize,
     GiftCollectible,
     GiftModel,
     GiftOffer,
@@ -294,6 +296,10 @@ from app.schemas import (
     GiftCraftOut,
     GiftAuctionBidCreate,
     GiftReleaseBidOut,
+    InviteContestPrize,
+    InviteFriendOut,
+    InviteLeaderOut,
+    InviteOverviewOut,
     GiftReleaseCreate,
     GiftReleaseOut,
     GiftAuctionBidOut,
@@ -2617,6 +2623,7 @@ async def _create_registered_user(session: AsyncSession, pending: PendingRegistr
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Юзернейм уже занят")
     await session.flush()
     session.add(UsernameOwnershipEvent(asset_id=asset.id, to_user_id=user.id, action="registered"))
+    await _attach_referral(session, user, pending.ref_code)
     await _official_dm(
         session,
         user,
@@ -2683,6 +2690,7 @@ async def _start_registration_challenge(
         username=username,
         display_name=display_name,
         onboarding_complete=payload.username is not None and payload.display_name is not None,
+        ref_code=(payload.ref or "").strip()[:32] or None,
         password_hash=await run_in_threadpool(hash_password, payload.password),
         code_hash=email_code_hash(challenge_id, code),
         expires_at=now + timedelta(minutes=EMAIL_OTP_TTL_MINUTES),
@@ -2826,6 +2834,7 @@ async def register(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Юзернейм уже занят")
     await session.flush()
     session.add(UsernameOwnershipEvent(asset_id=asset.id, to_user_id=user.id, action="registered"))
+    await _attach_referral(session, user, payload.ref)
     await _official_dm(
         session,
         user,
@@ -3431,6 +3440,7 @@ async def touch_daily_streak(session: AsyncSession, me: User) -> None:
     details.streak_best = max(details.streak_best or 0, details.streak_days)
     details.streak_updated_at = now
     details.last_seen_at = now
+    await _qualify_referral(session, me, details.streak_total)
     await session.commit()
 
 
@@ -9998,6 +10008,7 @@ async def bot_report_payment(
         entity_type="star_purchase",
         entity_id=str(order.id),
     )
+    await referral_purchase_share(session, order.user_id, order.stars)
     order.status = "paid"
     order.paid_at = utcnow()
     order.telegram_user_id = body.telegram_user_id
@@ -10552,6 +10563,7 @@ async def _settle_crypto_invoice(
             entity_type="crypto_invoice",
             entity_id=str(invoice.id),
         )
+        await referral_purchase_share(session, invoice.user_id, invoice.stars)
         invoice.status = "paid"
         invoice.credited_at = utcnow()
         invoice.provider_note = None
@@ -14683,6 +14695,7 @@ async def _settle_auctions_forever() -> None:
                 await _settle_due_auctions(session)
                 await _expire_offers(session)
                 await _advance_due_releases(session)
+                await award_referral_contest(session)
         except asyncio.CancelledError:
             raise
         except Exception:  # a housekeeping sweep must not take the app down
@@ -15199,6 +15212,327 @@ async def bid_on_gift_release(
     await session.commit()
     await session.refresh(release)
     return await render_release(session, release, me, with_bids=True)
+
+
+# Invites — «Пригласить друзей», as the reference runs them.
+REFERRAL_REWARD_DAYS = 3
+REFERRAL_SHARE_PERCENT = 20
+REFERRAL_MONTHLY_CAP = 10
+REFERRAL_DAYS_TO_QUALIFY = 3
+CONTEST_MIN_FRIENDS = 3
+# «Перевези друзей», every calendar month: places → stars and Premium days.
+CONTEST_PRIZES: tuple[tuple[int, int, int, int], ...] = (
+    (1, 1, 5000, 30),
+    (2, 3, 2000, 30),
+    (4, 10, 0, 30),
+)
+
+
+async def _invite_code(session: AsyncSession, user: User) -> str:
+    """The account's own link code, made once and kept: links already shared keep working."""
+    details = await session.get(UserProfileDetails, user.id)
+    if details is None:
+        details = UserProfileDetails(user_id=user.id)
+        session.add(details)
+    if not details.invite_code:
+        details.invite_code = secrets.token_urlsafe(6).replace("-", "a").replace("_", "b")
+        await session.flush()
+    return details.invite_code
+
+
+async def _attach_referral(session: AsyncSession, user: User, code: str | None) -> None:
+    """Record who brought a new account. An unknown or own code is simply ignored."""
+    cleaned = (code or "").strip()
+    if not cleaned:
+        return
+    inviter_id = await session.scalar(
+        select(UserProfileDetails.user_id).where(UserProfileDetails.invite_code == cleaned)
+    )
+    if inviter_id is None or inviter_id == user.id:
+        return
+    session.add(Referral(inviter_id=inviter_id, invitee_id=user.id))
+
+
+async def _grant_premium_days(session: AsyncSession, user_id: uuid.UUID, days: int) -> None:
+    """Add days to someone's Premium: extends a running one, starts a new one otherwise."""
+    now = utcnow()
+    entitlement = await session.scalar(
+        select(PremiumEntitlement)
+        .where(PremiumEntitlement.user_id == user_id, PremiumEntitlement.plan == "monthly")
+        .with_for_update()
+    )
+    if entitlement is None:
+        entitlement = PremiumEntitlement(user_id=user_id, plan="monthly", price_stars=0)
+        session.add(entitlement)
+    running = (
+        entitlement.active
+        and entitlement.expires_at is not None
+        and _as_utc(entitlement.expires_at) > now
+    )
+    if running:
+        entitlement.expires_at = _as_utc(entitlement.expires_at) + timedelta(days=days)
+    else:
+        entitlement.active = True
+        entitlement.started_at = now
+        entitlement.expires_at = now + timedelta(days=days)
+        entitlement.cancelled_at = None
+        entitlement.price_stars = 0
+
+
+async def _qualify_referral(session: AsyncSession, me: User, visit_days: int) -> None:
+    """
+    Count a friend once they have visited on three days and done something themselves.
+
+    Both get Premium days unless the inviter has had ten rewards this month already — the
+    friend still counts then, for the contest and for the purchase share.
+    """
+    if visit_days < REFERRAL_DAYS_TO_QUALIFY:
+        return
+    referral = await session.scalar(
+        select(Referral).where(Referral.invitee_id == me.id, Referral.qualified_at.is_(None))
+    )
+    if referral is None:
+        return
+    acted = await session.scalar(select(Post.id).where(Post.author_id == me.id).limit(1))
+    acted = acted or await session.scalar(
+        select(PostLike.id).where(PostLike.user_id == me.id).limit(1)
+    )
+    acted = acted or await session.scalar(
+        select(Message.id).where(Message.sender_id == me.id).limit(1)
+    )
+    if not acted:
+        return
+    now = utcnow()
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    rewarded_this_month = await session.scalar(
+        select(func.count())
+        .select_from(Referral)
+        .where(
+            Referral.inviter_id == referral.inviter_id,
+            Referral.rewarded.is_(True),
+            Referral.qualified_at >= month_start,
+        )
+    )
+    referral.qualified_at = now
+    if (rewarded_this_month or 0) >= REFERRAL_MONTHLY_CAP:
+        return
+    referral.rewarded = True
+    for user_id in (referral.inviter_id, me.id):
+        await _grant_premium_days(session, user_id, REFERRAL_REWARD_DAYS)
+    session.add_all(
+        [
+            Notification(
+                user_id=referral.inviter_id,
+                actor_id=me.id,
+                kind=NotificationKind.SYSTEM,
+                text=(
+                    f"{me.display_name} освоился в GRAM — вам обоим по "
+                    f"{REFERRAL_REWARD_DAYS} дня Premium"
+                ),
+                entity_id=str(me.id),
+            ),
+            Notification(
+                user_id=me.id,
+                actor_id=referral.inviter_id,
+                kind=NotificationKind.SYSTEM,
+                text=f"Вы освоились в GRAM — дарим {REFERRAL_REWARD_DAYS} дня Premium",
+                entity_id=str(referral.inviter_id),
+            ),
+        ]
+    )
+
+
+async def referral_purchase_share(
+    session: AsyncSession, buyer_id: uuid.UUID, stars: int
+) -> None:
+    """Give the inviter their share of a real Stars purchase — every one, with no end date."""
+    referral = await session.scalar(select(Referral).where(Referral.invitee_id == buyer_id))
+    share = stars * REFERRAL_SHARE_PERCENT // 100
+    if referral is None or share <= 0:
+        return
+    wallet = await _wallet_for_update(session, referral.inviter_id)
+    _ledger_change(
+        session,
+        wallet,
+        share,
+        kind="referral_share",
+        description=f"{REFERRAL_SHARE_PERCENT}% с покупки звёзд приглашённого друга",
+        correlation_id=uuid.uuid4(),
+        counterparty_id=buyer_id,
+        entity_type="referral",
+        entity_id=str(referral.id),
+    )
+    referral.earned_stars += share
+
+
+def _month_bounds(moment: datetime) -> tuple[datetime, datetime]:
+    start = moment.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    following = (start + timedelta(days=32)).replace(day=1)
+    return start, following
+
+
+async def _contest_leaders(
+    session: AsyncSession, start: datetime, end: datetime, limit: int = 10
+) -> list[tuple[uuid.UUID, int, int]]:
+    """Inviters by friends who settled in during the month, then by friends still on the way."""
+    qualified = (
+        await session.execute(
+            select(Referral.inviter_id, func.count())
+            .where(Referral.qualified_at >= start, Referral.qualified_at < end)
+            .group_by(Referral.inviter_id)
+        )
+    ).all()
+    pending = dict(
+        (
+            await session.execute(
+                select(Referral.inviter_id, func.count())
+                .where(
+                    Referral.qualified_at.is_(None),
+                    Referral.created_at >= start,
+                    Referral.created_at < end,
+                )
+                .group_by(Referral.inviter_id)
+            )
+        ).all()
+    )
+    ranked = sorted(
+        ((user_id, count, pending.get(user_id, 0)) for user_id, count in qualified),
+        key=lambda row: (-row[1], -row[2]),
+    )
+    return ranked[:limit]
+
+
+async def award_referral_contest(session: AsyncSession) -> None:
+    """Pay last month's places once: a prize row per month and place guards the payout."""
+    now = utcnow()
+    this_start, _ = _month_bounds(now)
+    last_start, last_end = _month_bounds(this_start - timedelta(days=1))
+    month = last_start.strftime("%Y-%m")
+    if await session.scalar(
+        select(ReferralContestPrize.id).where(ReferralContestPrize.month == month).limit(1)
+    ):
+        return
+    leaders = await _contest_leaders(session, last_start, last_end)
+    paid = False
+    for place, (user_id, qualified, _) in enumerate(leaders, start=1):
+        if qualified < CONTEST_MIN_FRIENDS:
+            continue
+        prize = next((row for row in CONTEST_PRIZES if row[0] <= place <= row[1]), None)
+        if prize is None:
+            continue
+        _, _, stars, days = prize
+        session.add(
+            ReferralContestPrize(
+                month=month, place=place, user_id=user_id, stars=stars, premium_days=days
+            )
+        )
+        if stars:
+            wallet = await _wallet_for_update(session, user_id)
+            _ledger_change(
+                session,
+                wallet,
+                stars,
+                kind="referral_contest",
+                description=f"«Перевези друзей», {month}: {place} место",
+                correlation_id=uuid.uuid4(),
+                entity_type="referral_contest",
+                entity_id=month,
+            )
+        if days:
+            await _grant_premium_days(session, user_id, days)
+        session.add(
+            Notification(
+                user_id=user_id,
+                actor_id=None,
+                kind=NotificationKind.SYSTEM,
+                text=f"«Перевези друзей» за {month}: {place} место — приз уже у вас",
+                entity_id=month,
+            )
+        )
+        paid = True
+    if paid:
+        await session.commit()
+
+
+@app.get("/api/invites", response_model=InviteOverviewOut, tags=["invites"])
+async def read_invites(session: SessionDep, me: CurrentUser) -> InviteOverviewOut:
+    """«Пригласить друзей»: my link, my friends, and where I stand this month."""
+    code = await _invite_code(session, me)
+    # A friend who acted after their third visit counts now, not on their next visit.
+    waiting = (
+        await session.execute(
+            select(User, UserProfileDetails)
+            .join(Referral, Referral.invitee_id == User.id)
+            .outerjoin(UserProfileDetails, UserProfileDetails.user_id == User.id)
+            .where(Referral.inviter_id == me.id, Referral.qualified_at.is_(None))
+        )
+    ).all()
+    for friend, details in waiting:
+        await _qualify_referral(session, friend, (details.streak_total if details else 0) or 0)
+    await session.commit()
+    rows = (
+        await session.execute(
+            select(Referral, User)
+            .join(User, User.id == Referral.invitee_id)
+            .where(Referral.inviter_id == me.id)
+            .order_by(Referral.created_at.desc())
+        )
+    ).all()
+    now = utcnow()
+    start, end = _month_bounds(now)
+    leaders = await _contest_leaders(session, start, end)
+    leader_users = {
+        user.id: user
+        for user in (
+            await session.scalars(select(User).where(User.id.in_([row[0] for row in leaders])))
+        ).all()
+    } if leaders else {}
+    rewards_this_month = sum(
+        1
+        for referral, _ in rows
+        if referral.rewarded and referral.qualified_at and _as_utc(referral.qualified_at) >= start
+    )
+    my_place = next((index for index, row in enumerate(leaders, 1) if row[0] == me.id), None)
+    return InviteOverviewOut(
+        code=code,
+        came=len(rows),
+        qualified=sum(1 for referral, _ in rows if referral.qualified_at),
+        earned_stars=sum(referral.earned_stars for referral, _ in rows),
+        reward_days=REFERRAL_REWARD_DAYS,
+        share_percent=REFERRAL_SHARE_PERCENT,
+        monthly_cap=REFERRAL_MONTHLY_CAP,
+        rewards_this_month=rewards_this_month,
+        friends=[
+            InviteFriendOut(
+                user=compact_user(user),
+                joined_at=referral.created_at,
+                qualified=referral.qualified_at is not None,
+                earned_stars=referral.earned_stars,
+            )
+            for referral, user in rows
+        ],
+        contest_ends_at=end,
+        contest_min_friends=CONTEST_MIN_FRIENDS,
+        prizes=[
+            InviteContestPrize(
+                places=str(first) if first == last else f"{first}–{last}",
+                stars=stars,
+                premium_days=days,
+            )
+            for first, last, stars, days in CONTEST_PRIZES
+        ],
+        leaders=[
+            InviteLeaderOut(
+                place=index,
+                user=compact_user(leader_users[user_id]),
+                qualified=qualified,
+                pending=pending,
+            )
+            for index, (user_id, qualified, pending) in enumerate(leaders, 1)
+            if user_id in leader_users
+        ],
+        my_place=my_place,
+    )
 
 
 @app.get("/api/gifts/catalog/{slug}/resale", response_model=GiftResalePage, tags=["gifts"])

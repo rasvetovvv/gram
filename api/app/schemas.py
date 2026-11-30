@@ -395,6 +395,8 @@ class RegisterRequest(BaseModel):
     username: Username | None = None
     display_name: Annotated[str | None, Field(min_length=1, max_length=80)] = None
     password: Password
+    # The invite link's code, when someone came by a friend's link.
+    ref: Annotated[str | None, Field(max_length=32)] = None
 
     @field_validator("email")
     @classmethod
@@ -2477,6 +2479,45 @@ class GiftReleaseOut(ApiModel):
     my_won: int = 0
     bids_count: int = 0
     bids: list[GiftReleaseBidOut] = Field(default_factory=list)
+
+
+class InviteFriendOut(ApiModel):
+    user: UserCompact
+    joined_at: datetime
+    qualified: bool
+    earned_stars: int
+
+
+class InviteLeaderOut(ApiModel):
+    place: int
+    user: UserCompact
+    qualified: int
+    pending: int
+
+
+class InviteContestPrize(ApiModel):
+    places: str
+    stars: int
+    premium_days: int
+
+
+class InviteOverviewOut(ApiModel):
+    """«Пригласить друзей»: my link, what it brought, and this month's contest."""
+
+    code: str
+    came: int
+    qualified: int
+    earned_stars: int
+    reward_days: int
+    share_percent: int
+    monthly_cap: int
+    rewards_this_month: int
+    friends: list[InviteFriendOut]
+    contest_ends_at: datetime
+    contest_min_friends: int
+    prizes: list[InviteContestPrize]
+    leaders: list[InviteLeaderOut]
+    my_place: int | None = None
 
 
 class GiftMarketBuy(BaseModel):

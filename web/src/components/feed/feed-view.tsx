@@ -14,6 +14,7 @@ import { StoriesRail } from "../stories/stories-rail";
 import { useSocialEvents, type SocialEvent } from "../use-social-socket";
 import { PostCard } from "./post-card";
 import { PostComposer } from "./post-composer";
+import { InviteBanner } from "../invite/invite-banner";
 import { useLocale } from "@/lib/i18n";
 import { SuggestedPeople } from "./suggested-people";
 
@@ -200,6 +201,7 @@ export function FeedView() {
           algorithm is not a way back to anybody. */}
       <StoriesRail />
 
+      <InviteBanner />
       <section className="feed-composer-card" aria-label={t("New post")}>
         <PostComposer avatarUrl={me?.avatar_url} displayName={me?.display_name} />
       </section>

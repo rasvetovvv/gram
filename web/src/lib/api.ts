@@ -45,6 +45,7 @@ import type {
   GiftAuction,
   GiftRelease,
   GiftReleaseCreateInput,
+  InviteOverview,
   ForbesOut,
   GiftCraftResult,
   ProfileViewer,
@@ -1151,6 +1152,8 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ price_stars: priceStars })
     }),
+  /** «Пригласить друзей». */
+  invites: () => request<InviteOverview>("/api/invites"),
   /** Upcoming and running round releases. */
   giftReleases: () => request<GiftRelease[]>("/api/gifts/releases"),
   giftRelease: (id: string) => request<GiftRelease>(`/api/gifts/releases/${encodeURIComponent(id)}`),

@@ -156,6 +156,8 @@ class PendingRegistration(Base):
     username: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(80))
     onboarding_complete: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The invite link this person came by, kept until the email is confirmed.
+    ref_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     code_hash: Mapped[str] = mapped_column(String(64))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
@@ -276,6 +278,8 @@ class UserProfileDetails(Base):
     # single column above stays the first of them, so every older reader keeps working.
     featured_community_slugs: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     role_title: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # The account's own invite link code, made on first use and kept.
+    invite_code: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
     # «Организация» on the profile: where the owner works or belongs, in their own words.
     organization: Mapped[str | None] = mapped_column(String(80), nullable=True)
     # «Кошелёк TON»: a public address people can copy to send to. Never a key.
@@ -1739,6 +1743,48 @@ class GiftAuction(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Referral(Base):
+    """
+    One friend brought by an invite link.
+
+    The friend «освоился» once they have visited on three days and done something — written,
+    liked or posted; then both sides get Premium days, once. From then on the inviter gets a
+    share of every Stars purchase the friend makes.
+    """
+
+    __tablename__ = "referrals"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    inviter_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    invitee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    qualified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    # False when the month's reward cap was already reached: counted, but no Premium.
+    rewarded: Mapped[bool] = mapped_column(Boolean, default=False)
+    earned_stars: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ReferralContestPrize(Base):
+    """A paid «Перевези друзей» place: one row per month and place, so a month pays once."""
+
+    __tablename__ = "referral_contest_prizes"
+    __table_args__ = (UniqueConstraint("month", "place", name="uq_referral_prize_place"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    month: Mapped[str] = mapped_column(String(7))
+    place: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    stars: Mapped[int] = mapped_column(Integer, default=0)
+    premium_days: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class GiftRelease(Base):

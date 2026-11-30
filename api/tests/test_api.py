@@ -29,6 +29,7 @@ from app.models import (
     LegalReport,
     Message,
     PendingRegistration,
+    Referral,
     RefreshSession,
     StarPurchase,
     StarWallet,
@@ -2292,6 +2293,85 @@ async def test_round_release_places_carry_over_and_refunds(
     mine = (await client.get("/api/gifts")).json()
     assert any(gift["slug"].startswith(f"{design}-") for gift in mine)
     assert (await client.post(f"{path}/bids", json={"amount": 999})).status_code == 409
+
+
+async def test_invite_link_rewards_share_and_contest(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """
+    «Пригласить друзей»: a friend who came by my link and settled in (three days, and did
+    something) gives us both Premium days; I get 20% of their Stars purchases; the month's top
+    inviters are paid once.
+    """
+    await login_demo(client)
+    code = (await client.get("/api/invites")).json()["code"]
+    assert (await client.get("/api/invites")).json()["code"] == code  # the link is kept
+    await client.post("/api/auth/logout")
+    joined = await client.post(
+        "/api/auth/register",
+        json={"email": "friend@gram.local", "password": "FriendPass!2026", "ref": code},
+    )
+    assert joined.status_code == 201, joined.text
+    friend_id = uuid.UUID(joined.json()["user"]["id"])
+    stranger = await client.post(
+        "/api/auth/register",
+        json={"email": "nobody@gram.local", "password": "FriendPass!2026", "ref": "no-such"},
+    )
+    assert stranger.status_code == 201
+
+    await login_demo(client)
+    overview = (await client.get("/api/invites")).json()
+    assert (overview["came"], overview["qualified"]) == (1, 0)
+
+    # Three visit days are not enough without doing anything; a post settles it.
+    await db_session.execute(
+        update(UserProfileDetails)
+        .where(UserProfileDetails.user_id == friend_id)
+        .values(streak_total=3)
+    )
+    await db_session.commit()
+    assert (await client.get("/api/invites")).json()["qualified"] == 0
+    await client.post("/api/auth/logout")
+    signed = await client.post(
+        "/api/auth/login", json={"identifier": "friend@gram.local", "password": "FriendPass!2026"}
+    )
+    assert signed.status_code == 200, signed.text
+    assert (await client.post("/api/feed", json={"content": "Привет!"})).status_code == 201
+    await login_demo(client)
+    settled = (await client.get("/api/invites")).json()
+    assert settled["qualified"] == 1
+    assert settled["rewards_this_month"] == 1
+    for user_id in (friend_id,):
+        assert await main_module.has_premium(db_session, user_id)
+    leon = (await db_session.scalars(select(User).where(User.username == "leon"))).one()
+    assert await main_module.has_premium(db_session, leon.id)
+
+    # A real purchase by the friend shares 20% with me.
+    before = (await client.get("/api/stars/wallet")).json()["balance"]
+    await main_module.referral_purchase_share(db_session, friend_id, 1000)
+    await db_session.commit()
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == before + 200
+    assert (await client.get("/api/invites")).json()["earned_stars"] == 200
+
+    # Last month: three settled friends make first place, paid exactly once.
+    now = main_module.utcnow()
+    last_month = now.replace(day=1) - timedelta(days=3)
+    for index in range(3):
+        db_session.add(
+            Referral(
+                inviter_id=leon.id,
+                invitee_id=(
+                    await db_session.scalars(select(User.id).where(User.username != "leon"))
+                ).all()[index + 1],
+                qualified_at=last_month,
+                created_at=last_month,
+            )
+        )
+    await db_session.commit()
+    paid_before = (await client.get("/api/stars/wallet")).json()["balance"]
+    await main_module.award_referral_contest(db_session)
+    await main_module.award_referral_contest(db_session)
+    assert (await client.get("/api/stars/wallet")).json()["balance"] == paid_before + 5000
 
 
 async def test_gift_resale_filters_and_sorts_before_paging(
