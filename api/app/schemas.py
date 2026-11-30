@@ -1067,6 +1067,7 @@ class MessageGiftOffer(ApiModel):
     amount_stars: int
     status: str
     resolved_at: datetime | None = None
+    expires_at: datetime | None = None
 
 
 MessageEffect = Literal["fire", "like", "heart", "party", "poop", "dislike"]
@@ -2402,6 +2403,8 @@ class ProfileShowcaseUpdate(BaseModel):
 
 class GiftOfferCreate(BaseModel):
     amount_stars: Annotated[int, Field(ge=1, le=1_000_000)]
+    # How long the owner has to answer; the stars are held for that long.
+    hours: Literal[6, 12, 24, 36, 48, 72] = 24
 
 
 StickerSurface = Literal["profile", "balance"]
@@ -2507,6 +2510,8 @@ class GiftOfferOut(ApiModel):
     status: str
     created_at: datetime
     resolved_at: datetime | None
+    expires_at: datetime | None = None
+    held_stars: int = 0
 
 
 class NotificationOut(ApiModel):

@@ -9,6 +9,7 @@ import { useToast } from "../ui/toast";
 import { GiftBackdrop } from "./gift-art";
 import { GiftImage, giftArtProps } from "./gift-image";
 import styles from "./gift-design-panel.module.css";
+import { OfferLengthPicker, type OfferHours } from "./gift-offer-length";
 
 export function GiftResaleItem({ item, design, balance, onClose, restoreFocus }: {
   item: GiftMarketItem; design: GiftDesign; balance: number; onClose: () => void; restoreFocus: () => void;
@@ -29,6 +30,7 @@ export function GiftResaleItem({ item, design, balance, onClose, restoreFocus }:
   const gift = info.data;
   const [amount, setAmount] = useState("");
   const [offerOpen, setOfferOpen] = useState(false);
+  const [offerHours, setOfferHours] = useState<OfferHours>(24);
   const price = gift ? gift.sale_price_stars : item.price_stars;
   const mine = gift?.is_owned_by_me ?? item.is_mine;
   const art = gift ?? item;
@@ -48,11 +50,11 @@ export function GiftResaleItem({ item, design, balance, onClose, restoreFocus }:
     }
   });
   const offer = useMutation({
-    mutationFn: (value: number) => api.makeGiftOffer(item.gift_id, value),
+    mutationFn: (value: number) => api.makeGiftOffer(item.gift_id, value, offerHours),
     onSuccess: async () => {
       setOfferOpen(false);
       notify(t("Offer sent to the owner"), { variant: "success" });
-      await Promise.all(["gift-offers", "gift-offers-outgoing", "chats"].map((key) => client.invalidateQueries({ queryKey: [key] })));
+      await Promise.all(["gift-offers", "gift-offers-outgoing", "chats", "me", "stars-wallet"].map((key) => client.invalidateQueries({ queryKey: [key] })));
     }
   });
   async function share(copy: boolean) {
@@ -121,6 +123,7 @@ export function GiftResaleItem({ item, design, balance, onClose, restoreFocus }:
                 <input type="number" min={1} max={Math.min(balance, 1_000_000)} required value={amount} onChange={(event) => setAmount(event.target.value)} />
               </label>
               {floor != null && <button className={styles.clear} type="button" onClick={() => setAmount(String(floor))}>{ru ? "По цене флора" : "Use floor price"} · {floor} ★</button>}
+              <OfferLengthPicker value={offerHours} onChange={setOfferHours} />
               <button className={styles.secondary} type="submit" disabled={!formReady || offer.isPending}>{t("Send")}</button>
               {offer.error && <p className={styles.error} role="alert">{offer.error.message}</p>}
             </form> : <button className={styles.secondary} type="button" onClick={() => setOfferOpen(true)}>{t("Offer a price")}</button>

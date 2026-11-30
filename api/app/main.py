@@ -8389,6 +8389,7 @@ def gift_offer_out(offer: GiftOffer) -> MessageGiftOffer:
         amount_stars=offer.amount_stars,
         status=offer.status,
         resolved_at=offer.resolved_at,
+        expires_at=offer.expires_at,
     )
 
 
@@ -14533,11 +14534,7 @@ async def _settle_auction(session: AsyncSession, auction: GiftAuction) -> bool:
     gift.message = None
     gift.sender_id = auction.seller_id
     gift.sender_hidden = False
-    await session.execute(
-        update(GiftOffer)
-        .where(GiftOffer.gift_id == gift.id, GiftOffer.status == "pending")
-        .values(status="rejected", resolved_at=now)
-    )
+    await _release_gift_offers(session, GiftOffer.gift_id == gift.id)
     session.add_all(
         [
             Notification(
@@ -14579,6 +14576,7 @@ async def _settle_auctions_forever() -> None:
         try:
             async with SessionFactory() as session:
                 await _settle_due_auctions(session)
+                await _expire_offers(session)
         except asyncio.CancelledError:
             raise
         except Exception:  # a housekeeping sweep must not take the app down
@@ -15599,11 +15597,7 @@ async def buy_listed_gift(
                 entity_id=str(gift.id),
             )
         )
-    await session.execute(
-        update(GiftOffer)
-        .where(GiftOffer.gift_id == gift.id, GiftOffer.status == "pending")
-        .values(status="rejected", resolved_at=bought_at)
-    )
+    await _release_gift_offers(session, GiftOffer.gift_id == gift.id)
     await session.commit()
     await session.refresh(gift)
     return await render_gift(session, gift, me, me)
@@ -15801,11 +15795,7 @@ async def craft_gift(
             pick_symbol=lucky[2].name if lucky[2] else None,
         )
     await session.execute(delete(GiftShowcase).where(GiftShowcase.gift_id.in_(burned)))
-    await session.execute(
-        update(GiftOffer)
-        .where(GiftOffer.gift_id.in_(burned), GiftOffer.status == "pending")
-        .values(status="rejected", resolved_at=utcnow())
-    )
+    await _release_gift_offers(session, GiftOffer.gift_id.in_(burned))
     for gift in gifts:
         await session.delete(gift)
     await session.commit()
@@ -15836,7 +15826,89 @@ async def render_offer(session: AsyncSession, offer: GiftOffer) -> GiftOfferOut:
         status=offer.status,
         created_at=offer.created_at,
         resolved_at=offer.resolved_at,
+        expires_at=offer.expires_at,
+        held_stars=offer.held_stars,
     )
+
+
+async def _refund_offer(session: AsyncSession, offer: GiftOffer) -> None:
+    """Give the buyer back whatever this offer still holds."""
+    if not offer.held_stars:
+        return
+    wallet = await _wallet_for_update(session, offer.buyer_id)
+    _ledger_change(
+        session,
+        wallet,
+        offer.held_stars,
+        kind="gift_offer_refund",
+        description="Возврат звёзд по предложению",
+        correlation_id=offer.id,
+        counterparty_id=offer.seller_id,
+        entity_type="gift_offer",
+        entity_id=str(offer.id),
+    )
+    offer.held_stars = 0
+
+
+async def _release_gift_offers(
+    session: AsyncSession, *conditions: Any, outcome: str = "rejected"
+) -> list[GiftOffer]:
+    """
+    Close every pending offer that matches, returning each one's held stars.
+
+    Every way an offer can end without being accepted goes through here, so no ending can
+    forget the money: declined, withdrawn, lapsed, or the gift sold, crafted or given away.
+    """
+    offers = list(
+        (
+            await session.scalars(
+                select(GiftOffer).where(GiftOffer.status == "pending", *conditions)
+            )
+        ).all()
+    )
+    now = utcnow()
+    for offer in offers:
+        await _refund_offer(session, offer)
+        offer.status = outcome
+        offer.resolved_at = now
+    return offers
+
+
+async def _expire_offers(session: AsyncSession) -> int:
+    """Lapse offers past their time. Compared in Python, like the other sweeps."""
+    now = utcnow()
+    candidates = (
+        await session.scalars(
+            select(GiftOffer).where(
+                GiftOffer.status == "pending", GiftOffer.expires_at.is_not(None)
+            )
+        )
+    ).all()
+    due = [
+        offer.id
+        for offer in candidates
+        if offer.expires_at and _as_utc(offer.expires_at) <= now
+    ]
+    if not due:
+        return 0
+    lapsed = await _release_gift_offers(session, GiftOffer.id.in_(due), outcome="expired")
+    for offer in lapsed:
+        gift = await session.get(Gift, offer.gift_id)
+        session.add(
+            Notification(
+                user_id=offer.buyer_id,
+                actor_id=None,
+                kind=NotificationKind.GIFT,
+                text=(
+                    f"Предложение {offer.amount_stars} ★ за «{gift.name if gift else 'подарок'}» "
+                    "истекло — звёзды вернулись"
+                ),
+                entity_id=str(offer.gift_id),
+            )
+        )
+    await session.commit()
+    await _refresh_offer_cards(session, [offer.id for offer in lapsed])
+    return len(lapsed)
 
 
 @app.post(
@@ -15862,14 +15934,32 @@ async def create_gift_offer(
             detail="Владелец не принимает предложения по этому подарку",
         )
     await refuse_if_blocked_with(session, gift.owner_id, me)
+    await _refuse_auctioned(session, [gift.id])
     wallet = await _wallet_for_update(session, me.id)
     if wallet.balance < payload.amount_stars:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Недостаточно Stars")
     offer = GiftOffer(
-        gift_id=gift.id, buyer_id=me.id, seller_id=gift.owner_id, amount_stars=payload.amount_stars
+        gift_id=gift.id,
+        buyer_id=me.id,
+        seller_id=gift.owner_id,
+        amount_stars=payload.amount_stars,
+        held_stars=payload.amount_stars,
+        expires_at=utcnow() + timedelta(hours=payload.hours),
     )
     session.add(offer)
     await session.flush()
+    # The reference freezes the sum until the owner answers, so an offer is money, not a promise.
+    _ledger_change(
+        session,
+        wallet,
+        -payload.amount_stars,
+        kind="gift_offer_hold",
+        description=f"Предложение за «{gift.name}» #{gift.serial_number}",
+        correlation_id=offer.id,
+        counterparty_id=gift.owner_id,
+        entity_type="gift_offer",
+        entity_id=str(offer.id),
+    )
     # The bid is also a message: the seller answers it from the chat, the way an offer reads in
     # the reference, and both sides watch the same card turn into "accepted" or "declined".
     seller = await session.get(User, gift.owner_id)
@@ -15975,6 +16065,7 @@ async def outgoing_gift_offers(session: SessionDep, me: CurrentUser) -> list[Gif
     Buyers previously had no record of their own bids — an offer vanished from view the
     moment the sheet closed, so a pending bid was indistinguishable from a lost one.
     """
+    await _expire_offers(session)
     offers = (
         await session.scalars(
             select(GiftOffer)
@@ -15994,6 +16085,7 @@ async def incoming_gift_offers(session: SessionDep, me: CurrentUser) -> list[Gif
     Scoped by *current* ownership rather than the offer's recorded seller: once a gift is
     transferred on, its old pending offers are no longer the previous owner's to answer.
     """
+    await _expire_offers(session)
     offers = (
         await session.scalars(
             select(GiftOffer)
@@ -16009,6 +16101,7 @@ async def incoming_gift_offers(session: SessionDep, me: CurrentUser) -> list[Gif
 async def gift_offers(
     gift_id: uuid.UUID, session: SessionDep, me: CurrentUser
 ) -> list[GiftOfferOut]:
+    await _expire_offers(session)
     gift = await session.get(Gift, gift_id)
     if gift is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
@@ -16033,20 +16126,23 @@ async def accept_gift_offer(offer_id: uuid.UUID, session: SessionDep, me: Curren
     )
     if offer is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Предложение не найдено")
-    if offer.seller_id != me.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Только продавец может принять предложение",
-        )
     if offer.status != "pending":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Предложение уже закрыто")
+    if offer.expires_at and _as_utc(offer.expires_at) <= utcnow():
+        await _expire_offers(session)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Срок предложения истёк")
     gift = await session.scalar(select(Gift).where(Gift.id == offer.gift_id).with_for_update())
     buyer = await session.get(User, offer.buyer_id)
-    if gift is None or buyer is None or gift.owner_id != me.id:
+    # Whoever holds the gift now answers for it — the offer follows the gift, as declining does.
+    if gift is None or gift.owner_id != me.id:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Владелец подарка изменился"
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Только владелец подарка может принять предложение",
         )
+    if buyer is None or buyer.id == me.id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Покупатель недоступен")
     await _refuse_auctioned(session, [gift.id])
+    offer.seller_id = me.id
     wallets = (
         await session.scalars(
             select(StarWallet)
@@ -16059,17 +16155,21 @@ async def accept_gift_offer(offer_id: uuid.UUID, session: SessionDep, me: Curren
     buyer_wallet = by_user.get(buyer.id) or await _wallet_for_update(session, buyer.id)
     seller_wallet = by_user.get(me.id) or await _wallet_for_update(session, me.id)
     correlation = uuid.uuid4()
-    _ledger_change(
-        session,
-        buyer_wallet,
-        -offer.amount_stars,
-        kind="gift_purchase",
-        description=f"Покупка {gift.name}",
-        correlation_id=correlation,
-        counterparty_id=me.id,
-        entity_type="gift",
-        entity_id=str(gift.id),
-    )
+    if offer.held_stars:
+        # Already taken when the offer was made; it now simply changes hands.
+        offer.held_stars = 0
+    else:
+        _ledger_change(
+            session,
+            buyer_wallet,
+            -offer.amount_stars,
+            kind="gift_purchase",
+            description=f"Покупка {gift.name}",
+            correlation_id=correlation,
+            counterparty_id=me.id,
+            entity_type="gift",
+            entity_id=str(gift.id),
+        )
     _ledger_change(
         session,
         seller_wallet,
@@ -16132,13 +16232,7 @@ async def accept_gift_offer(offer_id: uuid.UUID, session: SessionDep, me: Curren
                 entity_id=str(gift.id),
             )
         )
-    await session.execute(
-        update(GiftOffer)
-        .where(
-            GiftOffer.gift_id == gift.id, GiftOffer.id != offer.id, GiftOffer.status == "pending"
-        )
-        .values(status="rejected", resolved_at=utcnow())
-    )
+    await _release_gift_offers(session, GiftOffer.gift_id == gift.id, GiftOffer.id != offer.id)
     await session.commit()
     await _refresh_offer_cards(session, [offer.id, *(losing.id for losing in losing_offers)])
     return await render_gift(session, gift, buyer, me)
@@ -16163,6 +16257,7 @@ async def decline_gift_offer(
         )
     if offer.status != "pending":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Предложение уже закрыто")
+    await _refund_offer(session, offer)
     offer.status = "declined"
     offer.resolved_at = utcnow()
     session.add(
@@ -16199,6 +16294,7 @@ async def cancel_gift_offer(
         )
     if offer.status != "pending":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Предложение уже закрыто")
+    await _refund_offer(session, offer)
     offer.status = "cancelled"
     offer.resolved_at = utcnow()
     await session.commit()

@@ -35,6 +35,7 @@ import { z } from "zod";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { GiftAuctionFold } from "./gift-auction-fold";
+import { OfferLengthPicker, type OfferHours } from "./gift-offer-length";
 import { nickStyle } from "@/lib/profile-color";
 import type { Gift as GiftType } from "@/lib/types";
 import { plural, relativeTime } from "@/lib/utils";
@@ -479,13 +480,16 @@ function GiftDialog({
       close();
     },
   });
+  const [offerHours, setOfferHours] = useState<OfferHours>(24);
   const offer = useMutation({
     mutationFn: ({ stars_amount }: z.output<typeof offerSchema>) =>
-      api.makeGiftOffer(gift.id, stars_amount),
+      api.makeGiftOffer(gift.id, stars_amount, offerHours),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ["gift-offers", gift.id],
-      });
+      await Promise.all(
+        [["gift-offers", gift.id], ["gift-offers-outgoing"], ["me"], ["stars-wallet"]].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      );
       setFeedback(t("Offer sent to the owner"));
       offerForm.reset();
     },
@@ -997,7 +1001,6 @@ function GiftDialog({
                 offerOpen ? (
                   <form className="gift-fold" onSubmit={offerForm.handleSubmit((values) => offer.mutate(values))}>
                     <h3 className="gift-fold-title">{t("Offer a price")}</h3>
-                    <p className="mb-0 mt-1 text-sm text-[var(--muted)]">{t("Stars are reserved only after the owner accepts the offer.")}</p>
                     <div className="mt-3 flex gap-2">
                       <label className="field flex min-w-0 flex-1 items-center gap-2 px-3">
                         <Star size={17} className="text-[var(--stars)]" weight="fill" />
@@ -1007,6 +1010,7 @@ function GiftDialog({
                         {offer.isPending ? t("Sending…") : t("Offer")}
                       </button>
                     </div>
+                    <OfferLengthPicker value={offerHours} onChange={setOfferHours} />
                     <p className="gift-popup-error">{offerForm.formState.errors.stars_amount?.message ?? offer.error?.message}</p>
                   </form>
                 ) : (

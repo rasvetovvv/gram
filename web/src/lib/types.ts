@@ -749,8 +749,9 @@ export type GiftSummary = Pick<
 export type MessageGiftOffer = {
   id: string;
   amount_stars: number;
-  status: "pending" | "accepted" | "declined" | "rejected" | "cancelled";
+  status: "pending" | "accepted" | "declined" | "rejected" | "cancelled" | "expired";
   resolved_at: string | null;
+  expires_at?: string | null;
 };
 
 /** The account's own switches: who may see it, and what may interrupt it. */
@@ -1017,9 +1018,12 @@ export type GiftOffer = {
   buyer: User;
   seller: User;
   amount_stars: number;
-  status: "pending" | "accepted" | "declined" | "cancelled";
+  status: "pending" | "accepted" | "declined" | "rejected" | "cancelled" | "expired";
   created_at: string;
   resolved_at?: string | null;
+  /** When it lapses and the held stars go back. */
+  expires_at?: string | null;
+  held_stars?: number;
 };
 
 export type UsernameHistoryEvent = {

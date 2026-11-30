@@ -1684,6 +1684,11 @@ class GiftOffer(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Stars taken from the buyer when the offer was made and not yet paid out or returned.
+    # Offers from before holding existed carry 0 and are paid on acceptance, as they were.
+    held_stars: Mapped[int] = mapped_column(Integer, default=0)
+    # Past this the offer lapses and the held stars go back to the buyer.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class GiftAuction(Base):

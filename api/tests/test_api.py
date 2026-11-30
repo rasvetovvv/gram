@@ -24,6 +24,7 @@ from app.models import (
     GiftAuction,
     GiftCollectible,
     GiftModel,
+    GiftOffer,
     LegalReport,
     Message,
     PendingRegistration,
@@ -2057,6 +2058,65 @@ async def test_gift_auction_bids_refunds_lock_and_settlement(
     assert (await client.get("/api/gifts/auctions")).json() == []
 
 
+async def test_gift_offers_hold_stars_and_return_them_on_every_ending(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """An offer takes the stars at once; every ending but acceptance gives them back."""
+    _, lot = await _auction_lots(client, db_session)
+
+    async def balance() -> int:
+        return (await client.get("/api/stars/wallet")).json()["balance"]
+
+    async def offer(amount: int, hours: int = 24) -> str:
+        made = await client.post(
+            f"/api/gifts/{lot.id}/offers", json={"amount_stars": amount, "hours": hours}
+        )
+        assert made.status_code == 201, made.text
+        assert made.json()["held_stars"] == amount
+        return made.json()["id"]
+
+    # Withdrawn: back at once.
+    await login_as(client, "bidder_one")
+    first = await offer(100)
+    assert await balance() == 900
+    assert (await client.post(f"/api/gifts/offers/{first}/cancel")).status_code == 200
+    assert await balance() == 1000
+
+    # Declined by the owner: back at once.
+    declined = await offer(200, hours=6)
+    await login_demo(client)
+    assert (await client.post(f"/api/gifts/offers/{declined}/decline")).status_code == 200
+    await login_as(client, "bidder_one")
+    assert await balance() == 1000
+
+    # Lapsed: the time runs out and the stars return.
+    lapsing = await offer(300)
+    row = await db_session.get(GiftOffer, uuid.UUID(lapsing))
+    assert row is not None
+    row.expires_at = utcnow() - timedelta(seconds=1)
+    await db_session.commit()
+    mine = (await client.get("/api/gifts/offers/outgoing")).json()
+    assert next(item for item in mine if item["id"] == lapsing)["status"] == "expired"
+    assert await balance() == 1000
+
+    # Two live offers; the owner accepts one, the other is returned.
+    winning = await offer(400)
+    await login_as(client, "bidder_two")
+    losing = await offer(150)
+    assert await balance() == 850
+    await login_demo(client)
+    seller_before = await balance()
+    accepted = await client.post(f"/api/gifts/offers/{winning}/accept")
+    assert accepted.status_code == 200, accepted.text
+    assert await balance() == seller_before + 400
+    await login_as(client, "bidder_one")
+    assert await balance() == 600  # paid once, when the offer was made
+    await login_as(client, "bidder_two")
+    assert await balance() == 1000
+    outgoing = (await client.get("/api/gifts/offers/outgoing")).json()
+    assert {item["id"]: item["status"] for item in outgoing}[losing] == "rejected"
+
+
 async def test_gift_resale_filters_and_sorts_before_paging(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
@@ -2534,7 +2594,9 @@ async def test_a_gift_offer_lands_in_the_sellers_chat_and_follows_the_answer(
     mine = await _offer_card(client)
     assert mine["is_mine"] is True
     assert mine["gift"]["id"] == gift_id
-    assert mine["gift_offer"] == {
+    card = dict(mine["gift_offer"])
+    assert card.pop("expires_at") is not None  # held for a day unless answered
+    assert card == {
         "id": offer_id,
         "amount_stars": 120,
         "status": "pending",

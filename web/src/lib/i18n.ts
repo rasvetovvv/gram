@@ -1028,6 +1028,11 @@ const RU: Record<string, string> = {
   "Auction length": "Длительность аукциона",
   "Starting bid in stars": "Стартовая ставка в звёздах",
   "Start": "Начать",
+  "Offer valid for": "Срок предложения",
+  "Stars are held until the owner answers. If the offer is declined, withdrawn or expires, they come back.": "Звёзды замораживаются до ответа владельца. Если предложение отклонят, вы его отзовёте или истечёт срок — они вернутся.",
+  "Expired — stars returned": "Истекло — звёзды вернулись",
+  "The offer expired — stars returned": "Срок предложения истёк — звёзды вернулись",
+  "The offer expired": "Срок предложения истёк",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

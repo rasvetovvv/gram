@@ -91,7 +91,8 @@ const OFFER_OUTCOME: Record<string, { mine: string; theirs: string; tone: "good"
   accepted: { mine: "Offer accepted — the gift is yours", theirs: "You sold this gift", tone: "good" },
   declined: { mine: "Offer declined", theirs: "You declined this offer", tone: "bad" },
   rejected: { mine: "Sold to another buyer", theirs: "Sold to another buyer", tone: "quiet" },
-  cancelled: { mine: "You withdrew the offer", theirs: "The offer was withdrawn", tone: "quiet" }
+  cancelled: { mine: "You withdrew the offer", theirs: "The offer was withdrawn", tone: "quiet" },
+  expired: { mine: "The offer expired — stars returned", theirs: "The offer expired", tone: "quiet" }
 };
 
 /**
@@ -114,7 +115,9 @@ export function GiftOfferCard({ message, chatId }: { message: Message; chatId: s
       queryClient.invalidateQueries({ queryKey: ["messages", chatId] }),
       queryClient.invalidateQueries({ queryKey: ["gifts"] }),
       queryClient.invalidateQueries({ queryKey: ["stars-wallet"] }),
-      queryClient.invalidateQueries({ queryKey: ["stars"] })
+      queryClient.invalidateQueries({ queryKey: ["stars"] }),
+      // The balance pill: a withdrawn or declined offer returns held stars.
+      queryClient.invalidateQueries({ queryKey: ["me"] })
     ]);
   };
   const accept = useMutation({

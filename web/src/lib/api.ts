@@ -1164,10 +1164,11 @@ export const api = {
   giftOffers: (id: string) => request<GiftOffer[]>(`/api/gifts/${id}/offers`),
   incomingGiftOffers: () => request<GiftOffer[]>("/api/gifts/offers/incoming"),
   outgoingGiftOffers: () => request<GiftOffer[]>("/api/gifts/offers/outgoing"),
-  makeGiftOffer: (id: string, starsAmount: number) =>
+  /** The stars are held from now until the owner answers or `hours` pass. */
+  makeGiftOffer: (id: string, starsAmount: number, hours = 24) =>
     request<GiftOffer>(`/api/gifts/${id}/offers`, {
       method: "POST",
-      body: JSON.stringify({ amount_stars: starsAmount })
+      body: JSON.stringify({ amount_stars: starsAmount, hours })
     }),
   acceptGiftOffer: (offerId: string) =>
     request<Gift>(`/api/gifts/offers/${offerId}/accept`, { method: "POST" }),

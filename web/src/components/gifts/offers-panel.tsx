@@ -15,7 +15,8 @@ const STATUS: Record<string, { label: string; color: string }> = {
   accepted: { label: "Accepted", color: "var(--online)" },
   declined: { label: "Declined", color: "var(--danger)" },
   cancelled: { label: "Withdrawn", color: "var(--dim)" },
-  rejected: { label: "Sold to someone else", color: "var(--dim)" }
+  rejected: { label: "Sold to someone else", color: "var(--dim)" },
+  expired: { label: "Expired — stars returned", color: "var(--dim)" }
 };
 
 /**
