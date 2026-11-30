@@ -1043,6 +1043,16 @@ const RU: Record<string, string> = {
   "No gifts yet": "Подарков пока нет",
   "Gifts sent to the channel appear here. You can also show your own from a gift's window.": "Здесь появятся подарки, отправленные каналу. Свои можно показать из окна подарка.",
   "Be the first to send a gift to the channel.": "Отправьте каналу подарок первым.",
+  "Friends": "Друзья",
+  "Home city": "Город",
+  "Wallet · TON": "Кошелёк TON",
+  "Online": "Онлайн",
+  "Organization": "Организация",
+  "Address copied": "Адрес скопирован",
+  "Couldn't copy the address": "Не удалось скопировать адрес",
+  "Where you work or what you belong to": "Где вы работаете или к чему относитесь",
+  "A public address people can copy to send you TON. Never your seed phrase.": "Публичный адрес, на который вам смогут отправить TON. Никогда не вставляйте сюда сид-фразу.",
+  "This doesn't look like a TON wallet address": "Это не похоже на адрес TON-кошелька",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

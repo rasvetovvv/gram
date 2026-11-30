@@ -2164,6 +2164,40 @@ async def test_gifts_sent_to_a_channel_show_on_it_while_the_owner_keeps_them(
     assert (await client.get("/api/communities/gift_channel/gifts")).json() == []
 
 
+async def test_profile_organization_ton_wallet_and_friends(client: AsyncClient) -> None:
+    """The reference's «Организация», «Кошелёк TON» and «Друзья» (mutual follows, online)."""
+    await register_partner(client, "mutual")
+    await register_partner(client, "fan")
+    await login_demo(client)
+    wallet = "UQBZf9" + "a" * 36 + "kpzcqE"
+    saved = await client.patch(
+        "/api/users/me", json={"organization": "  GRAM Studio ", "ton_wallet": wallet}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["organization"] == "GRAM Studio"
+    assert saved.json()["ton_wallet"] == wallet
+    bad = await client.patch("/api/users/me", json={"ton_wallet": "my seed phrase words"})
+    assert bad.status_code == 422
+
+    # leon and mutual follow each other; fan only follows leon.
+    assert (await client.post("/api/users/mutual/follow")).status_code in {200, 201}
+    for name in ("mutual", "fan"):
+        await login_as(client, name)
+        assert (await client.post("/api/users/leon/follow")).status_code in {200, 201}
+    friends = (await client.get("/api/users/leon/friends", params={"limit": 200})).json()
+    names = [user["username"] for user in friends["items"]]
+    assert "mutual" in names
+    assert "fan" not in names
+    assert friends["total"] == len(names)
+    # Someone who hides their presence is never counted as online.
+    await login_as(client, "mutual")
+    online_before = (await client.get("/api/users/leon/friends")).json()["online_preview"]
+    assert "mutual" in [user["username"] for user in online_before]
+    await client.patch("/api/users/me/settings", json={"show_online": False})
+    after = (await client.get("/api/users/leon/friends")).json()["online_preview"]
+    assert "mutual" not in [user["username"] for user in after]
+
+
 async def test_gift_resale_filters_and_sorts_before_paging(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:

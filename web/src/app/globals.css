@@ -7867,3 +7867,88 @@ button.ch-info-row:hover .ch-info-value, a.ch-info-row:hover .ch-info-value { op
 .cm-skeleton { display: block; height: 56px; margin: 10px 20px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); }
 .cm-empty { display: grid; justify-items: center; gap: 8px; padding: 40px 20px; color: #8a8a8a; text-align: center; }
 @media (prefers-reduced-motion: reduce) { .cm-sheet { animation: none; } }
+
+/* Profile link chips, after the reference: known services as squares in their colour, any other
+   site as a pill with a globe and its name. */
+.profile-link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.profile-link-square,
+.profile-link-pill {
+  display: inline-flex;
+  height: 44px;
+  align-items: center;
+  border-radius: 14px;
+  transition: transform 140ms ease, filter 160ms ease, background 160ms ease;
+}
+.profile-link-square {
+  width: 44px;
+  justify-content: center;
+  background: var(--chip, #3b9bff);
+  color: #fff;
+}
+.profile-link-pill {
+  max-width: 230px;
+  gap: 8px;
+  padding: 0 14px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.profile-link-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-link-square:hover { filter: brightness(1.12); }
+.profile-link-pill:hover { background: rgba(255, 255, 255, 0.11); }
+.profile-link-square:active, .profile-link-pill:active { transform: scale(0.96); }
+
+/* «Друзья»: the label with its count, «Все ›», six faces, then «Онлайн N» with stacked faces. */
+.profile-friends-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.profile-friends-head b { margin-left: 6px; color: var(--ink); }
+.profile-friends-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 14px;
+  color: var(--muted);
+  transition: color 160ms ease;
+}
+.profile-friends-all:hover { color: var(--ink); }
+.profile-friends-row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+.profile-friend {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.profile-friend span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-friend:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.profile-friends-online {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 15px;
+  color: var(--muted);
+}
+.profile-friends-online b { color: var(--ink); }
+.profile-friends-stack { display: inline-flex; }
+.profile-friends-stack > * + * { margin-left: -8px; }
+@media (max-width: 520px) {
+  .profile-friends-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .profile-friends-row > :nth-child(n + 5) { display: none; }
+}

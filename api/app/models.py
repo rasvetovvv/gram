@@ -276,6 +276,10 @@ class UserProfileDetails(Base):
     # single column above stays the first of them, so every older reader keeps working.
     featured_community_slugs: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     role_title: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # «Организация» on the profile: where the owner works or belongs, in their own words.
+    organization: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # «Кошелёк TON»: a public address people can copy to send to. Never a key.
+    ton_wallet: Mapped[str | None] = mapped_column(String(80), nullable=True)
     # Authored by the profile owner and shown to every visitor, not a viewer-private memo.
     profile_note: Mapped[str | None] = mapped_column(String(200), nullable=True)
     # Links on the profile, in the owner's order: [{"url": ..., "title": ...}]. The icon is chosen

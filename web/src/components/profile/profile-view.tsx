@@ -1,6 +1,7 @@
 "use client";
 
-import { linkService } from "@/lib/profile-links";
+import { ProfileFriends } from "./profile-friends";
+import { ProfileLinkChips } from "./profile-link-chips";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -21,7 +22,6 @@ import {
   EyeOff,
   Gift as GiftIcon,
   Globe,
-  Code2,
   Grid3X3,
   ImageIcon,
   Link2,
@@ -38,13 +38,14 @@ import {
   QrCode,
   RefreshCw,
   Reply,
-  Send,
   ShieldCheck,
   Sparkles,
   Star,
   UsersRound,
   X,
-  Sticker as StickerIcon
+  Sticker as StickerIcon,
+  Buildings,
+  WalletCards
 } from "@/components/icons";
 import Image from "next/image";
 import Link from "next/link";
@@ -577,6 +578,7 @@ export function ProfileView({ username }: { username: string }) {
           </button>
         ) : null}
 
+        <ProfileMeta profile={profile} />
         {/* Badges are a choice, so their owner gets the way to make it right where they show. */}
         {profile.badges?.length || isMe ? (
         <div className="profile-badges-row mt-4 flex flex-wrap items-center gap-2">
@@ -594,7 +596,6 @@ export function ProfileView({ username }: { username: string }) {
           ) : null}
         </div>
         ) : null}
-        <ProfileMeta profile={profile} />
 
         {!isMe && !profile.blocked_me && profile.paid_subscription_enabled && (profile.subscription_price_stars ?? 0) > 0 ? (
           <button
@@ -613,6 +614,7 @@ export function ProfileView({ username }: { username: string }) {
             <Star size={18} fill="currentColor" />{profile.is_subscribed ? tr("Paid subscription active") : `${tr("Subscribe to the author")} ${profile.subscription_price_stars} ★ / ${tr("mo")}`}
           </button>
         ) : null}
+        <ProfileLinkChips profile={profile} />
       </section>
       {stickerEditor.editing && meQuery.data ? (
         <StickerTray
@@ -655,6 +657,7 @@ export function ProfileView({ username }: { username: string }) {
         </section>
       ) : null}
       {profile.profile_song_url ? <ProfileSong profile={profile} audioRef={audioRef} playing={songPlaying} toggle={toggleSong} onEnded={() => setSongPlaying(false)} /> : null}
+      <ProfileFriends username={profile.username} />
       {stories.length ? <><StoryPreviewRow stories={stories} onOpen={() => setTab("stories")} /><ProfileRule /></> : null}
 
       {profile.verified ? <><div className="mx-4 mb-3 flex items-center gap-1.5 text-[13px] text-[var(--ink)]"><ShieldCheck size={15} className="flex-none text-[var(--verified)]" /><span>{tr("GRAM's team has confirmed this profile is official.")}</span></div><ProfileRule /></> : null}
@@ -949,7 +952,9 @@ const INFO_TILES = {
   telegram: "linear-gradient(160deg, #6ccdff, #229ed9)",
   number: "linear-gradient(160deg, #b9a8ff, #6d5fc4)",
   username: "linear-gradient(160deg, #9aa8ff, #4f63e0)",
-  about: "linear-gradient(160deg, #c7c7d1, #7c7c8c)"
+  about: "linear-gradient(160deg, #c7c7d1, #7c7c8c)",
+  organization: "linear-gradient(160deg, #c4a8ff, #7c4ddb)",
+  wallet: "linear-gradient(160deg, #59c3ff, #0088cc)"
 } as const;
 
 /** The same tiles as one flat colour, for the styles that tint, outline or colour only the glyph. */
@@ -962,7 +967,9 @@ const INFO_SOLID: Record<keyof typeof INFO_TILES, string> = {
   telegram: "#3bb3ee",
   number: "#9583f0",
   username: "#6f80f0",
-  about: "#a3a3b5"
+  about: "#a3a3b5",
+  organization: "#9a6ef0",
+  wallet: "#1aa3ef"
 };
 
 /**
@@ -1053,14 +1060,28 @@ function InfoRow({
   );
 }
 
-/** A social link reads as the handle it points at (`@leon`), falling back to its host. */
-function socialHandle(url: string): string {
-  try {
-    const segment = new URL(url).pathname.split("/").filter(Boolean)[0];
-    return segment ? `@${segment.replace(/^@/, "")}` : websiteLabel(url);
-  } catch {
-    return websiteLabel(url);
-  }
+/** «UQBZf9…kpzcqE», copied whole on a click — an address is for pasting, not for reading. */
+function TonWallet({ address }: { address: string }) {
+  const { t } = useLocale();
+  const { notify } = useToast();
+  const short = address.length > 16 ? `${address.slice(0, 6)}…${address.slice(-6)}` : address;
+  return (
+    <button
+      type="button"
+      className="font-mono text-[var(--link)]"
+      title={address}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(address);
+          notify(t("Address copied"), { variant: "success" });
+        } catch {
+          notify(t("Couldn't copy the address"), { variant: "error" });
+        }
+      }}
+    >
+      {short}
+    </button>
+  );
 }
 
 function ProfileMeta({ profile }: { profile: User }) {
@@ -1094,25 +1115,11 @@ function ProfileMeta({ profile }: { profile: User }) {
         label="Username"
       />
       {profile.bio ? <InfoRow tile="about" icon={FileText} value={<span className="whitespace-pre-wrap break-words">{profile.bio}</span>} label="About" wrap /> : null}
-      {profile.location ? <InfoRow tile="location" icon={MapPin} value={profile.location} label="Location" /> : null}
-      {profile.website_url ? <InfoRow tile="website" icon={Globe} value={websiteLabel(profile.website_url)} label="Website" href={profile.website_url} /> : null}
       {birthday ? <InfoRow tile="birthday" icon={GiftIcon} value={birthday} label="Birthday" /> : null}
-      {profile.github_url ? <InfoRow tile="github" icon={Code2} value={socialHandle(profile.github_url)} label="GitHub" href={profile.github_url} /> : null}
-      {profile.telegram_url ? <InfoRow tile="telegram" icon={Send} value={socialHandle(profile.telegram_url)} label="Telegram" href={profile.telegram_url} /> : null}
-      {(profile.profile_links ?? []).map((link, index) => {
-        const service = linkService(link.url);
-        return (
-          <InfoRow
-            key={`${index}-${link.url}`}
-            tile="website"
-            color={service.tile}
-            icon={service.icon}
-            value={link.title || (service.name === "Website" ? service.host : socialHandle(link.url))}
-            label={service.name === "Website" ? service.host : service.name}
-            href={link.url}
-          />
-        );
-      })}
+      {profile.organization ? <InfoRow tile="organization" icon={Buildings} value={profile.organization} label="Organization" /> : null}
+      {profile.location ? <InfoRow tile="location" icon={MapPin} value={profile.location} label="Home city" /> : null}
+      {profile.ton_wallet ? <InfoRow tile="wallet" icon={WalletCards} value={<TonWallet address={profile.ton_wallet} />} label="Wallet · TON" /> : null}
+      {profile.website_url ? <InfoRow tile="website" icon={Globe} value={websiteLabel(profile.website_url)} label="Website" href={profile.website_url} /> : null}
       {profile.extra_tags?.length ? (
         <div className="profile-extra-tags" aria-label="Tags">
           {profile.extra_tags.map((tag) => (

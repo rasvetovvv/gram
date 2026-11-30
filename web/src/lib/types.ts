@@ -121,6 +121,9 @@ export type User = {
   /** Special check-marks after the name, in the owner's order. */
   name_marks?: string[];
   streak_days?: number;
+  /** «Организация» and «Кошелёк TON» rows. */
+  organization?: string | null;
+  ton_wallet?: string | null;
   /** Links on the profile in the owner's order; the icon comes from the address. */
   profile_links?: { url: string; title: string }[];
   /** Extra words to be found by, shown as #chips. */
@@ -863,6 +866,8 @@ export type ProfileUpdateInput = {
   /** Up to three of the owner's own communities, in the order they chose. */
   profile_links?: { url: string; title: string }[];
   extra_tags?: string[];
+  organization?: string | null;
+  ton_wallet?: string | null;
   featured_community_slugs?: string[];
   role_title?: string | null;
   profile_color?: string | null;

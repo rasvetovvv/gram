@@ -69,6 +69,15 @@ const schema = z.object({
   bio: z.string().trim().max(560, "No more than 560 characters"),
   location: z.string().trim().max(80, "No more than 80 characters"),
   role_title: z.string().trim().max(100, "No more than 100 characters"),
+  organization: z.string().trim().max(80, "No more than 80 characters"),
+  ton_wallet: z
+    .string()
+    .trim()
+    .max(80)
+    .refine(
+      (value) => !value || /^[EUk0]Q[A-Za-z0-9_-]{46}$/.test(value) || /^-?[0-9]:[0-9a-fA-F]{64}$/.test(value),
+      "This doesn't look like a TON wallet address"
+    ),
   interests: z.string().max(240, "That list is too long"),
   profile_links: z.array(
     z.object({
@@ -235,6 +244,8 @@ export function ProfileEditSheet({
       bio: "",
       location: "",
       role_title: "",
+      organization: "",
+      ton_wallet: "",
       interests: "",
       profile_links: [],
       extra_tags: [],
@@ -293,6 +304,8 @@ export function ProfileEditSheet({
       bio: profile.bio ?? "",
       location: profile.location ?? "",
       role_title: profile.role_title ?? "",
+      organization: profile.organization ?? "",
+      ton_wallet: profile.ton_wallet ?? "",
       interests: (profile.interests ?? []).join(", "),
       profile_links: (profile.profile_links ?? []).map((link) => ({
         url: link.url,
@@ -339,6 +352,8 @@ export function ProfileEditSheet({
         bio: values.bio,
         location: values.location || null,
         role_title: values.role_title || null,
+        organization: values.organization || null,
+        ton_wallet: values.ton_wallet || null,
         profile_color: values.profile_color,
         name_font: values.name_font,
         name_effect: values.name_effect,
@@ -624,6 +639,26 @@ export function ProfileEditSheet({
                         className="field px-4"
                         placeholder="Founder & photographer"
                         {...form.register("role_title")}
+                      />
+                    </Field>
+                    <Field
+                      label="Organization"
+                      hint="Where you work or what you belong to"
+                      error={form.formState.errors.organization?.message}
+                    >
+                      <input className="field px-4" placeholder="GRAM Studio" {...form.register("organization")} />
+                    </Field>
+                    <Field
+                      label="TON wallet"
+                      hint="A public address people can copy to send you TON. Never your seed phrase."
+                      error={form.formState.errors.ton_wallet?.message}
+                    >
+                      <input
+                        className="field px-4 font-mono text-[14px]"
+                        placeholder="UQ…"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        {...form.register("ton_wallet")}
                       />
                     </Field>
                     <Field

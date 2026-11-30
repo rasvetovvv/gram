@@ -282,6 +282,7 @@ from app.schemas import (
     EmailChallengeResendRequest,
     EmailCodeVerifyRequest,
     FeedPost,
+    FriendsOut,
     FollowRequestOut,
     FollowState,
     ForbesEntry,
@@ -1391,6 +1392,8 @@ async def render_profile(
             or ([details.featured_community_slug] if details and details.featured_community_slug else [])
         ),
         role_title=details.role_title if details else None,
+        organization=details.organization if details else None,
+        ton_wallet=details.ton_wallet if details else None,
         profile_links=list((details.profile_links if details else None) or []),
         extra_tags=list((details.extra_tags if details else None) or []),
         streak_days=details.streak_days if details else 0,
@@ -3572,6 +3575,8 @@ async def update_current_profile(  # noqa: C901, PLR0912, PLR0915
         "featured_community_slug",
         "featured_community_slugs",
         "role_title",
+        "organization",
+        "ton_wallet",
         "streak_days",
         "profile_links",
         "extra_tags",
@@ -5381,6 +5386,51 @@ async def user_followers(username: str, session: SessionDep, me: CurrentUser) ->
         )
     ).all()
     return [compact_user(user) for user in users]
+
+
+@app.get("/api/users/{username}/friends", response_model=FriendsOut, tags=["social graph"])
+async def user_friends(
+    username: str,
+    session: SessionDep,
+    me: CurrentUser,
+    limit: Annotated[int, Query(ge=1, le=200)] = 12,
+) -> FriendsOut:
+    """
+    «Друзья» on a profile: people this account follows who follow it back.
+
+    Public like the follower lists it is made from. «Онлайн» counts only people who show their
+    presence — someone who hid it is never revealed by a friend's page.
+    """
+    del me
+    target = await resolve_user(session, username)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+    back = aliased(Follow)
+    friends = (
+        await session.scalars(
+            select(User)
+            .join(Follow, and_(Follow.following_id == User.id, Follow.follower_id == target.id))
+            .join(back, and_(back.follower_id == User.id, back.following_id == target.id))
+            .order_by(User.is_online.desc(), User.followers_count.desc(), User.username)
+        )
+    ).all()
+    hidden = set(
+        (
+            await session.scalars(
+                select(UserSettings.user_id).where(
+                    UserSettings.user_id.in_([user.id for user in friends]),
+                    UserSettings.show_online.is_(False),
+                )
+            )
+        ).all()
+    ) if friends else set()
+    online = [user for user in friends if user.is_online and user.id not in hidden]
+    return FriendsOut(
+        total=len(friends),
+        online=len(online),
+        items=[compact_user(user) for user in friends[:limit]],
+        online_preview=[compact_user(user) for user in online[:3]],
+    )
 
 
 @app.get("/api/users/{username}/following", response_model=list[UserCompact], tags=["social graph"])

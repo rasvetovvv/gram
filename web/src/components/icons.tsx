@@ -188,6 +188,7 @@ import {
   UserMinus as PhUserMinus,
   VideoCamera as PhVideoCamera,
   Wallet as PhWallet,
+  Buildings as PhBuildings,
   MagicWand as PhMagicWand,
   DiceFive as PhDiceFive,
   ArrowsLeftRight as PhArrowsLeftRight,
@@ -414,4 +415,5 @@ export const UserMinus = icon(PhUserMinus, "UserMinus");
 export const Users2 = icon(PhUsers, "Users2");
 export const Video = icon(PhVideoCamera, "Video");
 export const WalletCards = icon(PhWallet, "WalletCards");
+export const Buildings = icon(PhBuildings, "Buildings");
 export const WandSparkles = icon(PhMagicWand, "WandSparkles");

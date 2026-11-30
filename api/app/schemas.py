@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
@@ -277,6 +278,8 @@ class UserProfile(UserCompact):
     # first of them.
     featured_community_slugs: list[str] = Field(default_factory=list)
     role_title: str | None = None
+    organization: str | None = None
+    ton_wallet: str | None = None
     profile_links: list[ProfileLink] = Field(default_factory=list)
     extra_tags: list[str] = Field(default_factory=list)
     streak_days: int = 0
@@ -474,6 +477,19 @@ ExtraTag = Annotated[
 ]
 
 
+TON_FRIENDLY = re.compile(r"^[EUk0]Q[A-Za-z0-9_-]{46}$")
+TON_RAW = re.compile(r"^-?[0-9]:[0-9a-fA-F]{64}$")
+
+
+class FriendsOut(ApiModel):
+    """«Друзья»: people who follow each other with this account, and how many are online."""
+
+    total: int
+    online: int
+    items: list[UserCompact]
+    online_preview: list[UserCompact]
+
+
 class ProfileUpdate(BaseModel):
     username: Username | None = None
     display_name: Annotated[str | None, Field(min_length=1, max_length=80)] = None
@@ -501,6 +517,8 @@ class ProfileUpdate(BaseModel):
     profile_song_url: Annotated[str | None, Field(max_length=500)] = None
     featured_community_slug: CommunitySlug | None = None
     role_title: Annotated[str | None, Field(max_length=100)] = None
+    organization: Annotated[str | None, Field(max_length=80)] = None
+    ton_wallet: Annotated[str | None, Field(max_length=80)] = None
     profile_color: Annotated[str | None, Field(max_length=24, pattern=r"^[a-z_]+$")] = None
     name_font: NameFont | None = None
     name_effect: NameEffect | None = None
@@ -574,12 +592,27 @@ class ProfileUpdate(BaseModel):
         return normalized
 
     @field_validator(
-        "profile_song_title", "profile_song_artist", "featured_community_slug", "role_title"
+        "profile_song_title",
+        "profile_song_artist",
+        "featured_community_slug",
+        "role_title",
+        "organization",
     )
     @classmethod
     def normalize_optional_text(cls, value: str | None) -> str | None:
         normalized = value.strip() if value else ""
         return normalized or None
+
+    @field_validator("ton_wallet")
+    @classmethod
+    def ton_address(cls, value: str | None) -> str | None:
+        """A TON address as wallets print it: 48 url-safe characters, or the raw `0:<hex>` form."""
+        cleaned = (value or "").strip()
+        if not cleaned:
+            return None
+        if not (TON_FRIENDLY.fullmatch(cleaned) or TON_RAW.fullmatch(cleaned)):
+            raise ValueError("Это не похоже на адрес TON-кошелька")
+        return cleaned
 
     @field_validator("birthday")
     @classmethod

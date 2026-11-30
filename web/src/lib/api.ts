@@ -453,6 +453,11 @@ export const api = {
   myBlocked: () => request<User[]>("/api/users/me/blocked"),
   followers: (username: string) =>
     request<User[]>(`/api/users/${userPath(username)}/followers`),
+  /** «Друзья»: mutual follows, how many there are and how many are online. */
+  userFriends: (username: string, limit = 12) =>
+    request<{ total: number; online: number; items: User[]; online_preview: User[] }>(
+      `/api/users/${userPath(username)}/friends?limit=${limit}`
+    ),
   following: (username: string) =>
     request<User[]>(`/api/users/${userPath(username)}/following`),
   profileStories: (username: string) =>
