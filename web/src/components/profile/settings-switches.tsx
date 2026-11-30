@@ -48,19 +48,20 @@ function Toggle({
   disabled?: boolean;
   onChange: (next: boolean) => void;
 }) {
+  const { t } = useLocale();
   return (
     <div className="flex items-start gap-3 rounded-[16px] bg-[var(--surface-raised)] p-3">
       <span className="min-w-0 flex-1">
-        <span className="block text-[0.95rem] font-bold">{label}</span>
+        <span className="block text-[0.95rem] font-bold">{t(label)}</span>
         {hint ? (
-          <span className="mt-0.5 block text-[0.8rem] leading-5 text-[var(--muted)]">{hint}</span>
+          <span className="mt-0.5 block text-[0.8rem] leading-5 text-[var(--muted)]">{t(hint)}</span>
         ) : null}
       </span>
       <button
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-label={label}
+        aria-label={t(label)}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className="relative mt-0.5 h-6 w-11 flex-none rounded-full transition disabled:opacity-50"
@@ -103,10 +104,11 @@ function Choice<T extends string>({
   disabled?: boolean;
   onChange: (next: T) => void;
 }) {
+  const { t } = useLocale();
   return (
     <div className="grid gap-1.5 rounded-[16px] bg-[var(--surface-raised)] p-3">
-      <span className="text-[0.95rem] font-bold">{label}</span>
-      <div role="radiogroup" aria-label={label} className="grid gap-1">
+      <span className="text-[0.95rem] font-bold">{t(label)}</span>
+      <div role="radiogroup" aria-label={t(label)} className="grid gap-1">
         {options.map((option) => (
           <button
             key={option.value}
@@ -119,9 +121,9 @@ function Choice<T extends string>({
             style={value === option.value ? { background: "rgba(255,255,255,.06)" } : undefined}
           >
             <span className="min-w-0 flex-1">
-              <span className="block text-[0.9rem] font-semibold">{option.title}</span>
+              <span className="block text-[0.9rem] font-semibold">{t(option.title)}</span>
               <span className="block text-[0.78rem] leading-4 text-[var(--muted)]">
-                {option.hint}
+                {t(option.hint)}
               </span>
             </span>
             <span
@@ -155,7 +157,7 @@ export function PrivacySettings() {
   return (
     <div className="mt-4 grid gap-3">
       <p className="mb-0 text-[0.86rem] leading-5 text-[var(--muted)]">
-        Who can see when you&apos;re online, and who can view your posts.
+        {t("Who can see when you're online, and who can view your posts.")}
       </p>
       {loading || !settings ? (
         <Loading />
@@ -261,7 +263,7 @@ export function PrivacySettings() {
           />
           <p className="m-0 flex items-start gap-2 rounded-[14px] bg-white/[0.04] p-3 text-[0.8rem] leading-5 text-[var(--muted)]">
             <Lock size={14} className="mt-0.5 flex-none" />
-            Notes about other people are visible only to you — this doesn&apos;t depend on settings.
+            {t("Notes about other people are visible only to you — this doesn't depend on settings.")}
           </p>
         </>
       )}
@@ -271,6 +273,7 @@ export function PrivacySettings() {
 
 export function NotificationSettings() {
   const { settings, loading, update } = useSettings();
+  const { t } = useLocale();
   const rows: { key: keyof AccountSettings; label: string; hint: string }[] = [
     { key: "notify_likes", label: "Likes", hint: "When someone likes your post." },
     { key: "notify_comments", label: "Replies and communities", hint: "Comments and community activity." },
@@ -282,7 +285,7 @@ export function NotificationSettings() {
   return (
     <div className="mt-4 grid gap-3">
       <p className="mb-0 text-[0.86rem] leading-5 text-[var(--muted)]">
-        What to show in the notifications list and popups.
+        {t("What to show in the notifications list and popups.")}
       </p>
       {loading || !settings ? (
         <Loading rows={4} />

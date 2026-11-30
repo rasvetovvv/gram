@@ -8,11 +8,13 @@ import {
   Check,
   Crown,
   Hand,
+  Hash,
   ImagePlus,
   Palette,
   Plug,
   RefreshCw,
   Shield,
+  LogOut,
   UserRound,
   Users,
   X,
@@ -29,7 +31,7 @@ import { AccountSwitcher, MAX_DEVICE_ACCOUNTS } from "../auth/account-switcher";
 import { useLogout } from "../auth/use-logout";
 import { NAME_EFFECTS, NAME_FONTS, PROFILE_THEMES, nameFace, nickStyle } from "@/lib/profile-color";
 import { useLocale } from "@/lib/i18n";
-import { BottomSheet } from "../ui/bottom-sheet";
+import * as Dialog from "@radix-ui/react-dialog";
 import { UserAvatar } from "../user-avatar";
 import { NotificationSettings, PrivacySettings, StatusSettings } from "./settings-switches";
 import { AmbientEffect, CursorTrail, PROFILE_EFFECTS, PROFILE_TRAILS } from "./profile-effects";
@@ -40,13 +42,14 @@ import { Gift as GiftGlyph, Globe, MapPin } from "@/components/icons";
 import { profileTheme } from "@/lib/profile-color";
 
 const TABS = [
-  { value: "account", label: "Account", icon: UserRound },
-  { value: "accounts", label: "Accounts", icon: Users },
-  { value: "appearance", label: "Appearance", icon: Palette },
-  { value: "integrations", label: "Integrations", icon: Plug },
-  { value: "security", label: "Security", icon: Shield },
-  { value: "privacy", label: "Privacy", icon: Hand },
-  { value: "notifications", label: "Notifications", icon: Bell },
+  { value: "account", label: "Account", hint: "Name, username, avatar, about", icon: UserRound },
+  { value: "appearance", label: "Appearance", hint: "Background, palette, font, effects", icon: Palette },
+  { value: "frames", label: "Frames", hint: "Avatar ring, profile frame", icon: Hash },
+  { value: "integrations", label: "Integrations", hint: "Music and services", icon: Plug },
+  { value: "security", label: "Security", hint: "Password, sessions, email", icon: Shield },
+  { value: "privacy", label: "Privacy", hint: "Who sees what", icon: Hand },
+  { value: "notifications", label: "Notifications", hint: "What arrives and when", icon: Bell },
+  { value: "accounts", label: "Accounts", hint: "Switch between accounts", icon: Users },
 ] as const;
 
 const schema = z.object({
@@ -193,6 +196,7 @@ export function ProfileEditSheet({
   const avatarInput = useRef<HTMLInputElement>(null);
   const coverInput = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]["value"]>("account");
+  const { t } = useLocale();
   const [feedback, setFeedback] = useState("");
 
   const me = useQuery({
@@ -413,78 +417,47 @@ export function ProfileEditSheet({
   const error = save.error?.message || upload.error?.message;
 
   return (
-    <BottomSheet
+    <Dialog.Root
       open={open}
       onOpenChange={(next) => {
         onOpenChange(next);
         if (!next) setFeedback("");
       }}
-      title="Edit profile"
-      description="Account, appearance, integrations, security, privacy, and notifications."
-      footer={
-        <>
-          <p className="mb-2 min-h-5 text-center text-xs" aria-live="polite">
-            {error ? (
-              <span className="text-[var(--danger)]">{error}</span>
-            ) : feedback ? (
-              <span className="text-[var(--online)]">{feedback}</span>
-            ) : null}
-          </p>
-          <button
-            className="profile-primary-action w-full"
-            onClick={form.handleSubmit((values) => save.mutate(values))}
-            disabled={save.isPending || upload.isPending}
-          >
-            {save.isPending ? "Saving…" : "Save"}
-          </button>
-          <button
-            className="mt-2.5 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border-0 bg-[#17171d] text-[0.95rem] font-extrabold text-[var(--danger)]"
-            onClick={() => logout.mutate()}
-            disabled={logout.isPending}
-          >
-            Log out
-          </button>
-        </>
-      }
     >
-      <div className="-mx-4">
-        <div className="relative flex-none">
-          <div
-            className="flex items-center gap-1.5 overflow-x-auto px-3 pb-3 [scrollbar-width:none]"
-            role="tablist"
-            aria-label="Settings sections"
-          >
-            {TABS.map(({ value, label, icon: Icon }) => (
-              <button
-                key={value}
-                role="tab"
-                aria-selected={tab === value}
-                aria-label={label}
-                title={label}
-                onClick={() => setTab(value)}
-                className="grid size-11 flex-none place-items-center rounded-full border-0 transition-colors"
-                style={
-                  tab === value
-                    ? { background: "#ffffff", color: "#000000" }
-                    : { background: "#17171d", color: "var(--muted)" }
-                }
-              >
-                <Icon size={19} />
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => onOpenChange(false)}
-              className="icon-button ml-auto flex-none bg-[#17171d]"
-              aria-label="Close"
-            >
-              <X size={19} />
-            </button>
-          </div>
-          <div className="h-px bg-[var(--line)]" />
-        </div>
-
-        <div className="px-4 pt-4 sm:px-5">
+      <Dialog.Portal>
+        <Dialog.Overlay className="prem-overlay" />
+        {/* The reference's «Профиль» window: sections on the left with what each holds, the chosen
+            one on the right, and «Сохранить» / «Выйти из аккаунта» pinned under it. */}
+        <Dialog.Content className="settings-modal" aria-describedby={undefined}>
+          <nav className="settings-nav" aria-label={t("Settings sections")}>
+            <div className="settings-nav-head">
+              <Dialog.Title className="m-0 text-[20px] font-bold">{t("Profile")}</Dialog.Title>
+              <Dialog.Close className="settings-close" aria-label={t("Close")}>
+                <X size={18} />
+              </Dialog.Close>
+            </div>
+            <div className="settings-nav-list" role="tablist">
+              {TABS.map(({ value, label, hint, icon: Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === value}
+                  data-active={tab === value}
+                  className="settings-nav-item"
+                  onClick={() => setTab(value)}
+                >
+                  <Icon size={20} />
+                  <span className="min-w-0">
+                    <strong>{t(label)}</strong>
+                    <small>{t(hint)}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </nav>
+          <div className="settings-pane">
+        <div className="settings-body">
           {me.isLoading || !profile ? (
             <div className="space-y-3">
               <div className="skeleton h-40 rounded-[20px]" />
@@ -495,7 +468,7 @@ export function ProfileEditSheet({
                body instead of replacing a tall form with another one under a fixed heading. */
             <div key={tab} className="panel-enter">
               <h2 className="m-0 text-[1.3rem] font-extrabold">
-                {TABS.find((item) => item.value === tab)?.label}
+                {t(TABS.find((item) => item.value === tab)?.label ?? "")}
               </h2>
 
               {tab === "account" ? (
@@ -531,7 +504,7 @@ export function ProfileEditSheet({
                       ) : null}
                       <span className="relative flex items-center gap-2 rounded-full bg-black/55 px-3 py-1.5 backdrop-blur-sm">
                         <ImagePlus size={16} />
-                        Profile cover
+                        {t("Profile cover")}
                       </span>
                     </button>
                     <div className="absolute -bottom-6 left-4 rounded-full bg-[#121216] p-[3px]">
@@ -552,7 +525,7 @@ export function ProfileEditSheet({
                       <Camera size={17} />
                     </button>
                     <p className="absolute -bottom-5 right-1 m-0 text-[11px] text-[var(--dim)]">
-                      Photo or video — live avatar and cover
+                      {t("Photo or video — live avatar and cover")}
                     </p>
                     <input
                       ref={coverInput}
@@ -731,6 +704,7 @@ export function ProfileEditSheet({
                     premium={premium}
                     value={{ layout, icons, tint, level, ring, frame, pattern, plate }}
                     onChange={(field, slug) => form.setValue(field, slug, { shouldDirty: true })}
+                    part="look"
                   />
                   {/* Special check-marks after the name: picked by tapping, previewed on the name. */}
                   <NameMarksPicker
@@ -825,6 +799,23 @@ export function ProfileEditSheet({
                 </div>
               ) : null}
 
+              {tab === "frames" ? (
+                <div className="mt-4 grid gap-4">
+                  <p className="mb-0 text-[0.86rem] leading-5 text-[var(--muted)]">
+                    {t("One frame around the avatar and one around the profile card. A new one replaces the old.")}
+                  </p>
+                  <ProfileLookPicker
+                    color={color}
+                    avatarUrl={profile?.avatar_url ?? null}
+                    name={previewName || profile?.display_name || "GRAM"}
+                    premium={premium}
+                    value={{ layout, icons, tint, level, ring, frame, pattern, plate }}
+                    onChange={(field, slug) => form.setValue(field, slug, { shouldDirty: true })}
+                    part="frames"
+                  />
+                </div>
+              ) : null}
+
               {tab === "integrations" ? (
                 <div className="mt-4 grid gap-5">
                   <Field
@@ -906,8 +897,30 @@ export function ProfileEditSheet({
             </div>
           )}
         </div>
-      </div>
-    </BottomSheet>
+          <div className="settings-footer">
+            <p className="m-0 min-h-5 text-center text-xs" aria-live="polite">
+              {error ? (
+                <span className="text-[var(--danger)]">{error}</span>
+              ) : feedback ? (
+                <span className="text-[var(--online)]">{t(feedback)}</span>
+              ) : null}
+            </p>
+            <button
+              type="button"
+              className="settings-save"
+              onClick={form.handleSubmit((values) => save.mutate(values))}
+              disabled={save.isPending || upload.isPending}
+            >
+              {save.isPending ? t("Saving…") : t("Save")}
+            </button>
+            <button type="button" className="settings-logout" onClick={() => logout.mutate()} disabled={logout.isPending}>
+              <LogOut size={17} /> {t("Log out of the account")}
+            </button>
+          </div>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -922,12 +935,13 @@ function Field({
   error?: string;
   children: React.ReactNode;
 }) {
+  const { t } = useLocale();
   return (
     <label className="grid gap-2">
-      <span className="text-[0.98rem] font-extrabold">{label}</span>
+      <span className="text-[0.98rem] font-extrabold">{t(label)}</span>
       {hint ? (
         <span className="text-[0.82rem] leading-5 text-[var(--muted)]">
-          {hint}
+          {t(hint)}
         </span>
       ) : null}
       {children}
@@ -1434,8 +1448,11 @@ function ProfileLookPicker({
   name,
   premium,
   value,
-  onChange
+  onChange,
+  part
 }: {
+  /** «Оформление» shows the look of the card; «Рамки» only the frame and the avatar ring. */
+  part: "look" | "frames";
   color: string;
   avatarUrl: string | null;
   name: string;
@@ -1471,229 +1488,245 @@ function ProfileLookPicker({
   const level = levelColor(value.level);
   return (
     <section className="grid gap-4" aria-label={t("Profile look")} style={vars}>
+      {part === "look" ? (
       <div>
-        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Profile layout")}</p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup">
-          {PROFILE_LAYOUTS.map((option) => {
-            const selected = value.layout === option.slug;
-            return (
-              <button
-                key={option.slug}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={locked(option.slug, "classic", value.layout)}
-                onClick={() => onChange("profile_layout", option.slug)}
-                className="grid gap-1.5 rounded-[16px] border-0 p-1.5 pb-2 text-left transition-[box-shadow,transform] duration-200 active:scale-[0.97] disabled:opacity-40"
-                style={tile(selected)}
-              >
-                <LayoutMini slug={option.slug} from={from} to={to} />
-                <span className="px-1 text-[12.5px] font-bold text-[var(--ink)]">{t(option.label)}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Profile icons")}</p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup">
-          {PROFILE_ICON_STYLES.map((option) => {
-            const selected = value.icons === option.slug;
-            return (
-              <button
-                key={option.slug}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={locked(option.slug, "color", value.icons)}
-                onClick={() => onChange("profile_icons", option.slug)}
-                className="grid gap-2 rounded-[16px] border-0 p-2.5 text-left transition-[box-shadow,transform] duration-200 active:scale-[0.97] disabled:opacity-40"
-                style={tile(selected)}
-              >
-                <span className="flex gap-1.5" data-icons={option.slug}>
-                  {([
-                    ["#34c771", "linear-gradient(160deg, #5ee08c, #22b35e)", MapPin],
-                    ["#3b9bff", "linear-gradient(160deg, #5ab8ff, #1f7cf0)", Globe],
-                    ["#ffa53a", "linear-gradient(160deg, #ffc35a, #ff8a1f)", GiftGlyph]
-                  ] as const).map(([solid, gradient, Icon]) => (
-                    <span
-                      key={solid}
-                      className="info-tile grid size-[28px] place-items-center rounded-[8px] text-white"
-                      style={{ "--tile": gradient, "--tile-solid": solid } as React.CSSProperties}
-                    >
-                      <Icon size={15} weight="fill" />
-                    </span>
-                  ))}
-                </span>
-                <span className="text-[12px] font-bold text-[var(--ink)]">{t(option.label)}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Card background")}</p>
-        <div className="grid grid-cols-3 gap-1 rounded-full bg-[var(--surface)] p-1 shadow-[inset_0_0_0_1px_var(--line)]" role="radiogroup">
-          {PROFILE_TINTS.map((option) => {
-            const selected = value.tint === option.slug;
-            return (
-              <button
-                key={option.slug}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={locked(option.slug, "none", value.tint)}
-                onClick={() => onChange("profile_tint", option.slug)}
-                className="min-h-10 rounded-full border-0 text-[0.84rem] font-bold transition-colors duration-200 disabled:opacity-40"
-                style={selected ? { background: "var(--selection-surface, #26232f)", color: "var(--ink)", boxShadow: "inset 0 0 0 1px rgba(143,125,255,.35)" } : { background: "transparent", color: "var(--muted)" }}
-              >
-                {t(option.label)}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        <p className="mb-2 mt-0 flex items-center gap-2 text-[0.8rem] font-bold text-[var(--muted)]">
-          {t("Level badge colour")}
-          <span
-            className="rating-badge"
-            style={{ "--level-from": level.from, "--level-to": level.to, "--level-ink": level.ink, cursor: "default" } as React.CSSProperties}
-          >
-            7
-          </span>
-        </p>
-        <div className="flex flex-wrap gap-2" role="radiogroup">
-          {LEVEL_COLORS.map((option) => {
-            const selected = value.level === option.slug;
-            return (
-              <button
-                key={option.slug}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                aria-label={option.slug}
-                disabled={locked(option.slug, "violet", value.level)}
-                onClick={() => onChange("level_color", option.slug)}
-                className="size-9 rounded-full border-0 transition-transform duration-200 active:scale-90 disabled:opacity-40"
-                style={{
-                  background: `linear-gradient(160deg, ${option.from}, ${option.to})`,
-                  boxShadow: selected ? "0 0 0 2px var(--canvas), 0 0 0 4px var(--primary-strong)" : "inset 0 0 0 1px rgba(255,255,255,.15)"
-                }}
-              />
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Card frame")}</p>
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" role="radiogroup">
-          {CARD_FRAMES.map((option) => {
-            const selected = value.frame === option.slug;
-            return (
-              <button
-                key={option.slug}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={locked(option.slug, "none", value.frame)}
-                onClick={() => onChange("card_frame", option.slug)}
-                className="grid gap-2 rounded-[16px] border-0 p-2.5 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
-                style={tile(selected)}
-              >
-                <span className="profile-card frame-mini" data-frame={option.slug} data-pattern="none" />
-                <span className="truncate text-[11.5px] font-bold text-[var(--ink)]">{t(option.label)}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Card pattern")}</p>
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5" role="radiogroup">
-          {CARD_PATTERNS.map((option) => {
-            const selected = value.pattern === option.slug;
-            return (
-              <button
-                key={option.slug}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={locked(option.slug, "none", value.pattern)}
-                onClick={() => onChange("card_pattern", option.slug)}
-                className="grid gap-2 rounded-[16px] border-0 p-2 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
-                style={tile(selected)}
-              >
-                <span className="profile-card pattern-mini" data-frame="none" data-pattern={option.slug} />
-                <span className="truncate text-[11.5px] font-bold text-[var(--ink)]">{t(option.label)}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Name plate")}</p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup">
-          {NAME_PLATES.map((option) => {
-            const selected = value.plate === option.slug;
-            return (
-              <button
-                key={option.slug}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={locked(option.slug, "none", value.plate)}
-                onClick={() => onChange("name_plate", option.slug)}
-                className="grid min-h-[72px] place-items-center gap-1 rounded-[16px] border-0 p-2 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
-                style={tile(selected)}
-              >
-                <span data-plate={option.slug} className="plate-mini">
-                  <span className="profile-name-row inline-flex">
-                    <span className="text-[15px] font-extrabold">{name.split(" ")[0]}</span>
-                  </span>
-                </span>
-                <span className="truncate text-[11px] font-semibold text-[var(--muted)]">{t(option.label)}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Avatar ring")}</p>
-        <div className="grid grid-cols-4 gap-2" role="radiogroup">
-          {AVATAR_RINGS.map((option) => {
-            const selected = value.ring === option.slug;
-            return (
-              <button
-                key={option.slug}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={locked(option.slug, "none", value.ring)}
-                onClick={() => onChange("avatar_ring", option.slug)}
-                className="grid min-h-[84px] place-items-center gap-1 rounded-[16px] border-0 px-1 pb-1.5 pt-2.5 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
-                style={tile(selected)}
-              >
-                <span
-                  className="avatar-halo relative rounded-full p-[3px]"
-                  data-ring={option.slug}
-                  style={{ "--halo": "linear-gradient(160deg, #3a3a44, #141419)", "--halo-glow": "rgba(0,0,0,0)" } as React.CSSProperties}
+          <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Profile layout")}</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup">
+            {PROFILE_LAYOUTS.map((option) => {
+              const selected = value.layout === option.slug;
+              return (
+                <button
+                  key={option.slug}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={locked(option.slug, "classic", value.layout)}
+                  onClick={() => onChange("profile_layout", option.slug)}
+                  className="grid gap-1.5 rounded-[16px] border-0 p-1.5 pb-2 text-left transition-[box-shadow,transform] duration-200 active:scale-[0.97] disabled:opacity-40"
+                  style={tile(selected)}
                 >
-                  <UserAvatar src={avatarUrl} name={name} size={40} ringColor="var(--canvas)" />
-                </span>
-                <span className="max-w-full truncate text-[10.5px] font-semibold text-[var(--muted)]">{t(option.label)}</span>
-              </button>
-            );
-          })}
+                  <LayoutMini slug={option.slug} from={from} to={to} />
+                  <span className="px-1 text-[12.5px] font-bold text-[var(--ink)]">{t(option.label)}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      ) : null}
+
+      {part === "look" ? (
+      <div>
+          <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Profile icons")}</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup">
+            {PROFILE_ICON_STYLES.map((option) => {
+              const selected = value.icons === option.slug;
+              return (
+                <button
+                  key={option.slug}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={locked(option.slug, "color", value.icons)}
+                  onClick={() => onChange("profile_icons", option.slug)}
+                  className="grid gap-2 rounded-[16px] border-0 p-2.5 text-left transition-[box-shadow,transform] duration-200 active:scale-[0.97] disabled:opacity-40"
+                  style={tile(selected)}
+                >
+                  <span className="flex gap-1.5" data-icons={option.slug}>
+                    {([
+                      ["#34c771", "linear-gradient(160deg, #5ee08c, #22b35e)", MapPin],
+                      ["#3b9bff", "linear-gradient(160deg, #5ab8ff, #1f7cf0)", Globe],
+                      ["#ffa53a", "linear-gradient(160deg, #ffc35a, #ff8a1f)", GiftGlyph]
+                    ] as const).map(([solid, gradient, Icon]) => (
+                      <span
+                        key={solid}
+                        className="info-tile grid size-[28px] place-items-center rounded-[8px] text-white"
+                        style={{ "--tile": gradient, "--tile-solid": solid } as React.CSSProperties}
+                      >
+                        <Icon size={15} weight="fill" />
+                      </span>
+                    ))}
+                  </span>
+                  <span className="text-[12px] font-bold text-[var(--ink)]">{t(option.label)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {part === "look" ? (
+      <div>
+          <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Card background")}</p>
+          <div className="grid grid-cols-3 gap-1 rounded-full bg-[var(--surface)] p-1 shadow-[inset_0_0_0_1px_var(--line)]" role="radiogroup">
+            {PROFILE_TINTS.map((option) => {
+              const selected = value.tint === option.slug;
+              return (
+                <button
+                  key={option.slug}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={locked(option.slug, "none", value.tint)}
+                  onClick={() => onChange("profile_tint", option.slug)}
+                  className="min-h-10 rounded-full border-0 text-[0.84rem] font-bold transition-colors duration-200 disabled:opacity-40"
+                  style={selected ? { background: "var(--selection-surface, #26232f)", color: "var(--ink)", boxShadow: "inset 0 0 0 1px rgba(143,125,255,.35)" } : { background: "transparent", color: "var(--muted)" }}
+                >
+                  {t(option.label)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {part === "look" ? (
+      <div>
+          <p className="mb-2 mt-0 flex items-center gap-2 text-[0.8rem] font-bold text-[var(--muted)]">
+            {t("Level badge colour")}
+            <span
+              className="rating-badge"
+              style={{ "--level-from": level.from, "--level-to": level.to, "--level-ink": level.ink, cursor: "default" } as React.CSSProperties}
+            >
+              7
+            </span>
+          </p>
+          <div className="flex flex-wrap gap-2" role="radiogroup">
+            {LEVEL_COLORS.map((option) => {
+              const selected = value.level === option.slug;
+              return (
+                <button
+                  key={option.slug}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={option.slug}
+                  disabled={locked(option.slug, "violet", value.level)}
+                  onClick={() => onChange("level_color", option.slug)}
+                  className="size-9 rounded-full border-0 transition-transform duration-200 active:scale-90 disabled:opacity-40"
+                  style={{
+                    background: `linear-gradient(160deg, ${option.from}, ${option.to})`,
+                    boxShadow: selected ? "0 0 0 2px var(--canvas), 0 0 0 4px var(--primary-strong)" : "inset 0 0 0 1px rgba(255,255,255,.15)"
+                  }}
+                />
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {part === "frames" ? (
+      <div>
+          <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Card frame")}</p>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" role="radiogroup">
+            {CARD_FRAMES.map((option) => {
+              const selected = value.frame === option.slug;
+              return (
+                <button
+                  key={option.slug}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={locked(option.slug, "none", value.frame)}
+                  onClick={() => onChange("card_frame", option.slug)}
+                  className="grid gap-2 rounded-[16px] border-0 p-2.5 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
+                  style={tile(selected)}
+                >
+                  <span className="profile-card frame-mini" data-frame={option.slug} data-pattern="none" />
+                  <span className="truncate text-[11.5px] font-bold text-[var(--ink)]">{t(option.label)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {part === "look" ? (
+      <div>
+          <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Card pattern")}</p>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5" role="radiogroup">
+            {CARD_PATTERNS.map((option) => {
+              const selected = value.pattern === option.slug;
+              return (
+                <button
+                  key={option.slug}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={locked(option.slug, "none", value.pattern)}
+                  onClick={() => onChange("card_pattern", option.slug)}
+                  className="grid gap-2 rounded-[16px] border-0 p-2 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
+                  style={tile(selected)}
+                >
+                  <span className="profile-card pattern-mini" data-frame="none" data-pattern={option.slug} />
+                  <span className="truncate text-[11.5px] font-bold text-[var(--ink)]">{t(option.label)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {part === "look" ? (
+      <div>
+          <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Name plate")}</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup">
+            {NAME_PLATES.map((option) => {
+              const selected = value.plate === option.slug;
+              return (
+                <button
+                  key={option.slug}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={locked(option.slug, "none", value.plate)}
+                  onClick={() => onChange("name_plate", option.slug)}
+                  className="grid min-h-[72px] place-items-center gap-1 rounded-[16px] border-0 p-2 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
+                  style={tile(selected)}
+                >
+                  <span data-plate={option.slug} className="plate-mini">
+                    <span className="profile-name-row inline-flex">
+                      <span className="text-[15px] font-extrabold">{name.split(" ")[0]}</span>
+                    </span>
+                  </span>
+                  <span className="truncate text-[11px] font-semibold text-[var(--muted)]">{t(option.label)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {part === "frames" ? (
+      <div>
+          <p className="mb-2 mt-0 text-[0.8rem] font-bold text-[var(--muted)]">{t("Avatar ring")}</p>
+          <div className="grid grid-cols-4 gap-2" role="radiogroup">
+            {AVATAR_RINGS.map((option) => {
+              const selected = value.ring === option.slug;
+              return (
+                <button
+                  key={option.slug}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={locked(option.slug, "none", value.ring)}
+                  onClick={() => onChange("avatar_ring", option.slug)}
+                  className="grid min-h-[84px] place-items-center gap-1 rounded-[16px] border-0 px-1 pb-1.5 pt-2.5 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
+                  style={tile(selected)}
+                >
+                  <span
+                    className="avatar-halo relative rounded-full p-[3px]"
+                    data-ring={option.slug}
+                    style={{ "--halo": "linear-gradient(160deg, #3a3a44, #141419)", "--halo-glow": "rgba(0,0,0,0)" } as React.CSSProperties}
+                  >
+                    <UserAvatar src={avatarUrl} name={name} size={40} ringColor="var(--canvas)" />
+                  </span>
+                  <span className="max-w-full truncate text-[10.5px] font-semibold text-[var(--muted)]">{t(option.label)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
