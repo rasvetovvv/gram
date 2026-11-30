@@ -1053,6 +1053,9 @@ const RU: Record<string, string> = {
   "Where you work or what you belong to": "Где вы работаете или к чему относитесь",
   "A public address people can copy to send you TON. Never your seed phrase.": "Публичный адрес, на который вам смогут отправить TON. Никогда не вставляйте сюда сид-фразу.",
   "This doesn't look like a TON wallet address": "Это не похоже на адрес TON-кошелька",
+  "Blueprint": "Чертёж",
+  "Winter": "Зима",
+  "Laurels": "Лавры",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { en: {}, ru: RU };

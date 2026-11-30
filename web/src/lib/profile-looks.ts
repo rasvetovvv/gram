@@ -22,8 +22,18 @@ export type LevelColorSlug =
   | "pink"
   | "gray"
   | "gold";
-export type AvatarRingSlug = "none" | "spin" | "rainbow" | "gold" | "neon" | "double" | "dashed";
-export type CardFrameSlug = "none" | "baguette" | "vine" | "frost" | "circuit" | "pixel" | "neon";
+export type AvatarRingSlug = "none" | "spin" | "rainbow" | "gold" | "neon" | "double" | "dashed" | "laurel";
+export type CardFrameSlug =
+  | "none"
+  | "baguette"
+  | "vine"
+  | "frost"
+  | "circuit"
+  | "pixel"
+  | "neon"
+  | "blueprint"
+  | "gold"
+  | "winter";
 export type CardPatternSlug = "none" | "grid" | "dots" | "flow" | "aurora";
 export type NamePlateSlug = "none" | "line" | "plate" | "engraved";
 
@@ -34,7 +44,10 @@ export const CARD_FRAMES: { slug: CardFrameSlug; label: string }[] = [
   { slug: "frost", label: "Frost" },
   { slug: "circuit", label: "Circuit" },
   { slug: "pixel", label: "Pixels" },
-  { slug: "neon", label: "Neon" }
+  { slug: "neon", label: "Neon" },
+  { slug: "blueprint", label: "Blueprint" },
+  { slug: "gold", label: "Gold" },
+  { slug: "winter", label: "Winter" }
 ];
 
 export const CARD_PATTERNS: { slug: CardPatternSlug; label: string }[] = [
@@ -98,7 +111,8 @@ export const AVATAR_RINGS: { slug: AvatarRingSlug; label: string }[] = [
   { slug: "gold", label: "Gold" },
   { slug: "neon", label: "Neon" },
   { slug: "double", label: "Double" },
-  { slug: "dashed", label: "Dashed" }
+  { slug: "dashed", label: "Dashed" },
+  { slug: "laurel", label: "Laurels" }
 ];
 
 function pick<T extends { slug: string }>(list: T[], slug: string | null | undefined): T {

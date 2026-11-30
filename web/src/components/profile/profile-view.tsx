@@ -1,6 +1,7 @@
 "use client";
 
 import { ProfileFriends } from "./profile-friends";
+import { BlueprintAvatarMarks, CardFrameArt } from "./card-frame-art";
 import { ProfileLinkChips } from "./profile-link-chips";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -409,10 +410,12 @@ export function ProfileView({ username }: { username: string }) {
         <CoverGifts gifts={[]} me={meQuery.data?.username} onArrange={isMe ? () => setCoverSheet(true) : undefined} />
       </section>
 
+      <CardFrameArt frame={cardFrame(profile.card_frame)} />
       <section className="profile-identity relative px-4 pb-5 sm:px-6">
         <div className="profile-avatar-row -mt-[54px] flex items-end justify-between gap-3 sm:-mt-[64px]">
           <div className="profile-avatar-slot relative z-20">
           <AvatarOrbit gifts={coverGifts} me={meQuery.data?.username} />
+          {cardFrame(profile.card_frame) === "blueprint" ? <BlueprintAvatarMarks /> : null}
           <motion.div initial={{ scale: 0.94 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 260, damping: 24 }} className="avatar-halo relative rounded-full p-[3px]" data-ring={avatarRing(profile.avatar_ring)} style={{ ["--halo" as string]: (profile.profile_color ?? "default") === "default" ? "linear-gradient(160deg, #3a3a44, #141419)" : themeGradient(profile.profile_color), ["--halo-glow" as string]: (profile.profile_color ?? "default") === "default" ? "rgba(255,255,255,.14)" : `${theme.to}66` } as CSSProperties}>
             <UserAvatar src={profile.avatar_url} name={profile.display_name} online={profile.is_online} size={104} ringColor="var(--canvas)" />
           </motion.div>

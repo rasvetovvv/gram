@@ -50,8 +50,10 @@ ProfileTint = Literal["none", "strip", "card"]
 LevelColor = Literal[
     "violet", "white", "red", "orange", "yellow", "green", "teal", "blue", "pink", "gray", "gold"
 ]
-AvatarRing = Literal["none", "spin", "rainbow", "gold", "neon", "double", "dashed"]
-CardFrame = Literal["none", "baguette", "vine", "frost", "circuit", "pixel", "neon"]
+AvatarRing = Literal["none", "spin", "rainbow", "gold", "neon", "double", "dashed", "laurel"]
+CardFrame = Literal[
+    "none", "baguette", "vine", "frost", "circuit", "pixel", "neon", "blueprint", "gold", "winter"
+]
 CardPattern = Literal["none", "grid", "dots", "flow", "aurora"]
 NamePlate = Literal["none", "line", "plate", "engraved"]
 # A post's backdrop. «author» paints it in the writer's own profile colour.

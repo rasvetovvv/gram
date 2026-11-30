@@ -2198,6 +2198,23 @@ async def test_profile_organization_ton_wallet_and_friends(client: AsyncClient) 
     assert "mutual" not in [user["username"] for user in after]
 
 
+async def test_profile_accepts_the_unixgram_frames(client: AsyncClient) -> None:
+    """«Чертёж», «Золото», «Зима» card frames and the «Лавры» avatar ring are real choices."""
+    await login_demo(client)
+    # Frames are Premium's, like the rest of the look.
+    refused = await client.patch("/api/users/me", json={"card_frame": "blueprint"})
+    assert refused.status_code == 402
+    await client.post("/api/stars/top-up", json={"amount": 1000})
+    assert (await client.post("/api/premium/purchase", json={"plan": "monthly"})).status_code == 200
+    for frame in ("blueprint", "gold", "winter"):
+        saved = await client.patch("/api/users/me", json={"card_frame": frame})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["card_frame"] == frame
+    ringed = await client.patch("/api/users/me", json={"avatar_ring": "laurel"})
+    assert ringed.json()["avatar_ring"] == "laurel"
+    assert (await client.patch("/api/users/me", json={"card_frame": "lava"})).status_code == 422
+
+
 async def test_gift_resale_filters_and_sorts_before_paging(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
