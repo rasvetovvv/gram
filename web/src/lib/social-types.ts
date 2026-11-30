@@ -96,6 +96,13 @@ export type CommunityPerson = SocialUserCompact & {
   role?: CommunityMemberRole;
 };
 
+/** One row of «Подписчики». */
+export type CommunityMember = {
+  user: SocialUserCompact;
+  role: "owner" | "admin" | "member";
+  joined_at: string;
+};
+
 export type Community = {
   id: string;
   slug: string;
@@ -120,6 +127,8 @@ export type Community = {
   created_at: string;
   /** Every handle that opens this channel, its own address first. */
   usernames?: string[];
+  /** The owner or an administrator: may post, add stories and change the settings. */
+  can_manage?: boolean;
   /** Bought with stars by the owner; shown among «Продвигаемые» until `promoted_until`. */
   is_promoted?: boolean;
   promoted_until?: string | null;

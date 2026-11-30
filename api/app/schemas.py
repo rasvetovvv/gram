@@ -1893,6 +1893,18 @@ class CommunityUpdate(BaseModel):
     cover_url: Annotated[str | None, Field(max_length=500)] = None
 
 
+class CommunityMemberOut(ApiModel):
+    """One subscriber in the «Подписчики» sheet, with what they are in the channel."""
+
+    user: UserCompact
+    role: Literal["owner", "admin", "member"]
+    joined_at: datetime
+
+
+class CommunityAdminAdd(BaseModel):
+    username: Annotated[str, Field(min_length=1, max_length=64)]
+
+
 class SlugAvailability(BaseModel):
     """Whether a channel address can be taken, and if not, why — the «✓ свободна» line."""
 
@@ -1942,6 +1954,8 @@ class CommunityOut(ApiModel):
     # Extra handles pointing at this channel, its own address first. One namespace with people's
     # accounts, so `@gram` is either a person or a channel — never both.
     usernames: list[str] = Field(default_factory=list)
+    # The owner or one of the channel's administrators: may post and change its settings.
+    can_manage: bool = False
     # Bought with stars by the owner; the directory shows these first.
     promoted_until: datetime | None = None
     is_promoted: bool = False

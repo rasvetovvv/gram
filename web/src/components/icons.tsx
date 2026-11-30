@@ -90,6 +90,8 @@ import {
   Moon as PhMoon,
   NotePencil,
   Palette as PhPalette,
+  ChartLineUp as PhChartLineUp,
+  ShieldChevron as PhShieldChevron,
   GithubLogo as PhGithubLogo,
   YoutubeLogo as PhYoutubeLogo,
   InstagramLogo as PhInstagramLogo,
@@ -306,6 +308,9 @@ export const Moon = icon(PhMoon, "Moon");
 export const MoreHorizontal = icon(DotsThree, "MoreHorizontal");
 export const NotebookPen = icon(NotePencil, "NotebookPen");
 export const Palette = icon(PhPalette, "Palette");
+export const ShareFat = icon(PhShareFat, "ShareFat");
+export const ChartLineUp = icon(PhChartLineUp, "ChartLineUp");
+export const ShieldChevron = icon(PhShieldChevron, "ShieldChevron");
 export const GithubLogo = icon(PhGithubLogo, "GithubLogo");
 export const YoutubeLogo = icon(PhYoutubeLogo, "YoutubeLogo");
 export const InstagramLogo = icon(PhInstagramLogo, "InstagramLogo");

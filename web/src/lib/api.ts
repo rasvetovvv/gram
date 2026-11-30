@@ -941,6 +941,14 @@ export const api = {
     request<{ slug: string; available: boolean; reason: string | null }>(
       `/api/communities/slug-available?slug=${encodeURIComponent(slug)}`
     ),
+  uploadCommunityCover: (slug: string, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return request<Community>(`/api/communities/${encodeURIComponent(slug)}/cover`, {
+      method: "POST",
+      body
+    });
+  },
   uploadCommunityAvatar: (slug: string, file: File) => {
     const body = new FormData();
     body.append("file", file);

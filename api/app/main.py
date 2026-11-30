@@ -255,7 +255,9 @@ from app.schemas import (
     ChatStateUpdate,
     ChatSummary,
     CommunityCompact,
+    CommunityAdminAdd,
     CommunityCreate,
+    CommunityMemberOut,
     CommunityOut,
     CommunityUpdate,
     CommunityUsernameAttach,
@@ -4657,10 +4659,10 @@ async def create_profile_story(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено"
             )
-        if community.owner_id != me.id:
+        if not await _can_manage_community(session, community, me):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Публиковать историю канала может только владелец",
+                detail="Публиковать историю канала могут владелец и администраторы",
             )
         community_id = community.id
     story = ProfileStory(
@@ -5409,10 +5411,10 @@ async def _draft_community(session: AsyncSession, me: User, slug: str | None) ->
     community = await _resolve_community(session, slug)
     if community is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
-    if community.owner_id != me.id:
+    if not await _can_manage_community(session, community, me):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Черновик канала может сохранить только его владелец",
+            detail="Черновик канала могут сохранить владелец и администраторы",
         )
     return community
 
@@ -11999,6 +12001,7 @@ async def render_community(session: AsyncSession, community: Community, me: User
         monthly_price=0,
         usernames=usernames,
         created_at=community.created_at,
+        can_manage=community.owner_id == me.id or (member is not None and member.role == "admin"),
     )
 
 
@@ -12223,6 +12226,31 @@ async def _resolve_community(session: AsyncSession, slug: str) -> Community | No
     return await session.get(Community, attached) if attached else None
 
 
+async def _can_manage_community(session: AsyncSession, community: Community, me: User) -> bool:
+    """The owner, or a subscriber the owner made an administrator."""
+    if community.owner_id == me.id:
+        return True
+    role = await session.scalar(
+        select(CommunityMember.role).where(
+            CommunityMember.community_id == community.id, CommunityMember.user_id == me.id
+        )
+    )
+    return role == "admin"
+
+
+async def _managed_community(session: AsyncSession, slug: str, me: User) -> Community:
+    """A channel the caller runs — as its owner or an administrator — or the right refusal."""
+    community = await _resolve_community(session, slug)
+    if community is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
+    if not await _can_manage_community(session, community, me):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Это доступно владельцу и администраторам канала",
+        )
+    return community
+
+
 async def _owned_community(session: AsyncSession, slug: str, me: User) -> Community:
     """A channel the caller owns, or the right refusal."""
     community = await _resolve_community(session, slug)
@@ -12417,13 +12445,7 @@ async def update_community(
 
     The slug stays fixed: it is the channel's address, and links already point at it.
     """
-    community = await _resolve_community(session, slug)
-    if community is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
-    if community.owner_id != me.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Настройки канала доступны владельцу"
-        )
+    community = await _managed_community(session, slug, me)
     # Only the optional columns accept NULL; `title` and `description` are not nullable, so an
     # emptied description stays an empty string rather than breaking the row.
     nullable = {"category", "location", "website_url", "avatar_url", "cover_url"}
@@ -12441,23 +12463,162 @@ async def update_community(
 async def upload_community_avatar(
     slug: str, session: SessionDep, me: CurrentUser, file: Annotated[UploadFile, File()]
 ) -> CommunityOut:
-    """The channel's picture, uploaded by its owner — the camera circle in «Новый канал»."""
-    community = await _resolve_community(session, slug)
-    if community is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
-    if community.owner_id != me.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Настройки канала доступны владельцу"
-        )
+    """The channel's picture — the camera circle in «Новый канал» and in its settings."""
+    return await _save_community_media(slug, file, "community-avatars", session, me)
+
+
+@app.post("/api/communities/{slug}/cover", response_model=CommunityOut, tags=["communities"])
+async def upload_community_cover(
+    slug: str, session: SessionDep, me: CurrentUser, file: Annotated[UploadFile, File()]
+) -> CommunityOut:
+    """The wide picture at the top of «Настройки канала»."""
+    return await _save_community_media(slug, file, "community-covers", session, me)
+
+
+async def _save_community_media(
+    slug: str, file: UploadFile, folder: str, session: AsyncSession, me: User
+) -> CommunityOut:
+    community = await _managed_community(session, slug, me)
     kind = (file.content_type or "").lower()
-    community.avatar_url = (
-        await _store_video(file, "community-avatars", community.id)
+    url = (
+        await _store_video(file, folder, community.id)
         if kind.startswith("video/")
-        else await _store_image(file, "community-avatars", community.id)
+        else await _store_image(file, folder, community.id)
     )
+    if folder == "community-avatars":
+        community.avatar_url = url
+    else:
+        community.cover_url = url
     await session.commit()
     await session.refresh(community)
     return await render_community(session, community, me)
+
+
+# How many people besides the owner may run one channel.
+MAX_CHANNEL_ADMINS = 10
+
+
+@app.get(
+    "/api/communities/{slug}/members",
+    response_model=list[CommunityMemberOut],
+    tags=["communities"],
+)
+async def read_community_members(
+    slug: str,
+    session: SessionDep,
+    me: CurrentUser,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+) -> list[CommunityMemberOut]:
+    """«Подписчики»: the owner, then administrators, then everyone else, newest first."""
+    community = await _resolve_community(session, slug)
+    if community is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
+    if community.is_private and not await session.scalar(
+        select(CommunityMember.id).where(
+            CommunityMember.community_id == community.id, CommunityMember.user_id == me.id
+        )
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Это закрытое сообщество")
+    rows = (
+        await session.execute(
+            select(CommunityMember, User)
+            .join(User, User.id == CommunityMember.user_id)
+            .where(CommunityMember.community_id == community.id)
+            .order_by(CommunityMember.joined_at.desc())
+            .limit(limit)
+        )
+    ).all()
+    rank = {"owner": 0, "admin": 1}
+    members = [
+        CommunityMemberOut(
+            user=compact_user(user),
+            role="owner"
+            if user.id == community.owner_id
+            else "admin"
+            if member.role == "admin"
+            else "member",
+            joined_at=member.joined_at,
+        )
+        for member, user in rows
+    ]
+    return sorted(members, key=lambda item: rank.get(item.role, 2))
+
+
+@app.post(
+    "/api/communities/{slug}/admins",
+    response_model=list[CommunityMemberOut],
+    tags=["communities"],
+)
+async def add_community_admin(
+    slug: str, payload: CommunityAdminAdd, session: SessionDep, me: CurrentUser
+) -> list[CommunityMemberOut]:
+    """
+    Make a subscriber an administrator: they may post, add stories and change the settings.
+
+    Only a subscriber, so nobody is put in charge of a channel they never chose to follow.
+    """
+    community = await _owned_community(session, slug, me)
+    wanted = payload.username.strip().removeprefix("@").lower()
+    user = await session.scalar(select(User).where(func.lower(User.username) == wanted))
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"@{wanted} не найден"
+        )
+    if user.id == community.owner_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Владелец уже управляет каналом"
+        )
+    member = await session.scalar(
+        select(CommunityMember).where(
+            CommunityMember.community_id == community.id, CommunityMember.user_id == user.id
+        )
+    )
+    if member is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"@{user.username} должен сначала подписаться на канал",
+        )
+    if member.role != "admin":
+        admins = await session.scalar(
+            select(func.count())
+            .select_from(CommunityMember)
+            .where(
+                CommunityMember.community_id == community.id, CommunityMember.role == "admin"
+            )
+        )
+        if (admins or 0) >= MAX_CHANNEL_ADMINS:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Не больше {MAX_CHANNEL_ADMINS} администраторов",
+            )
+        member.role = "admin"
+        await session.commit()
+    return await read_community_members(community.slug, session, me)
+
+
+@app.delete(
+    "/api/communities/{slug}/admins/{username}",
+    response_model=list[CommunityMemberOut],
+    tags=["communities"],
+)
+async def remove_community_admin(
+    slug: str, username: str, session: SessionDep, me: CurrentUser
+) -> list[CommunityMemberOut]:
+    """Take the rights back; the person stays subscribed."""
+    community = await _owned_community(session, slug, me)
+    wanted = username.strip().removeprefix("@").lower()
+    member = await session.scalar(
+        select(CommunityMember)
+        .join(User, User.id == CommunityMember.user_id)
+        .where(
+            CommunityMember.community_id == community.id,
+            func.lower(User.username) == wanted,
+        )
+    )
+    if member is not None and member.role == "admin":
+        member.role = "member"
+        await session.commit()
+    return await read_community_members(community.slug, session, me)
 
 
 @app.post("/api/communities/{slug}/join", response_model=CommunityOut, tags=["communities"])
@@ -12598,10 +12759,10 @@ async def create_community_post(
     community = await _resolve_community(session, slug)
     if community is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
-    if community.owner_id != me.id:
+    if not await _can_manage_community(session, community, me):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Публиковать в сообществе может только владелец",
+            detail="Публиковать в канале могут владелец и администраторы",
         )
     await _check_post_size(session, me, payload.content, payload.image_urls)
     publish_at = await _resolve_publish_at(session, me, payload.publish_at)

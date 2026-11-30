@@ -353,7 +353,7 @@ function PromotedLabel() {
 }
 
 /** Pick one of your channels and a length; the price is the server's and is charged in stars. */
-function PromoteSheet({ open, onOpenChange, channels }: { open: boolean; onOpenChange: (open: boolean) => void; channels: Community[] }) {
+export function PromoteSheet({ open, onOpenChange, channels }: { open: boolean; onOpenChange: (open: boolean) => void; channels: Community[] }) {
   const { t } = useLocale();
   const queryClient = useQueryClient();
   const { notify } = useToast();

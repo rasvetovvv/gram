@@ -1,4 +1,5 @@
 import type {
+  CommunityMember,
   Community,
   CommunityPost,
   CommunityStory,
@@ -149,6 +150,19 @@ export const socialApi = {
       method: "POST",
       body: JSON.stringify({ title, media_url: mediaUrl, community_slug: slug })
     }),
+  /** «Подписчики»: owner and administrators first, then everyone else, newest first. */
+  communityMembers: (slug: string) =>
+    request<CommunityMember[]>(`/api/communities/${encodeURIComponent(slug)}/members`),
+  addCommunityAdmin: (slug: string, username: string) =>
+    request<CommunityMember[]>(`/api/communities/${encodeURIComponent(slug)}/admins`, {
+      method: "POST",
+      body: JSON.stringify({ username })
+    }),
+  removeCommunityAdmin: (slug: string, username: string) =>
+    request<CommunityMember[]>(
+      `/api/communities/${encodeURIComponent(slug)}/admins/${encodeURIComponent(username)}`,
+      { method: "DELETE" }
+    ),
   /** Stories the channel itself published, as opposed to its owner's own. */
   communityStories: (slug: string) =>
     request<CommunityStory[]>(`/api/communities/${encodeURIComponent(slug)}/stories`),

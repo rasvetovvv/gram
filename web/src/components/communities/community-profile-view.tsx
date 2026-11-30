@@ -2,22 +2,24 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Tabs from "@radix-ui/react-tabs";
-import { ArrowLeft, BadgeCheck, CalendarDays, Check, Copy, Crown, FileText, Flag, Gift, Hash, ImageIcon, Link2, MapPin, Share2, Sparkles, Star, Users } from "@/components/icons";
+import { ArrowLeft, BadgeCheck, ChartLineUp, ChevronRight, FileText, Flag, Gift, ImageIcon, Plus, Settings, ShareFat, ShieldChevron, Sparkles, Star, Users } from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { socialApi } from "@/lib/social-api";
-import type { CommunityPerson } from "@/lib/social-types";
 import { plural } from "@/lib/utils";
 import { VerifiedMark } from "../verified-mark";
 import { PostCard } from "../feed/post-card";
 import { PostComposer } from "../feed/post-composer";
 import { CommunityReportSheet } from "../chats/report-sheets";
+import { UserAvatar } from "../user-avatar";
 import { StaffCommunityControls } from "../admin/staff-controls";
 import { useToast } from "../ui/toast";
-import { ChannelManageSheet } from "./channel-manage-sheet";
-import { CommunityAvatar, communityTitle } from "./communities-directory";
+import { ChannelMembersSheet } from "./channel-members-sheet";
+import { ChannelSettingsDialog } from "./channel-settings-dialog";
+import { PromoteSheet, communityTitle } from "./communities-directory";
+import { useLocale } from "@/lib/i18n";
 import styles from "./communities.module.css";
 
 
@@ -27,15 +29,65 @@ function messageFrom(error: unknown) {
 }
 
 
-function PersonAvatar({ person, size = 42 }: { person: CommunityPerson; size?: number }) {
-  return (
-    <span className={styles.personAvatar} style={{ width: size, height: size }} title={person.display_name}>
-      {person.avatar_url ? (
-        <span className={styles.avatarImage} style={{ backgroundImage: `url("${person.avatar_url.replace(/["\\\n\r]/g, "")}")` }} />
-      ) : null}
-      <span className={styles.avatarFallback}>{person.display_name.slice(0, 2).toUpperCase()}</span>
-    </span>
-  );
+/** Fallback hero tints when the picture cannot be read: one per channel, from its address. */
+const HERO_TINTS = [
+  [86, 62, 160],
+  [44, 104, 150],
+  [140, 58, 64],
+  [58, 120, 72],
+  [150, 96, 40]
+] as const;
+
+function seedTint(slug: string) {
+  let hash = 0;
+  for (const char of slug) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return HERO_TINTS[hash % HERO_TINTS.length];
+}
+
+/**
+ * The hero's colour, taken from the channel's picture like the reference does: the average of a
+ * tiny copy, pushed towards its own saturation so a grey photo still reads as a colour.
+ */
+function useHeroTint(url: string | null | undefined, slug: string) {
+  const [read, setRead] = useState<{ url: string; rgb: readonly [number, number, number] } | null>(null);
+  useEffect(() => {
+    if (!url || /\.(mp4|webm)$/i.test(url)) return;
+    const image = new window.Image();
+    image.crossOrigin = "anonymous";
+    image.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 8;
+        canvas.height = 8;
+        const context = canvas.getContext("2d");
+        if (!context) return;
+        context.drawImage(image, 0, 0, 8, 8);
+        const data = context.getImageData(0, 0, 8, 8).data;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        for (let index = 0; index < data.length; index += 4) {
+          r += data[index];
+          g += data[index + 1];
+          b += data[index + 2];
+        }
+        const count = data.length / 4;
+        const avg = [r / count, g / count, b / count];
+        const mean = (avg[0] + avg[1] + avg[2]) / 3;
+        const rgb = avg.map((value) => Math.max(0, Math.min(200, mean + (value - mean) * 1.6))) as unknown as [number, number, number];
+        setRead({ url, rgb });
+      } catch {
+        // A picture served without CORS cannot be read; the channel keeps its seeded colour.
+      }
+    };
+    image.src = url;
+  }, [url]);
+  return read && read.url === url ? read.rgb : seedTint(slug);
+}
+
+function heroBackground([r, g, b]: readonly [number, number, number]) {
+  const shade = (factor: number) => `rgb(${Math.round(r * factor)}, ${Math.round(g * factor)}, ${Math.round(b * factor)})`;
+  return `radial-gradient(circle at 50% 104px, ${shade(0.9)} 0px, ${shade(0.7)} 70px, ${shade(0.38)} 260px)`;
 }
 
 export function CommunityProfileView({ slug }: { slug: string }) {
@@ -46,6 +98,11 @@ export function CommunityProfileView({ slug }: { slug: string }) {
   const [reporting, setReporting] = useState(false);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
   const [tab, setTab] = useState("posts");
+  const [showMembers, setShowMembers] = useState(false);
+  const [promoting, setPromoting] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const storyInput = useRef<HTMLInputElement>(null);
+  const { t, locale } = useLocale();
   const community = useQuery({ queryKey: ["community", slug], queryFn: () => socialApi.community(slug) });
   const posts = useQuery({ queryKey: ["community", slug, "posts"], queryFn: () => socialApi.communityPosts(slug) });
   // The channel's own stories, which live on it rather than on the owner's profile.
@@ -89,6 +146,31 @@ export function CommunityProfileView({ slug }: { slug: string }) {
   });
 
 
+  // «+» on the picture: one file becomes a channel story, the way the reference adds one.
+  const publishStory = useMutation({
+    mutationFn: async (file: File) => {
+      const uploaded = await api.uploadStoryMedia(file);
+      return socialApi.createCommunityStory(slug, "", uploaded.url);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["community-stories", slug] });
+      setTab("stories");
+      notify(t("Channel story published"), { variant: "success" });
+    },
+    onError: (error: unknown) => notify(t("Couldn't publish"), { variant: "error", detail: messageFrom(error) })
+  });
+  const tint = useHeroTint(community.data?.avatar_url, slug);
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/c/${community.data?.slug ?? slug}`);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      notify(t("Couldn't copy the link"), { variant: "error" });
+    }
+  }
+
   async function shareCommunity() {
     const url = window.location.href;
     const title = community.data ? communityTitle(community.data) : "GRAM community";
@@ -127,161 +209,220 @@ export function CommunityProfileView({ slug }: { slug: string }) {
   const item = community.data;
   const title = communityTitle(item);
   const mediaPosts = (posts.data ?? []).filter((post) => post.image_urls?.length || post.media_url);
-  // A community publishes as itself: the composer belongs to its owner alone, as on the
-  // reference, where a member is offered no composer at all.
-  const canPublish = Boolean(item.is_owner);
-  const members = item.members ?? (item.owner ? [{ ...item.owner, role: "owner" as const }] : []);
-  const cleanCover = item.cover_url?.replace(/["\\\n\r]/g, "");
+  // The owner and the administrators they appointed publish as the channel; subscribers read.
+  const canManage = Boolean(item.can_manage ?? item.is_owner);
+  const canPublish = canManage;
+  const handles = item.usernames?.length ? item.usernames : [item.slug];
+  const created = new Intl.DateTimeFormat(locale === "ru" ? "ru-RU" : "en-US", { day: "numeric", month: "short", year: "numeric" }).format(new Date(item.created_at));
+  const avatar = item.avatar_url?.replace(/["\\\n\r]/g, "");
 
   return (
-    <main className={`${styles.page} ${styles.profilePage}`}>
-      <div className={styles.profileTopbar}>
-        <Link href="/communities" aria-label="Back to communities"><ArrowLeft size={21} /></Link>
-        <span>
-          <strong className="inline-flex items-center gap-1">
-            {title}
-            {item.is_verified ? <VerifiedMark size={14} /> : null}
-          </strong>
-          <small>{item.posts_count} posts</small>
-        </span>
-        <button type="button" onClick={shareCommunity} aria-label="Share community"><Share2 size={19} /></button>
-      </div>
-
-      <section className={styles.communityProfile}>
-        <div
-          className={styles.communityCover}
-          data-seed={item.slug.length % 4}
-          style={cleanCover ? { backgroundImage: `linear-gradient(180deg, transparent 15%, rgba(7,8,11,.5)), url("${cleanCover}")` } : undefined}
-        />
-        <div className={styles.profileIdentityRow}>
-          <CommunityAvatar community={item} />
-          <div className={styles.profileActions}>
-            <button className={styles.shareButton} type="button" onClick={shareCommunity}>
-              {shareNotice?.includes("copied") ? <Check size={17} /> : <Copy size={17} />}
-              {shareNotice ?? "Copy link"}
+    <main className={`${styles.page} ${styles.profilePage} ch-page`}>
+      <section className="ch-hero">
+        <span className="ch-hero-bg" aria-hidden style={{ background: heroBackground(tint) }} />
+        <div className="ch-hero-top">
+          <Link href="/communities" className="ch-round" aria-label={t("Back to channels")}>
+            <ArrowLeft size={20} />
+          </Link>
+          {/* Staff only: the tick is GRAM's to give, so it is not in the owner's settings. */}
+          {me.data?.is_admin ? (
+            <button
+              type="button"
+              className="ch-round"
+              aria-label={item.is_verified ? t("Remove channel verification") : t("Grant channel verification")}
+              title={item.is_verified ? t("Remove channel verification") : t("Grant channel verification")}
+              aria-pressed={item.is_verified}
+              disabled={verification.isPending}
+              onClick={() => verification.mutate(!item.is_verified)}
+            >
+              <BadgeCheck size={18} className={item.is_verified ? "text-[#4aa8ff]" : undefined} />
             </button>
-            {item.is_owner ? (
-              /* The reference gives an owner “Manage” here, not a badge that does nothing. */
+          ) : null}
+        </div>
+        <div className="ch-hero-body">
+          <span className="ch-avatar-wrap">
+            <span className="ch-avatar">
+              {avatar ? (
+                /\.(mp4|webm)$/i.test(avatar) ? (
+                  <video src={avatar} autoPlay muted loop playsInline />
+                ) : (
+                  <span className="ch-avatar-image" style={{ backgroundImage: `url("${avatar}")` }} />
+                )
+              ) : (
+                <span className="ch-avatar-letter">{title.slice(0, 1).toUpperCase()}</span>
+              )}
+            </span>
+            {canManage ? (
               <button
-                className={styles.ownerButton}
                 type="button"
-                onClick={() => setManaging(true)}
+                className="ch-story-add"
+                aria-label={t("Add a channel story")}
+                disabled={publishStory.isPending}
+                onClick={() => storyInput.current?.click()}
               >
-                <Crown size={16} /> Manage
+                <Plus size={16} weight="bold" />
+              </button>
+            ) : null}
+            <input
+              ref={storyInput}
+              type="file"
+              hidden
+              accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) publishStory.mutate(file);
+              }}
+            />
+          </span>
+          <h1 className="ch-name">
+            <span className="truncate">{title}</span>
+            {item.is_verified ? <VerifiedMark size={20} /> : null}
+          </h1>
+          <p className="ch-sub">{t("channel")} · @{item.slug}</p>
+          <p className="ch-stats">
+            <button type="button" className="ch-stat" onClick={() => setShowMembers(true)}>
+              <strong>{item.members_count.toLocaleString("ru-RU")}</strong>{" "}
+              {locale === "ru"
+                ? ruPlural(item.members_count, "подписчик", "подписчика", "подписчиков")
+                : plural(item.members_count, "subscriber", "subscribers", "subscribers")}
+            </button>
+            <span aria-hidden>·</span>
+            <span>
+              <strong>{item.posts_count.toLocaleString("ru-RU")}</strong>{" "}
+              {locale === "ru"
+                ? ruPlural(item.posts_count, "публикация", "публикации", "публикаций")
+                : plural(item.posts_count, "post", "posts", "posts")}
+            </span>
+          </p>
+          <div className="ch-tiles">
+            {canManage ? (
+              <button type="button" className="ch-tile" onClick={() => setManaging(true)}>
+                <Settings size={22} />
+                <span>{t("Manage")}</span>
               </button>
             ) : (
               <button
-                className={item.is_member ? styles.memberButton : styles.joinButton}
                 type="button"
+                className="ch-tile"
                 disabled={membership.isPending}
                 onClick={() => membership.mutate(item.is_member)}
               >
-                {membership.isPending ? "Saving…" : item.is_member ? "Unsubscribe" : item.is_paid ? `Subscribe · ${item.monthly_price} ★` : "Subscribe"}
+                {item.is_member ? <Users size={22} /> : <Plus size={22} />}
+                <span>{item.is_member ? t("Unsubscribe") : t("Subscribe")}</span>
               </button>
             )}
-            {/* A complaint about somebody else's community, on the same terms as one about a post. */}
-            {item.is_owner ? null : (
-              <button
-                type="button"
-                className={styles.reportButton}
-                aria-label="Report community"
-                title="Report community"
-                onClick={() => setReporting(true)}
-              >
-                <Flag size={16} />
+            {item.is_owner ? (
+              <button type="button" className="ch-tile" onClick={() => setPromoting(true)}>
+                <ShieldChevron size={22} />
+                <span>{t("Promote")}</span>
+              </button>
+            ) : item.owner ? (
+              <Link className="ch-tile" href={`/u/${item.owner.username}?gift=1`}>
+                <Gift size={22} />
+                <span>{t("Gift")}</span>
+              </Link>
+            ) : null}
+            {canManage ? (
+              <button type="button" className="ch-tile" onClick={() => setShowMembers(true)}>
+                <ChartLineUp size={22} />
+                <span>{t("Subscribers")}</span>
+              </button>
+            ) : null}
+            <button type="button" className="ch-tile" onClick={shareCommunity}>
+              <ShareFat size={22} />
+              <span>{shareNotice ? t(shareNotice) : t("Share")}</span>
+            </button>
+            {canManage ? null : (
+              <button type="button" className="ch-tile" onClick={() => setReporting(true)}>
+                <Flag size={22} />
+                <span>{t("Report")}</span>
               </button>
             )}
-            {/* Staff only: the tick is GRAM's to give, so it is not in the owner's “Manage”. */}
-            {me.data?.is_admin ? (
-              <button
-                type="button"
-                className={styles.reportButton}
-                aria-label={item.is_verified ? "Remove channel verification" : "Grant channel verification"}
-                title={item.is_verified ? "Remove channel verification" : "Grant channel verification"}
-                aria-pressed={item.is_verified}
-                disabled={verification.isPending}
-                onClick={() => verification.mutate(!item.is_verified)}
-              >
-                <BadgeCheck size={16} className={item.is_verified ? "text-[var(--primary-strong)]" : undefined} />
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        <div className={styles.profileCopy}>
-          {/* The tick belongs to the channel, not to whoever owns it. */}
-          <h1 className="flex items-center gap-1.5">
-            {title}
-            {item.is_verified ? <VerifiedMark size={19} /> : null}
-          </h1>
-          <span>@{item.slug}</span>
-          {/* Extra addresses, written the way a profile writes its own: the channel answers to
-              every one of them, and a reader should be able to see which. */}
-          {(item.usernames ?? []).filter((handle) => handle !== item.slug).length ? (
-            <span className="mt-0.5 block text-[0.85rem] leading-5 text-[var(--muted)]">
-              also{" "}
-              {(item.usernames ?? [])
-                .filter((handle) => handle !== item.slug)
-                .map((handle, index) => (
-                  <span key={handle}>
-                    {index ? ", " : ""}
-                    <Link href={`/c/${handle}`} className="font-semibold text-[var(--link)]">
-                      @{handle}
-                    </Link>
-                  </span>
-                ))}
-            </span>
-          ) : null}
-          <p>{item.description}</p>
-          {item.owner ? (
-            <span className={styles.ownerChip}>
-              <PersonAvatar person={item.owner} size={28} />
-              <span><strong>{item.owner.display_name}</strong><small>Owner</small></span>
-            </span>
-          ) : null}
-          {/* Staff decisions about the community itself, without a trip to the panel. */}
-          <StaffCommunityControls
-            slug={item.slug}
-            title={title}
-            ownerUsername={item.owner?.username}
-          />
-          <div className="mt-3 grid gap-2 text-[0.9rem] text-[var(--muted)]">
-            {item.category ? <span className="flex items-center gap-2"><Hash size={15} className="flex-none" />{item.category}</span> : null}
-            {item.location ? <span className="flex items-center gap-2"><MapPin size={15} className="flex-none" />{item.location}</span> : null}
-            {item.website_url ? (
-              <a href={item.website_url} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-[var(--link)]">
-                <Link2 size={15} className="flex-none" />
-                {item.website_url.replace(/^https?:\/\//, "").replace(/\/$/, "")}
-              </a>
-            ) : null}
-            <span className="flex items-center gap-2">
-              <CalendarDays size={15} className="flex-none" />
-              Created {new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", year: "numeric" }).format(new Date(item.created_at))}
-            </span>
-          </div>
-          <div className={styles.profileMeta}>
-            <span><strong>{item.members_count.toLocaleString("ru-RU")}</strong> {plural(item.members_count, "subscriber", "subscribers", "subscribers")}</span>
-            <span><strong>{item.posts_count.toLocaleString("ru-RU")}</strong> {plural(item.posts_count, "post", "posts", "posts")}</span>
-            {item.is_paid ? <span className={styles.paidBadge}><Star size={13} fill="currentColor" /> {item.monthly_price} per month</span> : <span>Open access</span>}
           </div>
         </div>
       </section>
 
-      {membership.isError ? <p className={styles.pageError} role="alert">{messageFrom(membership.error)}</p> : null}
+      <div className="ch-column">
+        {!canManage && !item.is_member ? (
+          <button
+            type="button"
+            className="ch-subscribe"
+            disabled={membership.isPending}
+            onClick={() => membership.mutate(false)}
+          >
+            {membership.isPending ? t("Saving…") : t("Subscribe")}
+          </button>
+        ) : null}
+        {membership.isError ? <p className={styles.pageError} role="alert">{messageFrom(membership.error)}</p> : null}
+
+        <div className="ch-info">
+          {item.description ? (
+            <div className="ch-info-row">
+              <span className="ch-info-value whitespace-pre-wrap break-words">{item.description}</span>
+              <span className="ch-info-label">{t("Description")}</span>
+            </div>
+          ) : null}
+          <button type="button" className="ch-info-row" onClick={copyLink}>
+            <span className="ch-info-value">{handles.map((handle) => `@${handle}`).join(", ")}</span>
+            <span className="ch-info-label">{copied ? t("Link copied") : t("Link — tap to copy")}</span>
+          </button>
+          {item.category ? (
+            <div className="ch-info-row">
+              <span className="ch-info-value">{item.category}</span>
+              <span className="ch-info-label">{t("Category")}</span>
+            </div>
+          ) : null}
+          {item.location ? (
+            <div className="ch-info-row">
+              <span className="ch-info-value">{item.location}</span>
+              <span className="ch-info-label">{t("Location")}</span>
+            </div>
+          ) : null}
+          {item.website_url ? (
+            <a className="ch-info-row" href={websiteHref(item.website_url)} target="_blank" rel="noreferrer">
+              <span className="ch-info-value text-[var(--link)]">{item.website_url.replace(/^https?:\/\//, "").replace(/\/$/, "")}</span>
+              <span className="ch-info-label">{t("Website")}</span>
+            </a>
+          ) : null}
+          <div className="ch-info-row">
+            <span className="ch-info-value">{created}</span>
+            <span className="ch-info-label">{t("Created")}</span>
+          </div>
+          {item.owner ? (
+            <Link href={`/u/${item.owner.username}`} className="ch-owner">
+              <UserAvatar src={item.owner.avatar_url} name={item.owner.display_name} size={44} />
+              <span className="min-w-0">
+                <span className="block truncate text-[16px] font-semibold">{item.owner.display_name}</span>
+                <span className="block truncate text-[13.5px] text-[#8a8a8a]">
+                  {t("Owner")} · @{item.owner.username}
+                </span>
+              </span>
+            </Link>
+          ) : null}
+        </div>
+
+        {/* Staff decisions about the community itself, without a trip to the panel. */}
+        <StaffCommunityControls slug={item.slug} title={title} ownerUsername={item.owner?.username} />
+
+        {item.is_owner ? (
+          <button type="button" className="ch-promo" onClick={() => setPromoting(true)}>
+            <span className="ch-promo-icon"><ShieldChevron size={22} /></span>
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block text-[16px] font-semibold">{t("Promote the channel")}</span>
+              <span className="block text-[13.5px] text-[#8a8a8a]">{t("Catalog, feed and search — from 100 stars")}</span>
+            </span>
+            <ChevronRight size={18} className="text-[#8a8a8a]" />
+          </button>
+        ) : null}
+      </div>
 
       <Tabs.Root value={tab} onValueChange={setTab}>
-        <Tabs.List
-          className="sticky top-0 z-30 mt-4 flex h-[50px] overflow-x-auto border-y border-[var(--line)] bg-[rgba(6,6,8,.95)] px-2 backdrop-blur-xl [scrollbar-width:none]"
-          aria-label="Channel sections"
-        >
-          <ChannelTab value="posts" label="Posts" />
-          <ChannelTab
-            value="stories"
-            label={stories.data?.length ? `Stories • ${stories.data.length}` : "Stories"}
-          />
-          <ChannelTab value="media" label={mediaPosts.length ? `Media • ${mediaPosts.length}` : "Media"} />
-          <ChannelTab value="gifts" label="Gifts" />
-          <ChannelTab value="about" label="About" />
+        <Tabs.List className="ch-tabs" aria-label={t("Channel sections")}>
+          <ChannelTab value="posts" label={t("Posts")} />
+          <ChannelTab value="stories" label={t("Stories")} />
+          <ChannelTab value="media" label={t("Media")} />
+          <ChannelTab value="gifts" label={t("Gifts")} />
         </Tabs.List>
 
         <Tabs.Content value="posts" className="panel-enter outline-none">
@@ -433,37 +574,12 @@ Gift the owner
           )}
         </Tabs.Content>
 
-        <Tabs.Content value="about" className="panel-enter outline-none">
-          <div className="px-3 py-4 sm:px-4">
-            <p className="mb-0 text-[0.95rem] leading-6 text-[#e7e9ea]">
-              {item.description || "The owner hasn't added a channel description yet."}
-            </p>
-          </div>
-      <section className={styles.membersSection} aria-labelledby="members-title">
-        <div className={styles.sectionHeading}>
-          <div><h2 id="members-title">Subscribers</h2><p>{item.members_count.toLocaleString("ru-RU")} people in the channel</p></div>
-          <Users size={20} />
-        </div>
-        {members.length ? (
-          <div className={styles.memberStrip}>
-            {members.slice(0, 8).map((member) => (
-              <Link href={`/u/${member.username}`} key={member.id ?? member.username}>
-                <PersonAvatar person={member} size={48} />
-                <span>{member.display_name}</span>
-                <small>{member.role === "owner" ? "Owner" : member.role === "admin" ? "Admin" : `@${member.username}`}</small>
-              </Link>
-            ))}
-          </div>
-        ) : (
-          <p className={styles.membersUnavailable}>The member list will appear after the first person joins.</p>
-        )}
-      </section>
-
-        </Tabs.Content>
       </Tabs.Root>
 
-      {item.is_owner ? (
-        <ChannelManageSheet community={item} open={managing} onOpenChange={setManaging} />
+      <ChannelMembersSheet slug={item.slug} open={showMembers} onOpenChange={setShowMembers} />
+      {item.is_owner ? <PromoteSheet open={promoting} onOpenChange={setPromoting} channels={[item]} /> : null}
+      {canManage ? (
+        <ChannelSettingsDialog community={item} open={managing} onOpenChange={setManaging} />
       ) : (
         <CommunityReportSheet
           slug={item.slug}
@@ -483,11 +599,23 @@ function sanitizeUrl(value: string) {
 
 function ChannelTab({ value, label }: { value: string; label: string }) {
   return (
-    <Tabs.Trigger
-      value={value}
-      className="relative flex min-w-[104px] flex-1 items-center justify-center border-0 bg-transparent px-3 text-[0.82rem] font-bold text-[var(--muted)] after:absolute after:inset-x-5 after:bottom-0 after:h-[3px] after:scale-x-0 after:rounded-full after:bg-[var(--primary-strong)] after:transition-transform data-[state=active]:text-white data-[state=active]:after:scale-x-100"
-    >
-      <span className="whitespace-nowrap">{label}</span>
+    <Tabs.Trigger value={value} className="ch-tab">
+      {label}
     </Tabs.Trigger>
   );
+}
+
+/** A site written without a scheme still opens as one. */
+function websiteHref(value: string) {
+  const clean = value.trim();
+  return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+}
+
+function ruPlural(count: number, one: string, few: string, many: string) {
+  const n = Math.abs(count) % 100;
+  const last = n % 10;
+  if (n > 10 && n < 20) return many;
+  if (last === 1) return one;
+  if (last >= 2 && last <= 4) return few;
+  return many;
 }

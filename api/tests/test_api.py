@@ -691,6 +691,59 @@ async def test_new_channel_slug_check_topic_and_avatar(client: AsyncClient) -> N
     assert foreign.status_code == 403
 
 
+async def test_channel_subscribers_admins_and_cover(client: AsyncClient) -> None:
+    """«Настройки канала»: administrators run the channel beside its owner."""
+    await register_partner(client, "helper")
+    await login_demo(client)
+    created = await client.post(
+        "/api/communities", json={"slug": "team_news", "title": "Командные новости"}
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["can_manage"] is True
+
+    # Only a subscriber can be made an administrator.
+    early = await client.post("/api/communities/team_news/admins", json={"username": "helper"})
+    assert early.status_code == 409
+    await login_as(client, "helper")
+    assert (await client.post("/api/communities/team_news/join")).status_code == 200
+    assert (await client.get("/api/communities/team_news")).json()["can_manage"] is False
+    refused = await client.post("/api/communities/team_news/posts", json={"content": "Привет"})
+    assert refused.status_code == 403
+
+    await login_demo(client)
+    added = await client.post("/api/communities/team_news/admins", json={"username": "@Helper"})
+    assert added.status_code == 200, added.text
+    assert [(item["user"]["username"], item["role"]) for item in added.json()] == [
+        ("leon", "owner"),
+        ("helper", "admin"),
+    ]
+
+    # The administrator posts, edits and uploads, but does not hand out rights.
+    await login_as(client, "helper")
+    assert (await client.get("/api/communities/team_news")).json()["can_manage"] is True
+    posted = await client.post("/api/communities/team_news/posts", json={"content": "Привет"})
+    assert posted.status_code in {200, 201}, posted.text
+    edited = await client.patch("/api/communities/team_news", json={"location": "Киев"})
+    assert edited.status_code == 200, edited.text
+    picture = BytesIO()
+    Image.new("RGB", (64, 32), "#22aa55").save(picture, format="PNG")
+    cover = await client.post(
+        "/api/communities/team_news/cover",
+        files={"file": ("c.png", picture.getvalue(), "image/png")},
+    )
+    assert cover.status_code == 200, cover.text
+    assert cover.json()["cover_url"].startswith("/media/community-covers/")
+    assert (
+        await client.post("/api/communities/team_news/admins", json={"username": "helper"})
+    ).status_code == 403
+
+    await login_demo(client)
+    removed = await client.delete("/api/communities/team_news/admins/helper")
+    assert [item["role"] for item in removed.json()] == ["owner", "member"]
+    members = (await client.get("/api/communities/team_news/members")).json()
+    assert [item["user"]["username"] for item in members] == ["leon", "helper"]
+
+
 async def test_username_offers_hold_stars_until_the_owner_answers(client: AsyncClient) -> None:
     """
     A bid is money, not a message.
