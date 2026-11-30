@@ -3,6 +3,7 @@ import "@fontsource-variable/rubik";
 import "@/lib/name-fonts";
 import "./globals.css";
 import { Providers } from "@/components/providers";
+import { HorizontalScrollAssist } from "@/components/ui/horizontal-scroll-assist";
 import { JsonLd } from "@/components/seo/json-ld";
 import {
   SITE_DESCRIPTION,
@@ -91,7 +92,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         {/* Site-wide identity for crawlers and answer engines. Per-page nodes (FAQPage, HowTo,
             ContactPage, breadcrumbs) reference these by @id instead of repeating them. */}
         <JsonLd nodes={[organizationSchema(), websiteSchema(), applicationSchema()]} />
-        <Providers>{children}</Providers>
+        <Providers>
+          <HorizontalScrollAssist />
+          {children}
+        </Providers>
       </body>
     </html>
   );
