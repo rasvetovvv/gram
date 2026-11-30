@@ -136,6 +136,9 @@ from app.models import (
     GiftReleaseBid,
     Referral,
     ReferralContestPrize,
+    SeasonClaim,
+    SeasonPass,
+    SeasonProgress,
     GiftCollectible,
     GiftModel,
     GiftOffer,
@@ -222,6 +225,7 @@ from app.moderation import (
     ReportResolve,
 )
 from app.rating import account_rating
+from app import season_pass as winter
 from app.schemas import (
     MAX_OWNED_USERNAMES,
     MAX_POST_IMAGES,
@@ -297,6 +301,10 @@ from app.schemas import (
     GiftAuctionBidCreate,
     GiftReleaseBidOut,
     InviteContestPrize,
+    PassBuy,
+    PassOut,
+    PassRewardOut,
+    PassTaskOut,
     InviteFriendOut,
     InviteLeaderOut,
     InviteOverviewOut,
@@ -2794,8 +2802,7 @@ async def register(
     completed = payload.username is not None and payload.display_name is not None
     session.add(UserPreferences(user_id=user.id, interests=[], onboarding_complete=completed))
     session.add(UserProfileDetails(user_id=user.id, last_seen_at=utcnow()))
-    wallet = StarWallet(user_id=user.id, balance=100)
-    session.add(wallet)
+    session.add(StarWallet(user_id=user.id, balance=100))
     correlation = uuid.uuid4()
     session.add(
         StarLedger(
@@ -3441,6 +3448,7 @@ async def touch_daily_streak(session: AsyncSession, me: User) -> None:
     details.streak_updated_at = now
     details.last_seen_at = now
     await _qualify_referral(session, me, details.streak_total)
+    await _sync_pass(session, me)
     await session.commit()
 
 
@@ -15533,6 +15541,350 @@ async def read_invites(session: SessionDep, me: CurrentUser) -> InviteOverviewOu
         ],
         my_place=my_place,
     )
+
+
+# Winter Pass — the reference's seasonal pass. Terms and tables live in app/season_pass.py.
+
+
+def _period_start(period: str, now: datetime) -> tuple[datetime, str]:
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "day":
+        return day, day.strftime("%Y-%m-%d")
+    monday = day - timedelta(days=day.weekday())
+    return monday, monday.strftime("%G-W%V")
+
+
+async def _task_count(session: AsyncSession, me: User, action: str, since: datetime) -> int:
+    """
+    How much of one kind of thing someone did since a moment, counted from what is stored.
+
+    Only what is done for others counts, as on the reference: likes and comments on other
+    people's posts (each post once), messages, new follows. Your own posts count as posts.
+    """
+    if action == "visit":
+        details = await session.get(UserProfileDetails, me.id)
+        seen = details.streak_updated_at if details else None
+        return 1 if seen is not None and _as_utc(seen) >= since else 0
+    if action == "message":
+        query = select(func.count()).select_from(Message).where(
+            Message.sender_id == me.id, Message.created_at >= since
+        )
+    elif action == "like":
+        query = (
+            select(func.count(func.distinct(PostLike.post_id)))
+            .join(Post, Post.id == PostLike.post_id)
+            .where(PostLike.user_id == me.id, PostLike.created_at >= since, Post.author_id != me.id)
+        )
+    elif action == "comment":
+        query = (
+            select(func.count(func.distinct(PostComment.post_id)))
+            .join(Post, Post.id == PostComment.post_id)
+            .where(
+                PostComment.author_id == me.id,
+                PostComment.created_at >= since,
+                Post.author_id != me.id,
+                func.length(PostComment.content) >= winter.COMMENT_MIN_CHARS,
+            )
+        )
+    elif action == "post":
+        query = select(func.count()).select_from(Post).where(
+            Post.author_id == me.id,
+            Post.created_at >= since,
+            or_(
+                func.length(Post.content) >= winter.POST_MIN_CHARS,
+                Post.image_url.is_not(None),
+                Post.video_url.is_not(None),
+            ),
+        )
+    elif action == "follow":
+        query = select(func.count()).select_from(Follow).where(
+            Follow.follower_id == me.id, Follow.created_at >= since
+        )
+    else:
+        return 0
+    return int(await session.scalar(query) or 0)
+
+
+async def _season_claimed(session: AsyncSession, me: User) -> set[str]:
+    return set(
+        (
+            await session.scalars(
+                select(SeasonClaim.key).where(
+                    SeasonClaim.user_id == me.id, SeasonClaim.season == winter.SEASON_KEY
+                )
+            )
+        ).all()
+    )
+
+
+async def _pay_pass_reward(session: AsyncSession, me: User, reward: winter.Reward) -> None:
+    if reward.kind == "premium":
+        await _grant_premium_days(session, me.id, reward.amount)
+        return
+    stars = reward.amount
+    if reward.kind == "gift" and reward.gift:
+        model = await session.scalar(select(GiftModel).where(GiftModel.slug == reward.gift))
+        if model is not None:
+            try:
+                await _mint_gift(session, model, owner=me, buyer=me, free=True)
+            except HTTPException:
+                # The edition ran out: the level pays the gift's price in stars instead.
+                stars = model.price_stars
+            else:
+                return
+        else:
+            stars = 300
+    wallet = await _wallet_for_update(session, me.id)
+    _ledger_change(
+        session,
+        wallet,
+        stars,
+        kind="pass_reward",
+        description=f"Winter Pass: награда уровня {reward.level}",
+        correlation_id=uuid.uuid4(),
+        entity_type="season_pass",
+        entity_id=winter.SEASON_KEY,
+    )
+
+
+async def _sync_pass(session: AsyncSession, me: User) -> None:
+    """
+    Settle a pass holder's season: XP for every task finished, then every reached level's reward.
+
+    Runs on the day's first visit and whenever the pass page is opened. Claims are keyed per task
+    and period and per level, so running it again never pays twice.
+    """
+    passes = (
+        await session.scalars(
+            select(SeasonPass).where(
+                SeasonPass.user_id == me.id, SeasonPass.season == winter.SEASON_KEY
+            )
+        )
+    ).all()
+    if not passes:
+        return
+    progress = await session.scalar(
+        select(SeasonProgress).where(
+            SeasonProgress.user_id == me.id, SeasonProgress.season == winter.SEASON_KEY
+        )
+    )
+    if progress is None:
+        progress = SeasonProgress(user_id=me.id, season=winter.SEASON_KEY, xp=0)
+        session.add(progress)
+    claimed = await _season_claimed(session, me)
+    now = utcnow()
+    if winter.season_open(now):
+        for task in winter.TASKS:
+            since, period = _period_start(task.period, now)
+            key = f"task:{task.key}:{period}"
+            if key in claimed:
+                continue
+            if await _task_count(session, me, task.action, since) >= task.target:
+                session.add(SeasonClaim(user_id=me.id, season=winter.SEASON_KEY, key=key))
+                claimed.add(key)
+                progress.xp = (progress.xp or 0) + task.xp
+    for pass_row in passes:
+        track = winter.FULL_TRACK if pass_row.track == "full" else winter.LITE_TRACK
+        level = winter.level_for(progress.xp or 0, pass_row.bonus_levels)
+        for reward in track:
+            key = f"reward:{pass_row.track}:{reward.level}"
+            if reward.level > level or key in claimed:
+                continue
+            session.add(SeasonClaim(user_id=me.id, season=winter.SEASON_KEY, key=key))
+            claimed.add(key)
+            await _pay_pass_reward(session, me, reward)
+    await session.flush()
+
+
+async def render_pass(session: AsyncSession, me: User) -> PassOut:
+    passes = {
+        row.track: row
+        for row in (
+            await session.scalars(
+                select(SeasonPass).where(
+                    SeasonPass.user_id == me.id, SeasonPass.season == winter.SEASON_KEY
+                )
+            )
+        ).all()
+    }
+    progress = await session.scalar(
+        select(SeasonProgress).where(
+            SeasonProgress.user_id == me.id, SeasonProgress.season == winter.SEASON_KEY
+        )
+    )
+    xp = progress.xp if progress else 0
+    claimed = await _season_claimed(session, me)
+    sold = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(SeasonPass)
+            .where(SeasonPass.season == winter.SEASON_KEY, SeasonPass.track == "full")
+        )
+        or 0
+    )
+    gift_slugs = {
+        reward.gift for reward in (*winter.FULL_TRACK, *winter.LITE_TRACK) if reward.gift
+    }
+    minted, resale = await catalog_metrics(session)
+    designs = {
+        model.slug: gift_model_out(model, minted, resale)
+        for model in (
+            await session.scalars(select(GiftModel).where(GiftModel.slug.in_(gift_slugs)))
+        ).all()
+    }
+    now = utcnow()
+    tasks = []
+    for task in winter.TASKS:
+        since, period = _period_start(task.period, now)
+        count = await _task_count(session, me, task.action, since)
+        tasks.append(
+            PassTaskOut(
+                key=task.key,
+                period=task.period,  # type: ignore[arg-type]
+                title=task.title,
+                hint=task.hint,
+                target=task.target,
+                progress=min(count, task.target),
+                xp=task.xp,
+                done=f"task:{task.key}:{period}" in claimed,
+            )
+        )
+
+    def track_out(track: str, rewards: tuple[winter.Reward, ...]) -> list[PassRewardOut]:
+        return [
+            PassRewardOut(
+                level=reward.level,
+                kind=reward.kind,  # type: ignore[arg-type]
+                amount=reward.amount,
+                gift=designs.get(reward.gift) if reward.gift else None,
+                claimed=f"reward:{track}:{reward.level}" in claimed,
+            )
+            for reward in rewards
+        ]
+
+    full = passes.get("full")
+    return PassOut(
+        season=winter.SEASON_KEY,
+        number=winter.SEASON_NUMBER,
+        title=winter.SEASON_TITLE,
+        starts_at=winter.SEASON_STARTS,
+        ends_at=winter.SEASON_ENDS,
+        open=winter.season_open(now),
+        max_passes=winter.SEASON_MAX_PASSES,
+        sold=sold,
+        prices=winter.PRICES,
+        levels=winter.LEVELS,
+        xp_per_level=winter.XP_PER_LEVEL,
+        bonus_levels=winter.BONUS_LEVELS,
+        has_full=full is not None,
+        has_lite="lite" in passes,
+        full_bonus=full.bonus_levels if full else 0,
+        xp=xp,
+        level_full=winter.level_for(xp, full.bonus_levels) if full else 0,
+        level_lite=winter.level_for(xp) if "lite" in passes else 0,
+        tasks=tasks,
+        full_track=track_out("full", winter.FULL_TRACK),
+        lite_track=track_out("lite", winter.LITE_TRACK),
+    )
+
+
+@app.get("/api/pass", response_model=PassOut, tags=["pass"])
+async def read_pass(session: SessionDep, me: CurrentUser) -> PassOut:
+    """The Winter Pass page. Opening it settles what my tasks and levels have earned."""
+    await _sync_pass(session, me)
+    await session.commit()
+    return await render_pass(session, me)
+
+
+@app.post("/api/pass/buy", response_model=PassOut, tags=["pass"])
+async def buy_pass(payload: PassBuy, session: SessionDep, me: CurrentUser) -> PassOut:
+    """
+    Buy the season's pass — for yourself, or the full pass as a present for a friend.
+
+    Only so many full passes exist in a season; Lite is not counted against them.
+    """
+    if not winter.season_open(utcnow()):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Сезон сейчас закрыт")
+    recipient = me
+    if payload.gift_to:
+        if payload.product == "lite":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="В подарок отправляется только полный пропуск",
+            )
+        found = await resolve_user(session, payload.gift_to)
+        if found is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Получатель не найден"
+            )
+        _refuse_banned_recipient(found)
+        recipient = found
+    track = "lite" if payload.product == "lite" else "full"
+    if await session.scalar(
+        select(SeasonPass.id).where(
+            SeasonPass.user_id == recipient.id,
+            SeasonPass.season == winter.SEASON_KEY,
+            SeasonPass.track == track,
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Этот пропуск уже есть" if recipient.id == me.id
+            else f"У @{recipient.username} уже есть этот пропуск",
+        )
+    if track == "full":
+        sold = int(
+            await session.scalar(
+                select(func.count())
+                .select_from(SeasonPass)
+                .where(SeasonPass.season == winter.SEASON_KEY, SeasonPass.track == "full")
+            )
+            or 0
+        )
+        if sold >= winter.SEASON_MAX_PASSES:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Пропуска этого сезона закончились"
+            )
+    price = winter.PRICES[payload.product]
+    wallet = await _wallet_for_update(session, me.id)
+    _ledger_change(
+        session,
+        wallet,
+        -price,
+        kind="season_pass",
+        description=(
+            f"Winter Pass для @{recipient.username}" if recipient.id != me.id
+            else ("Winter Pass Lite" if track == "lite" else "Winter Pass")
+        ),
+        correlation_id=uuid.uuid4(),
+        counterparty_id=recipient.id if recipient.id != me.id else None,
+        entity_type="season_pass",
+        entity_id=winter.SEASON_KEY,
+    )
+    session.add(
+        SeasonPass(
+            user_id=recipient.id,
+            season=winter.SEASON_KEY,
+            track=track,
+            bonus_levels=winter.BONUS_LEVELS if payload.product == "full_plus" else 0,
+            price_stars=price,
+            gifted_by_id=me.id if recipient.id != me.id else None,
+        )
+    )
+    if recipient.id != me.id:
+        session.add(
+            Notification(
+                user_id=recipient.id,
+                actor_id=me.id,
+                kind=NotificationKind.SYSTEM,
+                text=f"{me.display_name} подарил(а) вам Winter Pass — все 100 уровней наград",
+                entity_id=winter.SEASON_KEY,
+            )
+        )
+    await session.flush()
+    await _sync_pass(session, recipient)
+    await session.commit()
+    return await render_pass(session, me)
 
 
 @app.get("/api/gifts/catalog/{slug}/resale", response_model=GiftResalePage, tags=["gifts"])

@@ -46,6 +46,7 @@ import type {
   GiftRelease,
   GiftReleaseCreateInput,
   InviteOverview,
+  PassState,
   ForbesOut,
   GiftCraftResult,
   ProfileViewer,
@@ -1151,6 +1152,13 @@ export const api = {
     request<Gift>(`/api/gifts/${id}/listing`, {
       method: "PUT",
       body: JSON.stringify({ price_stars: priceStars })
+    }),
+  /** Winter Pass: opening it settles what tasks and levels have earned. */
+  seasonPass: () => request<PassState>("/api/pass"),
+  buySeasonPass: (product: "full" | "full_plus" | "lite", giftTo?: string) =>
+    request<PassState>("/api/pass/buy", {
+      method: "POST",
+      body: JSON.stringify({ product, gift_to: giftTo || null })
     }),
   /** «Пригласить друзей». */
   invites: () => request<InviteOverview>("/api/invites"),

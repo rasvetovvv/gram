@@ -19,6 +19,7 @@ import {
   Palette,
   Plus,
   Settings,
+  Snowflake,
   Sparkles,
   Star,
   Store,
@@ -59,7 +60,8 @@ const RAIL = [
   { href: "/communities", label: "Channels", icon: UsersRound },
   { href: "/stars", label: "Stars", icon: Star },
   { href: "/wallet", label: "Wallet", icon: WalletCards },
-  { href: "/invite", label: "Invite friends", icon: UserPlus }
+  { href: "/invite", label: "Invite friends", icon: UserPlus },
+  { href: "/pass", label: "Winter Pass", icon: Snowflake }
 ] as const;
 
 function active(pathname: string, href: string) {

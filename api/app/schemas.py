@@ -2520,6 +2520,57 @@ class InviteOverviewOut(ApiModel):
     my_place: int | None = None
 
 
+class PassBuy(BaseModel):
+    product: Literal["full", "full_plus", "lite"]
+    # A present: the pass goes straight to this person. Only the full pass is given.
+    gift_to: UsernameInput | None = None
+
+
+class PassRewardOut(ApiModel):
+    level: int
+    kind: Literal["stars", "premium", "gift"]
+    amount: int = 0
+    gift: GiftModelOut | None = None
+    claimed: bool = False
+
+
+class PassTaskOut(ApiModel):
+    key: str
+    period: Literal["day", "week"]
+    title: str
+    hint: str
+    target: int
+    progress: int
+    xp: int
+    done: bool
+
+
+class PassOut(ApiModel):
+    """The Winter Pass page: the season, my passes, my tasks and both reward tracks."""
+
+    season: str
+    number: int
+    title: str
+    starts_at: datetime
+    ends_at: datetime
+    open: bool
+    max_passes: int
+    sold: int
+    prices: dict[str, int]
+    levels: int
+    xp_per_level: int
+    bonus_levels: int
+    has_full: bool
+    has_lite: bool
+    full_bonus: int
+    xp: int
+    level_full: int
+    level_lite: int
+    tasks: list[PassTaskOut]
+    full_track: list[PassRewardOut]
+    lite_track: list[PassRewardOut]
+
+
 class GiftMarketBuy(BaseModel):
     expected_price_stars: Annotated[int | None, Field(ge=1, le=1_000_000)] = None
 

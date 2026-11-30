@@ -1787,6 +1787,59 @@ class ReferralContestPrize(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SeasonPass(Base):
+    """A bought Winter Pass: the full track or Lite, possibly a present from someone."""
+
+    __tablename__ = "season_passes"
+    __table_args__ = (UniqueConstraint("user_id", "season", "track", name="uq_season_pass"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    season: Mapped[str] = mapped_column(String(32), index=True)
+    # full or lite.
+    track: Mapped[str] = mapped_column(String(8))
+    bonus_levels: Mapped[int] = mapped_column(Integer, default=0)
+    price_stars: Mapped[int] = mapped_column(Integer, default=0)
+    gifted_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    bought_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SeasonProgress(Base):
+    """A person's experience in a season — shared by the full pass and Lite, as the tasks are."""
+
+    __tablename__ = "season_progress"
+    __table_args__ = (UniqueConstraint("user_id", "season", name="uq_season_progress"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    season: Mapped[str] = mapped_column(String(32))
+    xp: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class SeasonClaim(Base):
+    """
+    Something already paid: a task in a period («task:likes-2:2026-12-01») or a level's reward
+    («reward:full:35»). The unique key is what stops anything from being paid twice.
+    """
+
+    __tablename__ = "season_claims"
+    __table_args__ = (UniqueConstraint("user_id", "season", "key", name="uq_season_claim"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    season: Mapped[str] = mapped_column(String(32))
+    key: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class GiftRelease(Base):
     """
     A round release: GRAM sells `total_gifts` new gifts of one design over `rounds` rounds.

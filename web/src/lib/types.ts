@@ -762,6 +762,49 @@ export type GiftReleaseCreateInput = {
   starts_at: string;
 };
 
+/** One level's reward on a Winter Pass track. */
+export type PassReward = {
+  level: number;
+  kind: "stars" | "premium" | "gift";
+  amount: number;
+  gift: GiftModel | null;
+  claimed: boolean;
+};
+
+/** The Winter Pass page: the season, my passes, my tasks and both tracks. */
+export type PassState = {
+  season: string;
+  number: number;
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  open: boolean;
+  max_passes: number;
+  sold: number;
+  prices: { full: number; full_plus: number; lite: number };
+  levels: number;
+  xp_per_level: number;
+  bonus_levels: number;
+  has_full: boolean;
+  has_lite: boolean;
+  full_bonus: number;
+  xp: number;
+  level_full: number;
+  level_lite: number;
+  tasks: {
+    key: string;
+    period: "day" | "week";
+    title: string;
+    hint: string;
+    target: number;
+    progress: number;
+    xp: number;
+    done: boolean;
+  }[];
+  full_track: PassReward[];
+  lite_track: PassReward[];
+};
+
 /** «Пригласить друзей»: my link, my friends, and this month's contest. */
 export type InviteOverview = {
   code: string;

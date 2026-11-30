@@ -2374,6 +2374,72 @@ async def test_invite_link_rewards_share_and_contest(
     assert (await client.get("/api/stars/wallet")).json()["balance"] == paid_before + 5000
 
 
+async def test_winter_pass_levels_tasks_gifts_and_limit(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Winter Pass: XP only with a pass, from tasks done for others; +15 levels pays those levels at
+    once; a full pass can be a present; Lite is separate; the season has only so many passes.
+    """
+    from app import season_pass as winter
+
+    now = main_module.utcnow()
+    monkeypatch.setattr(winter, "SEASON_STARTS", now - timedelta(days=1))
+    monkeypatch.setattr(winter, "SEASON_ENDS", now + timedelta(days=30))
+    await register_partner(client, "pass_friend")
+    await login_demo(client)
+    await client.post("/api/stars/top-up", json={"amount": 30000})
+    before = (await client.get("/api/pass")).json()
+    assert (before["has_full"], before["xp"]) == (False, 0)
+
+    bought = await client.post("/api/pass/buy", json={"product": "full_plus"})
+    assert bought.status_code == 200, bought.text
+    state = bought.json()
+    # Fifteen levels at once; the seeded activity of today may already add a level of XP.
+    assert state["has_full"] is True
+    assert state["level_full"] >= 15
+    paid = {reward["level"] for reward in state["full_track"] if reward["claimed"]}
+    assert set(range(1, 16)) <= paid
+    gifts = (await client.get("/api/gifts")).json()
+    assert any(gift["slug"].startswith("ginger-cookie-") for gift in gifts)
+    again = await client.post("/api/pass/buy", json={"product": "full"})
+    assert again.status_code == 409
+
+    # Tasks done for others earn XP; opening the page settles them once.
+    posts = (await client.get("/api/feed")).json()
+    others = [post for post in posts if post["author"]["username"] != "leon"][:2]
+    for post in others:
+        await client.post(f"/api/feed/{post['id']}/like")
+    page = (await client.get("/api/pass")).json()
+    likes = next(task for task in page["tasks"] if task["key"] == "likes-2")
+    assert likes["done"] is True
+    assert page["xp"] >= state["xp"] + (0 if any(
+        task["key"] == "likes-2" and task["done"] for task in state["tasks"]
+    ) else 25)
+    assert (await client.get("/api/pass")).json()["xp"] == page["xp"]  # settled once
+
+    # A full pass as a present, and Lite on its own.
+    given = await client.post("/api/pass/buy", json={"product": "full", "gift_to": "pass_friend"})
+    assert given.status_code == 200, given.text
+    lite = await client.post("/api/pass/buy", json={"product": "lite"})
+    assert lite.json()["has_lite"] is True
+    assert (
+        await client.post("/api/pass/buy", json={"product": "lite", "gift_to": "pass_friend"})
+    ).status_code == 422
+    await login_as(client, "pass_friend")
+    assert (await client.get("/api/pass")).json()["has_full"] is True
+
+    # Sold out: the season's passes are limited.
+    monkeypatch.setattr(winter, "SEASON_MAX_PASSES", 2)
+    await client.post("/api/stars/top-up", json={"amount": 10000})
+    await register_partner(client, "pass_late")
+    await login_as(client, "pass_late")
+    await client.post("/api/stars/top-up", json={"amount": 10000})
+    late = await client.post("/api/pass/buy", json={"product": "full"})
+    assert late.status_code == 409
+    assert "закончились" in late.json()["detail"]
+
+
 async def test_gift_resale_filters_and_sorts_before_paging(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
