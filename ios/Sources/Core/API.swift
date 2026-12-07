@@ -53,6 +53,14 @@ final class API {
         try await send(path, method: "POST", body: Optional<Empty>.none)
     }
 
+    func patch<T: Decodable, B: Encodable>(_ path: String, _ body: B, as type: T.Type = T.self) async throws -> T {
+        try await send(path, method: "PATCH", body: body)
+    }
+
+    func put<T: Decodable, B: Encodable>(_ path: String, _ body: B, as type: T.Type = T.self) async throws -> T {
+        try await send(path, method: "PUT", body: body)
+    }
+
     func delete(_ path: String) async throws {
         let _: Ignored = try await send(path, method: "DELETE", body: Optional<Empty>.none)
     }

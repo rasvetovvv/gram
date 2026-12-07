@@ -205,7 +205,14 @@ struct MessageView: View {
                 HStack {
                     if mine { Spacer(minLength: 60) }
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text(message.content ?? "").font(.system(size: 16))
+                        if message.mediaKind == "image", let link = API.shared.media(message.mediaUrl) {
+                            AsyncImage(url: link) { phase in
+                                if let image = phase.image { image.resizable().scaledToFit() } else { Color.white.opacity(0.06).frame(height: 180) }
+                            }
+                            .frame(maxWidth: 240)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        if let text = message.content, !text.isEmpty { Text(text).font(.system(size: 16)) }
                         Text(DateText.time(message.createdAt)).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
                     }
                     .padding(.horizontal, 11).padding(.vertical, 7)

@@ -5,6 +5,7 @@ struct SettingItem: Identifiable {
     let subtitle: String
     let icon: String
     let value: String?
+    var route: SettingsRoute? = nil
     var id: String { title }
 }
 
@@ -15,15 +16,15 @@ struct SettingsView: View {
     @State private var confirmSignOut = false
 
     private let general: [SettingItem] = [
-        SettingItem(title: "Аккаунт", subtitle: "Имя, ник и «О себе»", icon: "person.circle", value: nil),
+        SettingItem(title: "Аккаунт", subtitle: "Имя, ник и «О себе»", icon: "person.circle", value: nil, route: .account),
         SettingItem(title: "Настройки чатов", subtitle: "Шрифт, размер и оформление диалогов", icon: "bubble.left", value: nil),
-        SettingItem(title: "Конфиденциальность", subtitle: "Кто видит профиль и активность", icon: "key", value: nil),
+        SettingItem(title: "Конфиденциальность", subtitle: "Кто видит профиль и активность", icon: "key", value: nil, route: .privacy),
         SettingItem(title: "Telegram", subtitle: "Привязка аккаунта — по желанию", icon: "paperplane", value: nil),
-        SettingItem(title: "Уведомления и звуки", subtitle: "Звуки, баннеры и события", icon: "speaker.wave.2", value: nil),
+        SettingItem(title: "Уведомления и звуки", subtitle: "Звуки, баннеры и события", icon: "speaker.wave.2", value: nil, route: .notifications),
         SettingItem(title: "Данные и память", subtitle: "Кэш медиа и место на устройстве", icon: "chart.pie", value: nil),
         SettingItem(title: "История активности", subtitle: "Входы, действия и события", icon: "clock.arrow.circlepath", value: nil),
         SettingItem(title: "Сохранённое", subtitle: "Закладки и важные публикации", icon: "folder", value: nil),
-        SettingItem(title: "Устройства и безопасность", subtitle: "Сессии, вход и защита аккаунта", icon: "laptopcomputer", value: nil),
+        SettingItem(title: "Устройства и безопасность", subtitle: "Сессии, вход и защита аккаунта", icon: "laptopcomputer", value: nil, route: .devices),
         SettingItem(title: "Оформление", subtitle: "Тема, цвета и внешний вид", icon: "lightbulb", value: nil),
         SettingItem(title: "Язык", subtitle: "", icon: "globe", value: "Русский")
     ]
@@ -41,7 +42,7 @@ struct SettingsView: View {
                 header
                 group { row("Мой профиль", "", "person", nil, destination: true) }
                 groupTitle("Основное")
-                group { ForEach(general) { row($0.title, $0.subtitle, $0.icon, $0.value) } }
+                group { ForEach(general) { row($0.title, $0.subtitle, $0.icon, $0.value, route: $0.route) } }
                 groupTitle("Возможности")
                 group { ForEach(features) { row($0.title, $0.subtitle, $0.icon, $0.value) } }
                 Button(role: .destructive) { confirmSignOut = true } label: {
@@ -59,6 +60,14 @@ struct SettingsView: View {
             }
         }
         .navigationDestination(for: String.self) { ProfileView(username: $0) }
+        .navigationDestination(for: SettingsRoute.self) { route in
+            switch route {
+            case .account: AccountEditView()
+            case .privacy: PrivacyView()
+            case .notifications: NotificationSettingsView()
+            case .devices: DevicesView()
+            }
+        }
         .confirmationDialog("Выйти из аккаунта?", isPresented: $confirmSignOut) {
             Button("Выйти", role: .destructive) { Task { await session.signOut() } }
         }
@@ -103,7 +112,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func row(_ title: String, _ subtitle: String, _ icon: String, _ value: String?, destination: Bool = false) -> some View {
+    private func row(_ title: String, _ subtitle: String, _ icon: String, _ value: String?, destination: Bool = false, route: SettingsRoute? = nil) -> some View {
         let content = HStack(spacing: 14) {
             Image(systemName: icon).font(.system(size: 17)).frame(width: 38, height: 38).background(Theme.tile, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
@@ -118,6 +127,8 @@ struct SettingsView: View {
         .contentShape(Rectangle())
         if destination, let me = session.me {
             NavigationLink(value: me.username) { content }.buttonStyle(.plain)
+        } else if let route {
+            NavigationLink(value: route) { content }.buttonStyle(.plain)
         } else {
             content
         }
