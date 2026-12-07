@@ -35,11 +35,13 @@ jobs:
       - name: Build for iPhone without signing
         working-directory: ios
         run: |
-          set -o pipefail
-          xcodebuild -project GRAM.xcodeproj -target GRAM -configuration Release -sdk iphoneos \
-            SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecated|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/Release-iphoneos/GRAM.app
+          if ! xcodebuild -project GRAM.xcodeproj -target GRAM -configuration Release -sdk iphoneos               SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""               build > build.log 2>&1; then
+            grep -E "error:" build.log | sort -u | head -60
+            tail -20 build.log
+            exit 1
+          fi
+          grep -E "warning:" build.log | sort -u | head -20 || true
+          test -f build/Release-iphoneos/GRAM.app/GRAM
 
       - name: Package GRAM.ipa
         working-directory: ios

@@ -108,4 +108,7 @@ final class API {
 }
 
 struct Empty: Codable {}
-struct Ignored: Decodable { init() {} init(from decoder: Decoder) throws {} }
+struct Ignored: Decodable {
+    init() {}
+    init(from decoder: Decoder) throws {}
+}
