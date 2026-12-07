@@ -11,6 +11,9 @@ final class Session: ObservableObject {
     @Published var me: User?
     @Published var pendingChallenge: String?
     @Published var maskedEmail: String?
+    /// Badges on the tab bar, as Android shows them: unread chats and unread notifications.
+    @Published var unreadChats = 0
+    @Published var unreadAlerts = 0
 
     func restore() async {
         do {

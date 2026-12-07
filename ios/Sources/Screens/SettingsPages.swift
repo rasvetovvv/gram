@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Settings pages wired to the website API, so a change here is the same change on imlarp.xyz.
 enum SettingsRoute: Hashable {
-    case account, privacy, notifications, devices
+    case account, privacy, notifications, devices, saved, gifts
 }
 
 // MARK: Account
@@ -358,5 +358,68 @@ struct DevicesView: View {
     private func revokeOthers() async {
         do { try await API.shared.delete("/api/auth/sessions"); await load() }
         catch { problem = error.localizedDescription }
+    }
+}
+
+/// «Подарки»: the whole collection, as the website's gifts page and the Android showcase.
+struct GiftsView: View {
+    let username: String
+    var title = "Подарки"
+    @State private var gifts: [GiftSummary] = []
+    @State private var loaded = false
+    @State private var opened: GiftSummary?
+
+    var body: some View {
+        ScrollView {
+            if loaded && gifts.isEmpty {
+                Text("Подарков пока нет.").foregroundStyle(Theme.muted).padding(32)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(gifts) { gift in
+                    Button { opened = gift } label: { GiftTile(gift: gift) }.buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+        }
+        .background(Theme.canvas)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $opened) { gift in
+            GiftSheet(gift: gift).presentationDetents([.medium]).preferredColorScheme(.dark)
+        }
+        .task {
+            gifts = (try? await API.shared.get("/api/gifts?owner=\(username)", as: [GiftSummary].self)) ?? gifts
+            loaded = true
+        }
+    }
+}
+
+/// A gift opened from a grid: its art on the backdrop, its name, number and the note it came with.
+struct GiftSheet: View {
+    let gift: GiftSummary
+    var body: some View {
+        VStack(spacing: 12) {
+            GiftTile(gift: gift).frame(width: 160)
+            Text(gift.name ?? "Подарок").font(.system(size: 22, weight: .bold))
+            if let serial = gift.serialNumber {
+                Text("#\(serial)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.muted)
+            }
+            if let model = gift.modelName, !model.isEmpty {
+                Text("Модель: \(model)").font(.system(size: 15)).foregroundStyle(Theme.muted)
+            }
+            if let note = gift.message, !note.isEmpty {
+                Text("«\(note)»").font(.system(size: 15)).multilineTextAlignment(.center).padding(.horizontal, 24)
+            }
+            ShareLink(item: API.shared.url("/gift/\(gift.slug ?? gift.id)")) {
+                Label("Поделиться", systemImage: "square.and.arrow.up")
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(.horizontal, 18).frame(height: 42)
+                    .glassCapsule(interactive: true)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.canvas)
     }
 }

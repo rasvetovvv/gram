@@ -31,35 +31,88 @@ enum AppSection: String, CaseIterable, Identifiable {
 
 struct MainView: View {
     @EnvironmentObject private var session: Session
-    @State private var section: AppSection = .chats
-    @State private var tabBarHidden = false
+    /// The page the pager shows; tapping a tab or swiping left and right changes it, as in Android.
+    @State private var page: AppSection? = .chats
+    /// Each section keeps its own stack. A screen pushed inside one hides the tab bar and stops the
+    /// pager, so the back swipe and horizontal gestures inside the screen are not stolen.
+    @State private var paths: [AppSection: NavigationPath] = [:]
     @Namespace private var drop
+
+    private var section: AppSection { page ?? .chats }
+    private var nested: Bool { !(paths[section]?.isEmpty ?? true) }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Group {
-                switch section {
-                case .home: NavigationStack { FeedView() }
-                case .explore: NavigationStack { ExploreView() }
-                case .alerts: NavigationStack { NotificationsView() }
-                case .chats: NavigationStack { ChatsView(tabBarHidden: $tabBarHidden) }
-                case .contacts: NavigationStack { ContactsView() }
-                case .settings: NavigationStack { SettingsView() }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(AppSection.allCases) { item in
+                            NavigationStack(path: path(item)) { screen(item) }
+                                .containerRelativeFrame(.horizontal)
+                                .id(item)
+                        }
+                    }
+                    .scrollTargetLayout()
                 }
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: $page)
+                .scrollIndicators(.hidden)
+                .scrollDisabled(nested)
+                .onAppear { proxy.scrollTo(section) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !tabBarHidden {
+            if !nested {
                 tabBar.transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: tabBarHidden)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: nested)
+        .onReceive(NotificationCenter.default.publisher(for: .gramOpenSection)) { note in
+            if let target = note.object as? AppSection { select(target) }
+        }
+    }
+
+    @ViewBuilder
+    private func screen(_ item: AppSection) -> some View {
+        switch item {
+        case .home: FeedView()
+        case .explore: ExploreView()
+        case .alerts: NotificationsView()
+        case .chats: ChatsView(path: path(.chats))
+        case .contacts: ContactsView()
+        case .settings: SettingsView()
+        }
+    }
+
+    private func path(_ item: AppSection) -> Binding<NavigationPath> {
+        Binding(get: { paths[item] ?? NavigationPath() }, set: { paths[item] = $0 })
+    }
+
+    @ViewBuilder
+    private func badge(for item: AppSection) -> some View {
+        let count = item == .chats ? session.unreadChats : item == .alerts ? session.unreadAlerts : 0
+        if count > 0 {
+            Text(count > 99 ? "99+" : "\(count)")
+                .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+                .background(Theme.unread, in: Capsule())
+                .offset(x: 10, y: -4)
+        }
+    }
+
+    private func select(_ item: AppSection) {
+        if item == section {
+            // A second tap on the current tab goes back to its first screen, as in Android.
+            paths[item] = NavigationPath()
+            return
+        }
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { page = item }
     }
 
     private var tabBar: some View {
         HStack(spacing: 0) {
             ForEach(AppSection.allCases) { item in
                 Button {
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) { section = item }
+                    select(item)
                 } label: {
                     VStack(spacing: 2) {
                         if item == .settings {
@@ -69,6 +122,7 @@ struct MainView: View {
                             Image(systemName: section == item ? item.icon + ".fill" : item.icon)
                                 .font(.system(size: 20, weight: .medium))
                                 .frame(height: 26)
+                                .overlay(alignment: .topTrailing) { badge(for: item) }
                         }
                         Text(item.title).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                     }
@@ -91,10 +145,16 @@ struct MainView: View {
         .glassCapsule()
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
+        .animation(.spring(response: 0.42, dampingFraction: 0.8), value: page)
     }
 }
 
 /// Bottom space so the last row is not hidden under the floating tab bar.
 struct TabBarClearance: View {
     var body: some View { Color.clear.frame(height: 84) }
+}
+
+extension Notification.Name {
+    /// Asks the main screen to switch to a section (object: AppSection).
+    static let gramOpenSection = Notification.Name("gramOpenSection")
 }

@@ -58,6 +58,10 @@ struct Chat: Codable, Identifiable, Hashable {
     var unreadCount: Int?
     var pinned: Bool?
     var muted: Bool?
+    var archived: Bool?
+    var markedUnread: Bool?
+    var isSecret: Bool?
+    var membersCount: Int?
 
     var other: User? { peer ?? participant }
     var displayTitle: String { (title?.isEmpty == false ? title : nil) ?? other?.name ?? "Чат" }
@@ -78,20 +82,89 @@ struct Message: Codable, Identifiable, Hashable {
     var service: Bool?
     var gift: GiftSummary?
     var giftClaimable: Bool?
+    var giftClaimedBy: User?
     var sticker: String?
+    var read: Bool?
+    var editedAt: String?
+    var pinned: Bool?
+    var fileUrl: String?
+    var fileName: String?
+    var fileSize: Int?
+    var replyTo: MessageQuote?
+    var reactions: [Reaction]?
+    var forwardedFrom: User?
+    var diceValue: Int?
 }
+
+struct MessageQuote: Codable, Hashable {
+    let id: String
+    var senderName: String?
+    var content: String?
+}
+
+struct Reaction: Codable, Hashable {
+    var emoji: String
+    var count: Int
+    var mine: Bool?
+}
+
+struct ChatStateInput: Encodable {
+    var pinned: Bool? = nil
+    var archived: Bool? = nil
+    var markedUnread: Bool? = nil
+    var muted: Bool? = nil
+}
+
+struct ReplyMessageInput: Encodable {
+    let content: String
+    let replyToId: String?
+}
+
+struct ReactionInput: Encodable { let emoji: String }
+
+struct Comment: Codable, Identifiable, Hashable {
+    let id: String
+    var postId: String?
+    var author: User?
+    var content: String
+    var createdAt: String?
+    var parentId: String?
+    var likesCount: Int?
+    var likedByMe: Bool?
+    var canDelete: Bool?
+}
+
+struct CommentInput: Encodable {
+    let content: String
+    var parentId: String? = nil
+}
+
+struct PostInput: Encodable {
+    let content: String
+    var imageUrls: [String]? = nil
+}
+
+struct Uploaded: Codable { let url: String }
+struct ToggleState: Codable { var active: Bool; var count: Int }
 
 struct Post: Codable, Identifiable, Hashable {
     let id: String
     var author: User?
     var content: String?
     var mediaUrl: String?
+    var imageUrl: String?
     var imageUrls: [String]?
     var createdAt: String?
     var likesCount: Int?
     var commentsCount: Int?
+    var repostsCount: Int?
+    var viewsCount: Int?
     var isLiked: Bool?
     var likedByMe: Bool?
+    var isBookmarked: Bool?
+    var isReposted: Bool?
+
+    var picture: String? { imageUrls?.first ?? imageUrl ?? mediaUrl }
 }
 
 struct NotificationItem: Codable, Identifiable, Hashable {

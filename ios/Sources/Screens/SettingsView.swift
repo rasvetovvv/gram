@@ -23,7 +23,7 @@ struct SettingsView: View {
         SettingItem(title: "Уведомления и звуки", subtitle: "Звуки, баннеры и события", icon: "speaker.wave.2", value: nil, route: .notifications),
         SettingItem(title: "Данные и память", subtitle: "Кэш медиа и место на устройстве", icon: "chart.pie", value: nil),
         SettingItem(title: "История активности", subtitle: "Входы, действия и события", icon: "clock.arrow.circlepath", value: nil),
-        SettingItem(title: "Сохранённое", subtitle: "Закладки и важные публикации", icon: "folder", value: nil),
+        SettingItem(title: "Сохранённое", subtitle: "Закладки и важные публикации", icon: "folder", value: nil, route: .saved),
         SettingItem(title: "Устройства и безопасность", subtitle: "Сессии, вход и защита аккаунта", icon: "laptopcomputer", value: nil, route: .devices),
         SettingItem(title: "Оформление", subtitle: "Тема, цвета и внешний вид", icon: "lightbulb", value: nil),
         SettingItem(title: "Язык", subtitle: "", icon: "globe", value: "Русский")
@@ -31,7 +31,7 @@ struct SettingsView: View {
     private let features: [SettingItem] = [
         SettingItem(title: "GRAM Premium", subtitle: "Больше возможностей и оформления", icon: "star", value: nil),
         SettingItem(title: "Звёзды", subtitle: "", icon: "star.circle", value: nil),
-        SettingItem(title: "Подарки", subtitle: "Витрина и полученные подарки", icon: "gift", value: nil),
+        SettingItem(title: "Подарки", subtitle: "Витрина и полученные подарки", icon: "gift", value: nil, route: .gifts),
         SettingItem(title: "Папки", subtitle: "Папки чатов", icon: "folder.badge.plus", value: nil),
         SettingItem(title: "Организации", subtitle: "Значок организации в профиле", icon: "building.2", value: nil)
     ]
@@ -44,7 +44,7 @@ struct SettingsView: View {
                 groupTitle("Основное")
                 group { ForEach(general) { row($0.title, $0.subtitle, $0.icon, $0.value, route: $0.route) } }
                 groupTitle("Возможности")
-                group { ForEach(features) { row($0.title, $0.subtitle, $0.icon, $0.value) } }
+                group { ForEach(features) { row($0.title, $0.subtitle, $0.icon, $0.value, route: $0.route) } }
                 Button(role: .destructive) { confirmSignOut = true } label: {
                     Text("Выйти").frame(maxWidth: .infinity).frame(height: 50)
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -60,12 +60,15 @@ struct SettingsView: View {
             }
         }
         .navigationDestination(for: String.self) { ProfileView(username: $0) }
+        .modifier(PostDestinations())
         .navigationDestination(for: SettingsRoute.self) { route in
             switch route {
             case .account: AccountEditView()
             case .privacy: PrivacyView()
             case .notifications: NotificationSettingsView()
             case .devices: DevicesView()
+            case .saved: PostListView(title: "Сохранённое", source: "/api/feed/bookmarks")
+            case .gifts: GiftsView(username: session.me?.username ?? "")
             }
         }
         .confirmationDialog("Выйти из аккаунта?", isPresented: $confirmSignOut) {
@@ -142,6 +145,8 @@ struct ProfileView: View {
     @State private var user: User?
     @State private var problem: String?
     @State private var openedChat: Chat?
+    @State private var posts: [Post] = []
+    @State private var collection: [GiftSummary] = []
 
     var body: some View {
         ScrollView {
@@ -167,6 +172,24 @@ struct ProfileView: View {
                     }
                     .padding(16)
                 }
+                if let user {
+                    HStack(spacing: 0) {
+                        stat(user.postsCount, "публикаций")
+                        stat(user.followersCount, "подписчиков")
+                        stat(user.followingCount, "подписок")
+                    }
+                    .padding(.vertical, 12)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(.horizontal, 16).padding(.bottom, 10)
+                }
+                if let link = user?.websiteUrl, !link.isEmpty, let url = URL(string: link.hasPrefix("http") ? link : "https://\(link)") {
+                    Link(destination: url) {
+                        Label(link, systemImage: "link").font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16).background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                    .padding(.horizontal, 16).padding(.bottom, 10)
+                }
                 if let bio = user?.bio, !bio.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(bio)
@@ -176,13 +199,26 @@ struct ProfileView: View {
                     .padding(16).background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .padding(.horizontal, 16)
                 }
-                let gifts = [user?.featuredGift].compactMap { $0 } + (user?.coverGifts ?? [])
+                let gifts = collection.isEmpty ? [user?.featuredGift].compactMap { $0 } + (user?.coverGifts ?? []) : Array(collection.prefix(9))
                 if !gifts.isEmpty {
-                    Text("Подарки").font(.footnote).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 32).padding(.top, 18)
+                    HStack {
+                        Text("Подарки")
+                        Spacer()
+                        NavigationLink { GiftsView(username: username) } label: { Text("Все").foregroundStyle(Theme.accent) }
+                    }
+                    .font(.footnote).foregroundStyle(Theme.muted).padding(.horizontal, 32).padding(.top, 18)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                         ForEach(gifts) { gift in GiftTile(gift: gift) }
                     }
                     .padding(.horizontal, 16)
+                }
+                if !posts.isEmpty {
+                    Text("Публикации").font(.footnote).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 32).padding(.top, 18)
+                    LazyVStack(spacing: 0) {
+                        ForEach(posts) { post in
+                            PostView(post: post) { removed in posts.removeAll { $0.id == removed.id } }
+                        }
+                    }
                 }
                 TabBarClearance()
             }
@@ -208,6 +244,16 @@ struct ProfileView: View {
     private func load() async {
         do { user = try await API.shared.get("/api/users/\(username)", as: User.self) }
         catch { problem = error.localizedDescription }
+        posts = (try? await API.shared.get("/api/feed?author=\(username)&limit=30", as: [Post].self)) ?? posts
+        collection = (try? await API.shared.get("/api/gifts?owner=\(username)", as: [GiftSummary].self)) ?? collection
+    }
+
+    private func stat(_ value: Int?, _ title: String) -> some View {
+        VStack(spacing: 2) {
+            Text("\(value ?? 0)").font(.system(size: 18, weight: .bold))
+            Text(title).font(.system(size: 12)).foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func openChat() async {

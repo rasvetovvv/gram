@@ -65,11 +65,40 @@ final class API {
         let _: Ignored = try await send(path, method: "DELETE", body: Optional<Empty>.none)
     }
 
+    /// A multipart upload, as the website's file inputs send it: one `file` part plus text fields.
+    func upload<T: Decodable>(_ path: String, file: Data, name: String, mime: String, fields: [String: String] = [:], as type: T.Type = T.self, retry: Bool = true) async throws -> T {
+        let boundary = "GRAM-\(UUID().uuidString)"
+        var body = Data()
+        func line(_ text: String) { body.append(Data(text.utf8)) }
+        let crlf = "\r\n"
+        for (key, value) in fields {
+            line("--\(boundary)\(crlf)Content-Disposition: form-data; name=\"\(key)\"\(crlf)\(crlf)\(value)\(crlf)")
+        }
+        line("--\(boundary)\(crlf)Content-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\(crlf)Content-Type: \(mime)\(crlf)\(crlf)")
+        body.append(file)
+        line("\(crlf)--\(boundary)--\(crlf)")
+        var request = URLRequest(url: url(path))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 120
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("GRAM-iOS/0.2", forHTTPHeaderField: "User-Agent")
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await session.upload(for: request, from: body)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401, retry, await refresh() {
+            return try await upload(path, file: file, name: name, mime: mime, fields: fields, as: type, retry: false)
+        }
+        guard (200..<300).contains(status) else {
+            throw Failure(status: status, message: API.detail(from: data) ?? "Ошибка сервера (\(status))")
+        }
+        return try decoder.decode(T.self, from: data)
+    }
+
     private func send<T: Decodable, B: Encodable>(_ path: String, method: String, body: B?, retry: Bool = true) async throws -> T {
         var request = URLRequest(url: url(path))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("GRAM-iOS/0.1", forHTTPHeaderField: "User-Agent")
+        request.setValue("GRAM-iOS/0.2", forHTTPHeaderField: "User-Agent")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try encoder.encode(body)
