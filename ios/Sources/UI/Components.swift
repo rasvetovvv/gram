@@ -1,0 +1,162 @@
+import SwiftUI
+
+struct AvatarView: View {
+    let url: String?
+    let name: String
+    var size: CGFloat = 54
+    var online = false
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if let link = API.shared.media(url) {
+                    AsyncImage(url: link) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() } else { placeholder }
+                    }
+                } else {
+                    placeholder
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            if online {
+                Circle().fill(Theme.online)
+                    .frame(width: size * 0.24, height: size * 0.24)
+                    .overlay(Circle().stroke(Theme.canvas, lineWidth: 3))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var placeholder: some View {
+        let colors = Theme.palette(for: name)
+        return ZStack {
+            LinearGradient(colors: [colors.0, colors.1], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Text(initials).font(.system(size: size * 0.36, weight: .bold)).foregroundStyle(.black.opacity(0.62))
+        }
+    }
+
+    private var initials: String {
+        let parts = name.split(separator: " ").prefix(2)
+        return parts.compactMap { $0.first.map(String.init) }.joined().uppercased()
+    }
+}
+
+/// GRAM's verified mark: the scalloped blue badge the website and the Android app draw.
+struct VerifiedMark: View {
+    var size: CGFloat = 16
+    var body: some View {
+        Image(systemName: "checkmark.seal.fill")
+            .font(.system(size: size))
+            .foregroundStyle(.white, Theme.accent)
+            .accessibilityLabel("Подтверждённый аккаунт")
+    }
+}
+
+struct NameLine: View {
+    let user: User?
+    var font: Font = .system(size: 16, weight: .semibold)
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(user?.name ?? "").font(font).lineLimit(1)
+            if user?.verified == true { VerifiedMark() }
+        }
+    }
+}
+
+/// A gift as the Android chat cell draws it: the gift on its backdrop (a collectible on its
+/// model's colours with the symbol pattern), who sent it, what can be done with it, "View".
+struct GiftCard: View {
+    let gift: GiftSummary
+    let fromName: String?
+    let mine: Bool
+    var time: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                backdrop
+                GiftArt(gift: gift, size: 96)
+            }
+            .frame(height: 140)
+            .overlay(alignment: .topTrailing) {
+                if let serial = gift.serialNumber, gift.upgraded == true {
+                    Ribbon(text: "#\(serial)")
+                }
+            }
+            .clipped()
+            VStack(spacing: 6) {
+                Text(title).font(.system(size: 16, weight: .semibold)).multilineTextAlignment(.center)
+                Text(subtitle).font(.system(size: 13)).foregroundStyle(.white.opacity(0.78)).multilineTextAlignment(.center)
+                Text("Посмотреть")
+                    .font(.system(size: 14, weight: .semibold))
+                    .padding(.horizontal, 18).frame(height: 36)
+                    .glassCapsule(interactive: true)
+                    .padding(.top, 6)
+                Text(time).font(.system(size: 12)).foregroundStyle(.white.opacity(0.55)).padding(.top, 2)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+        }
+        .frame(width: 262)
+        .glass(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private var title: String {
+        if gift.upgraded == true, let name = gift.name {
+            return gift.serialNumber.map { "\(name) #\($0)" } ?? name
+        }
+        if mine { return "Подарок" }
+        return fromName.map { "Подарок от \($0)" } ?? "Подарок"
+    }
+
+    private var subtitle: String {
+        if gift.upgraded == true, let name = gift.name {
+            let number = gift.serialNumber.map { " #\($0)" } ?? ""
+            return "Коллекционный подарок «\(name)\(number)» — его можно передать или выставить на продажу."
+        }
+        if mine { return "Получатель может показать этот подарок на своей странице." }
+        return "Покажите этот подарок на своей странице."
+    }
+
+    @ViewBuilder private var backdrop: some View {
+        if gift.upgraded == true, let center = Color(css: gift.accent) {
+            let edge = Color(css: gift.backdropEdge) ?? center.opacity(0.6)
+            RadialGradient(colors: [center, edge], center: .center, startRadius: 4, endRadius: 150)
+        } else {
+            RadialGradient(colors: [Color(hex: 0x3a3550), Color(hex: 0x1d1b28)], center: .center, startRadius: 4, endRadius: 150)
+        }
+    }
+}
+
+struct GiftArt: View {
+    let gift: GiftSummary
+    var size: CGFloat
+    var body: some View {
+        Group {
+            if let link = API.shared.media(gift.imageUrl) {
+                AsyncImage(url: link) { phase in
+                    if let image = phase.image { image.resizable().scaledToFit() } else { ProgressView().tint(.white) }
+                }
+            } else {
+                Image(systemName: "gift.fill").resizable().scaledToFit().foregroundStyle(.white.opacity(0.85)).padding(size * 0.18)
+            }
+        }
+        .frame(width: size, height: size)
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
+        .accessibilityLabel(gift.name ?? "Подарок")
+    }
+}
+
+struct Ribbon: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 124).padding(.vertical, 3)
+            .background(Theme.accent)
+            .rotationEffect(.degrees(45))
+            .offset(x: 30, y: 18)
+    }
+}

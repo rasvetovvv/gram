@@ -1,0 +1,63 @@
+name: iOS IPA
+
+# Builds the GRAM iOS app (ios/) on a GitHub-hosted Mac and publishes an unsigned GRAM.ipa as a
+# build artifact. Install it with iloader (or Sideloadly/AltStore), which signs it with your Apple ID.
+on:
+  push:
+    branches: [ios-app]
+    paths: ["ios/**", ".github/workflows/ios-ipa.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the newest Xcode (26 brings Liquid Glass)
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build for iPhone without signing
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project GRAM.xcodeproj -target GRAM -configuration Release -sdk iphoneos \
+            SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecated|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Release-iphoneos/GRAM.app
+
+      - name: Package GRAM.ipa
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/GRAM.app Payload/
+          zip -qry GRAM.ipa Payload
+          ls -la GRAM.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GRAM-ipa
+          path: ios/GRAM.ipa
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: ios/build.log
+          if-no-files-found: ignore
