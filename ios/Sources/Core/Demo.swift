@@ -88,12 +88,12 @@ enum Demo {
 
     // MARK: Fixtures
 
-    static let pepe = #"{"id":"g1","slug":"plush-pepe-42","design_slug":"plush-pepe","name":"Plush Pepe","serial_number":42,"rarity":"legendary","accent":"#b186bb","backdrop_edge":"#875a91","pattern":"gear","symbol":"Gear","pattern_color":"#54225f","model":"Ninja Mike","model_name":"Ninja Mike","upgraded":true,"value_stars":12000}"#
-    static let cap = #"{"id":"g2","slug":"durovs-cap-7","design_slug":"durovs-cap","name":"Durov's Cap","serial_number":7,"rarity":"epic","accent":"#aeb85a","backdrop_edge":"#559345","pattern":"key","symbol":"Key","pattern_color":"#466a07","model":"Asterix","model_name":"Asterix","upgraded":true}"#
-    static let bunny = #"{"id":"g3","slug":"jelly-bunny-318","design_slug":"jelly-bunny","name":"Jelly Bunny","serial_number":318,"rarity":"rare","accent":"#5c6985","backdrop_edge":"#354057","pattern":"carrot","symbol":"Carrot","pattern_color":"#030a18","model":"Sticky Red","model_name":"Sticky Red","upgraded":true}"#
-    static let potion = #"{"id":"g4","slug":"magic-potion-90","design_slug":"magic-potion","name":"Magic Potion","serial_number":90,"rarity":"epic","accent":"#78c585","backdrop_edge":"#42a171","pattern":"piggy-bank","symbol":"Piggy Bank","pattern_color":"#006532","model":"Deep Freeze","model_name":"Deep Freeze","upgraded":true}"#
-    static let ring = #"{"id":"g5","slug":"signet-ring-12","design_slug":"signet-ring","name":"Signet Ring","serial_number":12,"rarity":"legendary","accent":"#d08656","backdrop_edge":"#9d6531","pattern":"strawberry","symbol":"Strawberry","pattern_color":"#602901","model":"Skibidi","model_name":"Skibidi","upgraded":true}"#
-    static let rose = #"{"id":"g6","slug":"eternal-rose","design_slug":"eternal-rose","name":"Eternal Rose","serial_number":1,"rarity":"rare","accent":"#1c1c26","backdrop_edge":"#08080a","upgraded":false,"message":"С днём рождения!"}"#
+    static let pepe = ##"{"id":"g1","slug":"plush-pepe-42","design_slug":"plush-pepe","name":"Plush Pepe","serial_number":42,"rarity":"legendary","accent":"#b186bb","backdrop_edge":"#875a91","pattern":"gear","symbol":"Gear","pattern_color":"#54225f","model":"Ninja Mike","model_name":"Ninja Mike","upgraded":true,"value_stars":12000}"##
+    static let cap = ##"{"id":"g2","slug":"durovs-cap-7","design_slug":"durovs-cap","name":"Durov's Cap","serial_number":7,"rarity":"epic","accent":"#aeb85a","backdrop_edge":"#559345","pattern":"key","symbol":"Key","pattern_color":"#466a07","model":"Asterix","model_name":"Asterix","upgraded":true}"##
+    static let bunny = ##"{"id":"g3","slug":"jelly-bunny-318","design_slug":"jelly-bunny","name":"Jelly Bunny","serial_number":318,"rarity":"rare","accent":"#5c6985","backdrop_edge":"#354057","pattern":"carrot","symbol":"Carrot","pattern_color":"#030a18","model":"Sticky Red","model_name":"Sticky Red","upgraded":true}"##
+    static let potion = ##"{"id":"g4","slug":"magic-potion-90","design_slug":"magic-potion","name":"Magic Potion","serial_number":90,"rarity":"epic","accent":"#78c585","backdrop_edge":"#42a171","pattern":"piggy-bank","symbol":"Piggy Bank","pattern_color":"#006532","model":"Deep Freeze","model_name":"Deep Freeze","upgraded":true}"##
+    static let ring = ##"{"id":"g5","slug":"signet-ring-12","design_slug":"signet-ring","name":"Signet Ring","serial_number":12,"rarity":"legendary","accent":"#d08656","backdrop_edge":"#9d6531","pattern":"strawberry","symbol":"Strawberry","pattern_color":"#602901","model":"Skibidi","model_name":"Skibidi","upgraded":true}"##
+    static let rose = ##"{"id":"g6","slug":"eternal-rose","design_slug":"eternal-rose","name":"Eternal Rose","serial_number":1,"rarity":"rare","accent":"#1c1c26","backdrop_edge":"#08080a","upgraded":false,"message":"С днём рождения!"}"##
 
     static let me = """
     {"id":"u-me","username":"gram","display_name":"Вадим","is_verified":true,"verified":true,"is_premium":true,"is_online":true,"is_me":true,
@@ -105,9 +105,9 @@ enum Demo {
      "name_gift":\(pepe),"cover_gifts":[\(cap),\(ring),\(potion)],"badges":[],
      "profile_links":[{"url":"https://github.com/gram","title":"GitHub"},{"url":"https://imlarp.xyz/u/gram","title":"GRAM"}]}
     """
-    static let lena = #"{"id":"u-lena","username":"lena","display_name":"Лена","is_verified":false,"is_online":true,"profile_color":"pink","name_effect":"glow","avatar_ring":"rainbow","card_frame":"frost","name_marks":["heart","camera"],"followers_count":540,"following_count":210,"posts_count":31,"bio":"Фото, кофе и котики","is_following":true,"cover_gifts":[\#(bunny)]}"#
-    static let mark = #"{"id":"u-mark","username":"mark","display_name":"Марк","is_verified":true,"is_online":false,"profile_color":"ice_blue","name_font":"pixel","name_marks":["gamepad"],"is_premium":true}"#
-    static let alisa = #"{"id":"u-alisa","username":"alisa","display_name":"Алиса","is_online":true,"profile_color":"gold","name_effect":"gold","avatar_ring":"gold"}"#
+    static let lena = ##"{"id":"u-lena","username":"lena","display_name":"Лена","is_verified":false,"is_online":true,"profile_color":"pink","name_effect":"glow","avatar_ring":"rainbow","card_frame":"frost","name_marks":["heart","camera"],"followers_count":540,"following_count":210,"posts_count":31,"bio":"Фото, кофе и котики","is_following":true,"cover_gifts":[\##(bunny)]}"##
+    static let mark = ##"{"id":"u-mark","username":"mark","display_name":"Марк","is_verified":true,"is_online":false,"profile_color":"ice_blue","name_font":"pixel","name_marks":["gamepad"],"is_premium":true}"##
+    static let alisa = ##"{"id":"u-alisa","username":"alisa","display_name":"Алиса","is_online":true,"profile_color":"gold","name_effect":"gold","avatar_ring":"gold"}"##
 
     static let chats = """
     [{"id":"c1","title":"","is_group":false,"kind":"direct","peer":\(lena),"last_message":"Спасибо за подарок! 🐸","updated_at":"2026-12-09T09:41:00Z","unread_count":2,"pinned":true},
