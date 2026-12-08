@@ -53,13 +53,21 @@ struct VerifiedMark: View {
     }
 }
 
+/// A name as GRAM draws it everywhere: the owner's colour, face and effect, then the marks.
 struct NameLine: View {
     let user: User?
-    var font: Font = .system(size: 16, weight: .semibold)
+    var size: CGFloat = 16
+    var weight: Font.Weight = .semibold
     var body: some View {
         HStack(spacing: 4) {
-            Text(user?.name ?? "").font(font).lineLimit(1)
-            if user?.verified == true { VerifiedMark() }
+            StyledName(text: user?.name ?? "", color: user?.profileColor, font: user?.nameFont, effect: user?.nameEffect, size: size, weight: weight)
+            if user?.verified == true { VerifiedMark(size: size * 0.95) }
+            if user?.isPremium == true {
+                Image(systemName: "star.fill").font(.system(size: size * 0.8))
+                    .foregroundStyle(LinearGradient(colors: [Color(hex: 0xa984ff), Color(hex: 0x4aa8ff)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .accessibilityLabel("GRAM Premium")
+            }
+            if let gift = user?.nameGift { GiftArt(gift: gift, size: size * 1.15) }
         }
     }
 }
@@ -80,7 +88,7 @@ struct GiftCard: View {
             }
             .frame(height: 140)
             .overlay(alignment: .topTrailing) {
-                if let serial = gift.serialNumber, gift.upgraded == true {
+                if let serial = gift.serialNumber, gift.isUpgraded {
                     Ribbon(text: "#\(serial)")
                 }
             }
@@ -103,7 +111,7 @@ struct GiftCard: View {
     }
 
     private var title: String {
-        if gift.upgraded == true, let name = gift.name {
+        if gift.isUpgraded, let name = gift.name {
             return gift.serialNumber.map { "\(name) #\($0)" } ?? name
         }
         if mine { return "Подарок" }
@@ -111,7 +119,7 @@ struct GiftCard: View {
     }
 
     private var subtitle: String {
-        if gift.upgraded == true, let name = gift.name {
+        if gift.isUpgraded, let name = gift.name {
             let number = gift.serialNumber.map { " #\($0)" } ?? ""
             return "Коллекционный подарок «\(name)\(number)» — его можно передать или выставить на продажу."
         }
@@ -120,7 +128,7 @@ struct GiftCard: View {
     }
 
     @ViewBuilder private var backdrop: some View {
-        if gift.upgraded == true, let center = Color(css: gift.accent) {
+        if gift.isUpgraded, let center = Color(css: gift.accent) {
             let edge = Color(css: gift.backdropEdge) ?? center.opacity(0.6)
             RadialGradient(colors: [center, edge], center: .center, startRadius: 4, endRadius: 150)
         } else {

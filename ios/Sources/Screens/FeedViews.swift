@@ -126,7 +126,7 @@ struct PostView: View {
                     HStack(spacing: 10) {
                         AvatarView(url: post.author?.avatarUrl, name: post.author?.name ?? "?", size: 38)
                         VStack(alignment: .leading, spacing: 1) {
-                            NameLine(user: post.author, font: .system(size: 15, weight: .semibold))
+                            NameLine(user: post.author, size: 15, weight: .semibold)
                             Text("@\(post.author?.username ?? "") · \(DateText.short(post.createdAt))").font(.system(size: 13)).foregroundStyle(Theme.muted)
                         }
                     }
@@ -395,7 +395,7 @@ struct CommentRow: View {
             AvatarView(url: comment.author?.avatarUrl, name: comment.author?.name ?? "?", size: nested ? 28 : 34)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    NameLine(user: comment.author, font: .system(size: 14, weight: .semibold))
+                    NameLine(user: comment.author, size: 14, weight: .semibold)
                     Text(DateText.short(comment.createdAt)).font(.system(size: 12)).foregroundStyle(Theme.muted)
                 }
                 RichText(text: comment.content, size: 15)
@@ -427,6 +427,8 @@ struct CommentRow: View {
 
 /// «Новая публикация»: text and up to four pictures, uploaded first as the website does.
 struct ComposeView: View {
+    /// Set to write on this person's wall instead of the feed.
+    var wallUsername: String? = nil
     let posted: (Post) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -466,7 +468,7 @@ struct ComposeView: View {
                 .padding(16)
             }
             .background(Theme.canvas)
-            .navigationTitle("Новая публикация")
+            .navigationTitle(wallUsername == nil ? "Новая публикация" : "Запись на стене")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Отмена") { dismiss() } }
@@ -500,7 +502,7 @@ struct ComposeView: View {
                 let uploaded = try await API.shared.upload("/api/feed/media", file: data, name: "photo.jpg", mime: "image/jpeg", as: Uploaded.self)
                 urls.append(uploaded.url)
             }
-            let post = try await API.shared.post("/api/feed", PostInput(content: text.trimmingCharacters(in: .whitespacesAndNewlines), imageUrls: urls.isEmpty ? nil : urls), as: Post.self)
+            let post = try await API.shared.post("/api/feed", PostInput(content: text.trimmingCharacters(in: .whitespacesAndNewlines), imageUrls: urls.isEmpty ? nil : urls, wallUsername: wallUsername), as: Post.self)
             posted(post)
             dismiss()
         } catch { problem = error.localizedDescription }

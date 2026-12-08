@@ -2,70 +2,7 @@ import SwiftUI
 
 /// Settings pages wired to the website API, so a change here is the same change on imlarp.xyz.
 enum SettingsRoute: Hashable {
-    case account, privacy, notifications, devices, saved, gifts
-}
-
-// MARK: Account
-
-struct ProfilePatch: Encodable {
-    var displayName: String
-    var username: String
-    var bio: String
-    var websiteUrl: String?
-}
-
-struct AccountEditView: View {
-    @EnvironmentObject private var session: Session
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var username = ""
-    @State private var bio = ""
-    @State private var website = ""
-    @State private var saving = false
-    @State private var problem: String?
-
-    var body: some View {
-        Form {
-            Section {
-                TextField("Имя", text: $name)
-                TextField("Ник", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
-            Section("О себе") {
-                TextField("Пара слов о себе", text: $bio, axis: .vertical).lineLimit(2...5)
-            }
-            Section("Сайт") {
-                TextField("example.com", text: $website).keyboardType(.URL).textInputAutocapitalization(.never)
-            }
-            if let problem { Section { Text(problem).foregroundStyle(Theme.unread) } }
-        }
-        .scrollContentBackground(.hidden)
-        .background(Theme.canvas)
-        .navigationTitle("Аккаунт")
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(saving ? "Сохраняем…" : "Сохранить") { Task { await save() } }.disabled(saving || username.isEmpty)
-            }
-        }
-        .onAppear {
-            name = session.me?.displayName ?? ""
-            username = session.me?.username ?? ""
-            bio = session.me?.bio ?? ""
-            website = session.me?.websiteUrl ?? ""
-        }
-    }
-
-    private func save() async {
-        saving = true
-        defer { saving = false }
-        let patch = ProfilePatch(displayName: name, username: username.trimmingCharacters(in: .whitespaces).lowercased(),
-                                 bio: bio, websiteUrl: website.isEmpty ? nil : website)
-        do {
-            session.me = try await API.shared.patch("/api/users/me", patch, as: User.self)
-            dismiss()
-        } catch {
-            problem = error.localizedDescription
-        }
-    }
+    case account, appearance, privacy, notifications, devices, saved, gifts
 }
 
 // MARK: Privacy
@@ -364,6 +301,7 @@ struct DevicesView: View {
 /// «Подарки»: the whole collection, as the website's gifts page and the Android showcase.
 struct GiftsView: View {
     let username: String
+    @EnvironmentObject private var session: Session
     var title = "Подарки"
     @State private var gifts: [GiftSummary] = []
     @State private var loaded = false
@@ -385,41 +323,11 @@ struct GiftsView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $opened) { gift in
-            GiftSheet(gift: gift).presentationDetents([.medium]).preferredColorScheme(.dark)
+            GiftSheet(gift: gift, owner: username == session.me?.username).environmentObject(session).presentationDetents([.medium]).preferredColorScheme(.dark)
         }
         .task {
             gifts = (try? await API.shared.get("/api/gifts?owner=\(username)", as: [GiftSummary].self)) ?? gifts
             loaded = true
         }
-    }
-}
-
-/// A gift opened from a grid: its art on the backdrop, its name, number and the note it came with.
-struct GiftSheet: View {
-    let gift: GiftSummary
-    var body: some View {
-        VStack(spacing: 12) {
-            GiftTile(gift: gift).frame(width: 160)
-            Text(gift.name ?? "Подарок").font(.system(size: 22, weight: .bold))
-            if let serial = gift.serialNumber {
-                Text("#\(serial)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.muted)
-            }
-            if let model = gift.modelName, !model.isEmpty {
-                Text("Модель: \(model)").font(.system(size: 15)).foregroundStyle(Theme.muted)
-            }
-            if let note = gift.message, !note.isEmpty {
-                Text("«\(note)»").font(.system(size: 15)).multilineTextAlignment(.center).padding(.horizontal, 24)
-            }
-            ShareLink(item: API.shared.url("/gift/\(gift.slug ?? gift.id)")) {
-                Label("Поделиться", systemImage: "square.and.arrow.up")
-                    .font(.system(size: 15, weight: .semibold))
-                    .padding(.horizontal, 18).frame(height: 42)
-                    .glassCapsule(interactive: true)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.canvas)
     }
 }

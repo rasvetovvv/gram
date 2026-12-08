@@ -25,7 +25,7 @@ struct SettingsView: View {
         SettingItem(title: "История активности", subtitle: "Входы, действия и события", icon: "clock.arrow.circlepath", value: nil),
         SettingItem(title: "Сохранённое", subtitle: "Закладки и важные публикации", icon: "folder", value: nil, route: .saved),
         SettingItem(title: "Устройства и безопасность", subtitle: "Сессии, вход и защита аккаунта", icon: "laptopcomputer", value: nil, route: .devices),
-        SettingItem(title: "Оформление", subtitle: "Тема, цвета и внешний вид", icon: "lightbulb", value: nil),
+        SettingItem(title: "Оформление", subtitle: "Тема, цвета и внешний вид", icon: "lightbulb", value: nil, route: .appearance),
         SettingItem(title: "Язык", subtitle: "", icon: "globe", value: "Русский")
     ]
     private let features: [SettingItem] = [
@@ -63,7 +63,8 @@ struct SettingsView: View {
         .modifier(PostDestinations())
         .navigationDestination(for: SettingsRoute.self) { route in
             switch route {
-            case .account: AccountEditView()
+            case .account: ProfileEditView()
+            case .appearance: AppearanceView()
             case .privacy: PrivacyView()
             case .notifications: NotificationSettingsView()
             case .devices: DevicesView()
@@ -83,14 +84,10 @@ struct SettingsView: View {
                 ForEach(Array((me?.coverGifts ?? []).prefix(6).enumerated()), id: \.offset) { index, gift in
                     GiftArt(gift: gift, size: 26).offset(coverOffset(index))
                 }
-                AvatarView(url: me?.avatarUrl, name: me?.name ?? "G", size: 104)
+                RingedAvatar(url: me?.avatarUrl, name: me?.name ?? "G", size: 104, ring: me?.avatarRing, color: me?.profileColor)
             }
             .frame(height: 124)
-            HStack(spacing: 6) {
-                Text(me?.name ?? "").font(.system(size: 22, weight: .bold))
-                if let gift = me?.nameGift { GiftArt(gift: gift, size: 22) }
-                if me?.verified == true { VerifiedMark(size: 18) }
-            }
+            NameLine(user: me, size: 22, weight: .bold)
             Text(me?.presenceHidden == true ? "был(а) недавно" : "В сети").foregroundStyle(Theme.accent)
             Text("@\(me?.username ?? "")").foregroundStyle(Theme.muted)
         }
@@ -139,151 +136,20 @@ struct SettingsView: View {
 }
 
 /// A profile: cover, avatar, name with the verified line, actions in glass, about, gifts.
-struct ProfileView: View {
-    let username: String
-    @EnvironmentObject private var session: Session
-    @State private var user: User?
-    @State private var problem: String?
-    @State private var openedChat: Chat?
-    @State private var posts: [Post] = []
-    @State private var collection: [GiftSummary] = []
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [Color(hex: 0x4b2c9a), Theme.canvas], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 200)
-                VStack(spacing: 6) {
-                    AvatarView(url: user?.avatarUrl, name: user?.name ?? username, size: 104)
-                        .overlay(Circle().stroke(Theme.canvas, lineWidth: 4))
-                    NameLine(user: user, font: .system(size: 24, weight: .bold))
-                    Text("@\(username)").foregroundStyle(Theme.muted)
-                    if user?.verified == true {
-                        Text("Аккаунт подтверждён представителями GRAM как официальный.")
-                            .font(.footnote).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.horizontal, 24)
-                    }
-                }
-                .offset(y: -56).padding(.bottom, -56)
-                if let problem { Text(problem).foregroundStyle(Theme.unread).padding() }
-                if user?.id != session.me?.id {
-                    HStack(spacing: 8) {
-                        action("Написать", "bubble.left") { await openChat() }
-                        action(user?.isFollowing == true ? "Отписаться" : "Подписаться", "person.badge.plus") { await toggleFollow() }
-                    }
-                    .padding(16)
-                }
-                if let user {
-                    HStack(spacing: 0) {
-                        stat(user.postsCount, "публикаций")
-                        stat(user.followersCount, "подписчиков")
-                        stat(user.followingCount, "подписок")
-                    }
-                    .padding(.vertical, 12)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .padding(.horizontal, 16).padding(.bottom, 10)
-                }
-                if let link = user?.websiteUrl, !link.isEmpty, let url = URL(string: link.hasPrefix("http") ? link : "https://\(link)") {
-                    Link(destination: url) {
-                        Label(link, systemImage: "link").font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16).background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    }
-                    .padding(.horizontal, 16).padding(.bottom, 10)
-                }
-                if let bio = user?.bio, !bio.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(bio)
-                        Text("О себе").font(.footnote).foregroundStyle(Theme.muted)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16).background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .padding(.horizontal, 16)
-                }
-                let gifts = collection.isEmpty ? [user?.featuredGift].compactMap { $0 } + (user?.coverGifts ?? []) : Array(collection.prefix(9))
-                if !gifts.isEmpty {
-                    HStack {
-                        Text("Подарки")
-                        Spacer()
-                        NavigationLink { GiftsView(username: username) } label: { Text("Все").foregroundStyle(Theme.accent) }
-                    }
-                    .font(.footnote).foregroundStyle(Theme.muted).padding(.horizontal, 32).padding(.top, 18)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                        ForEach(gifts) { gift in GiftTile(gift: gift) }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                if !posts.isEmpty {
-                    Text("Публикации").font(.footnote).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 32).padding(.top, 18)
-                    LazyVStack(spacing: 0) {
-                        ForEach(posts) { post in
-                            PostView(post: post) { removed in posts.removeAll { $0.id == removed.id } }
-                        }
-                    }
-                }
-                TabBarClearance()
-            }
-        }
-        .background(Theme.canvas)
-        .ignoresSafeArea(edges: .top)
-        .navigationDestination(item: $openedChat) { ChatView(chat: $0) }
-        .task { await load() }
-    }
-
-    private func action(_ title: String, _ icon: String, run: @escaping () async -> Void) -> some View {
-        Button { Task { await run() } } label: {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 18))
-                Text(title).font(.system(size: 12, weight: .semibold))
-            }
-            .frame(maxWidth: .infinity).frame(height: 54)
-            .glass(RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func load() async {
-        do { user = try await API.shared.get("/api/users/\(username)", as: User.self) }
-        catch { problem = error.localizedDescription }
-        posts = (try? await API.shared.get("/api/feed?author=\(username)&limit=30", as: [Post].self)) ?? posts
-        collection = (try? await API.shared.get("/api/gifts?owner=\(username)", as: [GiftSummary].self)) ?? collection
-    }
-
-    private func stat(_ value: Int?, _ title: String) -> some View {
-        VStack(spacing: 2) {
-            Text("\(value ?? 0)").font(.system(size: 18, weight: .bold))
-            Text(title).font(.system(size: 12)).foregroundStyle(Theme.muted)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func openChat() async {
-        do { openedChat = try await API.shared.post("/api/chats/direct/\(username)", as: Chat.self) }
-        catch { problem = error.localizedDescription }
-    }
-
-    private func toggleFollow() async {
-        do {
-            if user?.isFollowing == true { try await API.shared.delete("/api/users/\(username)/follow") }
-            else { _ = try await API.shared.post("/api/users/\(username)/follow", as: Ignored.self) }
-            await load()
-        } catch { problem = error.localizedDescription }
-    }
-}
-
 /// A gift on a profile: a collectible on its model's backdrop with its number, others on a tile.
 struct GiftTile: View {
     let gift: GiftSummary
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Group {
-                if gift.upgraded == true, let center = Color(css: gift.accent) {
+                if gift.isUpgraded, let center = Color(css: gift.accent) {
                     RadialGradient(colors: [center, Color(css: gift.backdropEdge) ?? center.opacity(0.6)], center: .center, startRadius: 2, endRadius: 80)
                 } else {
                     Theme.surface
                 }
             }
             GiftArt(gift: gift, size: 56).frame(maxWidth: .infinity, maxHeight: .infinity)
-            if gift.upgraded == true, let serial = gift.serialNumber {
+            if gift.isUpgraded, let serial = gift.serialNumber {
                 Text("#\(serial)").font(.system(size: 9.5, weight: .bold)).foregroundStyle(.black)
                     .frame(width: 92).padding(.vertical, 2).background(.white.opacity(0.92))
                     .rotationEffect(.degrees(45)).offset(x: 24, y: 14)

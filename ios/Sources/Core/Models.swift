@@ -25,9 +25,92 @@ struct User: Codable, Identifiable, Hashable {
     var nameGift: GiftSummary?
     var coverGifts: [GiftSummary]?
     var isFollowing: Bool?
+    // The profile page (UserProfile on the API) and the look a profile wears.
+    var coverUrl: String?
+    var location: String?
+    var roleTitle: String?
+    var telegramUrl: String?
+    var githubUrl: String?
+    var profileLinks: [ProfileLinkItem]?
+    var badges: [Badge]?
+    var nameMarks: [String]?
+    var joinedAt: String?
+    var isMe: Bool?
+    var isPrivate: Bool?
+    var canViewContent: Bool?
+    var followRequested: Bool?
+    var isBlocked: Bool?
+    var blockedMe: Bool?
+    var wallEnabled: Bool?
+    var wallCount: Int?
+    var canPostOnWall: Bool?
+    var starsBalance: Int?
+    var streakDays: Int?
+    var ratingLevel: Int?
+    var statusEmoji: String?
+    var statusText: String?
+    var profileViews: Int?
+    var registrationNumber: Int?
+    var isAdmin: Bool?
+    var profileSongTitle: String?
+    var profileSongArtist: String?
+    var profileSongUrl: String?
+    var unlockedPassStyles: [String]?
+    var nameFont: String?
+    var nameEffect: String?
+    var profileEffect: String?
+    var profileTrail: String?
+    var profileLayout: String?
+    var profileIcons: String?
+    var profileTint: String?
+    var levelColor: String?
+    var avatarRing: String?
+    var cardFrame: String?
+    var cardPattern: String?
+    var namePlate: String?
 
     var name: String { (displayName?.isEmpty == false ? displayName : nil) ?? username }
     var verified: Bool { isVerified == true }
+}
+
+struct ProfileLinkItem: Codable, Hashable {
+    var url: String
+    var title: String?
+}
+
+struct Badge: Codable, Hashable, Identifiable {
+    let id: String
+    var slug: String
+    var title: String
+    var imageUrl: String?
+    var description: String?
+    var rarity: String?
+}
+
+struct ProfileStory: Codable, Hashable, Identifiable {
+    let id: String
+    var title: String?
+    var mediaUrl: String?
+    var createdAt: String?
+    var highlight: Bool?
+    var viewsCount: Int?
+    var isMine: Bool?
+}
+
+struct ParentPost: Codable, Hashable {
+    let id: String
+    var author: User?
+    var content: String?
+    var imageUrl: String?
+}
+
+struct ProfileReply: Codable, Hashable, Identifiable {
+    let id: String
+    var postId: String?
+    var author: User?
+    var content: String
+    var createdAt: String?
+    var parentPost: ParentPost?
 }
 
 struct GiftSummary: Codable, Identifiable, Hashable {
@@ -41,8 +124,14 @@ struct GiftSummary: Codable, Identifiable, Hashable {
     var pattern: String?
     var backdropEdge: String?
     var upgraded: Bool?
+    var upgradedAt: String?
     var message: String?
     var modelName: String?
+    var valueStars: Int?
+    var isOwnedByMe: Bool?
+
+    /// A chat's GiftCompact says `upgraded`; a collection's GiftOut says when it was upgraded.
+    var isUpgraded: Bool { upgraded == true || upgradedAt != nil }
 }
 
 struct Chat: Codable, Identifiable, Hashable {
@@ -142,6 +231,7 @@ struct CommentInput: Encodable {
 struct PostInput: Encodable {
     let content: String
     var imageUrls: [String]? = nil
+    var wallUsername: String? = nil
 }
 
 struct Uploaded: Codable { let url: String }
@@ -220,6 +310,26 @@ enum DateText {
         if calendar.isDateInToday(date) { formatter.dateFormat = "HH:mm" }
         else if calendar.isDateInYesterday(date) { return "вчера" }
         else { formatter.dateFormat = "d MMM" }
+        return formatter.string(from: date)
+    }
+
+    /// "7 декабря 2026" for a moment or a bare "2026-12-07" date.
+    static func day(_ value: String?) -> String {
+        guard let value else { return "" }
+        let date: Date?
+        if value.count == 10 {
+            let bare = DateFormatter()
+            bare.dateFormat = "yyyy-MM-dd"
+            bare.timeZone = TimeZone(identifier: "UTC")
+            date = bare.date(from: value)
+        } else {
+            date = self.date(value)
+        }
+        guard let date else { return value }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ru_RU")
+        formatter.dateFormat = value.count == 10 ? "d MMMM" : "d MMMM yyyy"
+        if value.count == 10 { formatter.timeZone = TimeZone(identifier: "UTC") }
         return formatter.string(from: date)
     }
 

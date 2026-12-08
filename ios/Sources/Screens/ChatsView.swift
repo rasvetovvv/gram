@@ -373,7 +373,7 @@ struct ChatView: View {
     private var title: some View {
         VStack(spacing: 0) {
             NameLine(user: chat.other.map { user in var copy = user; copy.displayName = chat.displayTitle; return copy },
-                     font: .system(size: 15, weight: .semibold))
+                     size: 15, weight: .semibold)
             Text(subtitle)
                 .font(.system(size: 12)).foregroundStyle(chat.other?.isOnline == true && chat.isGroup != true ? Theme.online : Theme.muted)
         }
