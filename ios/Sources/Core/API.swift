@@ -67,6 +67,7 @@ final class API {
 
     /// A multipart upload, as the website's file inputs send it: one `file` part plus text fields.
     func upload<T: Decodable>(_ path: String, file: Data, name: String, mime: String, fields: [String: String] = [:], as type: T.Type = T.self, retry: Bool = true) async throws -> T {
+        if Demo.enabled { throw Failure(status: 0, message: "Загрузка недоступна в демо") }
         let boundary = "GRAM-\(UUID().uuidString)"
         var body = Data()
         func line(_ text: String) { body.append(Data(text.utf8)) }
@@ -95,6 +96,11 @@ final class API {
     }
 
     private func send<T: Decodable, B: Encodable>(_ path: String, method: String, body: B?, retry: Bool = true) async throws -> T {
+        if Demo.enabled {
+            guard let data = Demo.response(path, method: method) else { throw Failure(status: 404, message: "Нет в демо-данных") }
+            if T.self == Ignored.self { return Ignored() as! T }
+            return try decoder.decode(T.self, from: data)
+        }
         var request = URLRequest(url: url(path))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")

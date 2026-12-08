@@ -1,0 +1,156 @@
+import Foundation
+import SwiftUI
+
+/// Demo mode, for the screenshots CI takes on the iOS Simulator (.github/workflows/ios-ipa.yml).
+/// Only the `-GRAMDemo` launch argument turns it on, so the app people install never sees it:
+/// the API answers from these fixtures and nothing leaves the device except gift artwork.
+/// `-GRAMScreen <name>` opens one screen straight away.
+enum Demo {
+    static let enabled = ProcessInfo.processInfo.arguments.contains("-GRAMDemo")
+
+    static var screen: String {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-GRAMScreen"), arguments.indices.contains(index + 1) else { return "chats" }
+        return arguments[index + 1]
+    }
+
+    static var initialSection: AppSection {
+        guard enabled else { return .chats }
+        switch screen {
+        case "home": return .home
+        case "explore": return .explore
+        case "alerts": return .alerts
+        case "contacts": return .contacts
+        case "settings", "profile", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy": return .settings
+        default: return .chats
+        }
+    }
+
+    static var initialPaths: [AppSection: NavigationPath] {
+        guard enabled else { return [:] }
+        switch screen {
+        case "chat":
+            if let chat = try? decoder.decode([Chat].self, from: Data(chats.utf8)).first { return [.chats: NavigationPath([chat])] }
+        case "profile": return [.settings: NavigationPath(["gram"])]
+        case "peer": return [.settings: NavigationPath(["lena"])]
+        case "appearance": return [.settings: NavigationPath([SettingsRoute.appearance])]
+        case "edit": return [.settings: NavigationPath([SettingsRoute.account])]
+        case "shop": return [.settings: NavigationPath([SettingsRoute.shop])]
+        case "premium": return [.settings: NavigationPath([SettingsRoute.premium])]
+        case "stars": return [.settings: NavigationPath([SettingsRoute.stars])]
+        case "gifts": return [.settings: NavigationPath([SettingsRoute.gifts])]
+        case "privacy": return [.settings: NavigationPath([SettingsRoute.privacy])]
+        default: break
+        }
+        return [:]
+    }
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }()
+
+    /// The fixture for a request, or nil for a 404.
+    static func response(_ path: String, method: String) -> Data? {
+        let route = path.components(separatedBy: "?")[0]
+        if method != "GET" {
+            if route.hasSuffix("/messages") { return Data(#"{"id":"m-new","content":"…","created_at":"2026-12-09T10:00:00Z","is_mine":true}"#.utf8) }
+            return Data("{}".utf8)
+        }
+        let body: String?
+        switch route {
+        case "/api/auth/me", "/api/users/me", "/api/users/gram": body = me
+        case "/api/users/lena": body = lena
+        case "/api/chats": body = chats
+        case "/api/feed": body = posts
+        case "/api/notifications": body = notifications
+        case "/api/trends": body = #"[{"tag":"gram","posts_count":1240},{"tag":"подарки","posts_count":812},{"tag":"зима","posts_count":433},{"tag":"swift","posts_count":97}]"#
+        case "/api/stories/feed": body = stories
+        case "/api/gifts": body = gifts
+        case "/api/gifts/catalog": body = catalog
+        case "/api/gifts/categories": body = #"[{"key":"new","label":"Новые","count":4},{"key":"limited","label":"Лимитированные","count":3}]"#
+        case "/api/stars/wallet": body = #"{"balance":4200}"#
+        case "/api/stars/transactions": body = #"[{"id":"t1","amount":-350,"description":"Подарок «Plush Pepe» для @lena","created_at":"2026-12-08T19:20:00Z"},{"id":"t2","amount":1000,"description":"Пополнение","created_at":"2026-12-07T12:00:00Z"}]"#
+        case "/api/premium/plan": body = #"{"price_stars":299,"period_days":30,"stars_balance":4200,"benefits":[{"slug":"look","title":"Оформление имени","description":"Цвет, шрифт и эффект имени"},{"slug":"limits","title":"Больше лимитов","description":"Длиннее «О себе», больше ссылок и фото"}],"limits":[{"slug":"bio","title":"«О себе»","free":70,"premium":140},{"slug":"images","title":"Фото в посте","free":4,"premium":10}]}"#
+        case "/api/users/me/settings": body = #"{"show_online":true,"private_account":false,"who_can_message":"everyone","show_birthday":true,"accept_gifts":true}"#
+        case "/api/users/me/privacy": body = #"{"rules":[]}"#
+        case "/api/auth/sessions": body = "[]"
+        default:
+            if route.hasPrefix("/api/chats/"), route.hasSuffix("/messages") { body = messages }
+            else if route.hasSuffix("/following") || route.hasSuffix("/followers") { body = "[\(lena),\(mark),\(alisa)]" }
+            else if route.hasSuffix("/stories") || route.hasSuffix("/replies") { body = "[]" }
+            else if route.hasPrefix("/api/feed/") && route.hasSuffix("/comments") { body = "[]" }
+            else { body = nil }
+        }
+        return body.map { Data($0.utf8) }
+    }
+
+    // MARK: Fixtures
+
+    static let pepe = #"{"id":"g1","slug":"plush-pepe-42","design_slug":"plush-pepe","name":"Plush Pepe","serial_number":42,"rarity":"legendary","accent":"#b186bb","backdrop_edge":"#875a91","pattern":"gear","symbol":"Gear","pattern_color":"#54225f","model":"Ninja Mike","model_name":"Ninja Mike","upgraded":true,"value_stars":12000}"#
+    static let cap = #"{"id":"g2","slug":"durovs-cap-7","design_slug":"durovs-cap","name":"Durov's Cap","serial_number":7,"rarity":"epic","accent":"#aeb85a","backdrop_edge":"#559345","pattern":"key","symbol":"Key","pattern_color":"#466a07","model":"Asterix","model_name":"Asterix","upgraded":true}"#
+    static let bunny = #"{"id":"g3","slug":"jelly-bunny-318","design_slug":"jelly-bunny","name":"Jelly Bunny","serial_number":318,"rarity":"rare","accent":"#5c6985","backdrop_edge":"#354057","pattern":"carrot","symbol":"Carrot","pattern_color":"#030a18","model":"Sticky Red","model_name":"Sticky Red","upgraded":true}"#
+    static let potion = #"{"id":"g4","slug":"magic-potion-90","design_slug":"magic-potion","name":"Magic Potion","serial_number":90,"rarity":"epic","accent":"#78c585","backdrop_edge":"#42a171","pattern":"piggy-bank","symbol":"Piggy Bank","pattern_color":"#006532","model":"Deep Freeze","model_name":"Deep Freeze","upgraded":true}"#
+    static let ring = #"{"id":"g5","slug":"signet-ring-12","design_slug":"signet-ring","name":"Signet Ring","serial_number":12,"rarity":"legendary","accent":"#d08656","backdrop_edge":"#9d6531","pattern":"strawberry","symbol":"Strawberry","pattern_color":"#602901","model":"Skibidi","model_name":"Skibidi","upgraded":true}"#
+    static let rose = #"{"id":"g6","slug":"eternal-rose","design_slug":"eternal-rose","name":"Eternal Rose","serial_number":1,"rarity":"rare","accent":"#1c1c26","backdrop_edge":"#08080a","upgraded":false,"message":"С днём рождения!"}"#
+
+    static let me = """
+    {"id":"u-me","username":"gram","display_name":"Вадим","is_verified":true,"verified":true,"is_premium":true,"is_online":true,"is_me":true,
+     "profile_color":"violet","name_font":"unbounded","name_effect":"shimmer","avatar_ring":"laurel","card_frame":"gold","card_pattern":"aurora",
+     "name_plate":"none","profile_effect":"snow","level_color":"gold","rating_level":12,"streak_days":37,"name_marks":["crown","flame","code"],
+     "followers_count":1280,"following_count":312,"posts_count":48,"bio":"Делаю GRAM. Подарки, звёзды и красивые профили.","location":"Москва",
+     "website_url":"https://imlarp.xyz","telegram_url":"https://t.me/gram","joined_at":"2025-03-14T10:00:00Z","registration_number":7,
+     "status_emoji":"🚀","status_text":"запускаем iOS","stars_balance":4200,"profile_views":356,"wall_enabled":true,"wall_count":3,"can_post_on_wall":true,
+     "name_gift":\(pepe),"cover_gifts":[\(cap),\(ring),\(potion)],"badges":[],
+     "profile_links":[{"url":"https://github.com/gram","title":"GitHub"},{"url":"https://imlarp.xyz/u/gram","title":"GRAM"}]}
+    """
+    static let lena = #"{"id":"u-lena","username":"lena","display_name":"Лена","is_verified":false,"is_online":true,"profile_color":"pink","name_effect":"glow","avatar_ring":"rainbow","card_frame":"frost","name_marks":["heart","camera"],"followers_count":540,"following_count":210,"posts_count":31,"bio":"Фото, кофе и котики","is_following":true,"cover_gifts":[\#(bunny)]}"#
+    static let mark = #"{"id":"u-mark","username":"mark","display_name":"Марк","is_verified":true,"is_online":false,"profile_color":"ice_blue","name_font":"pixel","name_marks":["gamepad"],"is_premium":true}"#
+    static let alisa = #"{"id":"u-alisa","username":"alisa","display_name":"Алиса","is_online":true,"profile_color":"gold","name_effect":"gold","avatar_ring":"gold"}"#
+
+    static let chats = """
+    [{"id":"c1","title":"","is_group":false,"kind":"direct","peer":\(lena),"last_message":"Спасибо за подарок! 🐸","updated_at":"2026-12-09T09:41:00Z","unread_count":2,"pinned":true},
+     {"id":"c2","title":"","is_group":false,"kind":"direct","peer":\(mark),"last_message":"Скинь билд, посмотрю вечером","updated_at":"2026-12-09T08:12:00Z","unread_count":0},
+     {"id":"c3","title":"GRAM · команда","is_group":true,"kind":"group","members_count":12,"last_message":"Алиса: релиз в пятницу","updated_at":"2026-12-08T22:05:00Z","unread_count":14,"muted":true},
+     {"id":"c4","title":"","is_group":false,"kind":"direct","peer":\(alisa),"last_message":"Голосовое сообщение","updated_at":"2026-12-08T18:30:00Z","unread_count":0,"marked_unread":true},
+     {"id":"c5","title":"Избранное","is_group":false,"kind":"saved","last_message":"Ссылка на макет","updated_at":"2026-12-07T11:00:00Z","unread_count":0}]
+    """
+
+    static let messages = """
+    [{"id":"m1","chat_id":"c1","sender":\(lena),"content":"Привет! Как дела с приложением?","created_at":"2026-12-09T09:20:00Z","is_mine":false},
+     {"id":"m2","chat_id":"c1","sender":\(me),"content":"Почти готово — сегодня собираю новую версию для iPhone","created_at":"2026-12-09T09:24:00Z","is_mine":true,"read":true},
+     {"id":"m3","chat_id":"c1","sender":\(me),"content":"","created_at":"2026-12-09T09:30:00Z","is_mine":true,"read":true,"gift":\(pepe)},
+     {"id":"m4","chat_id":"c1","sender":\(lena),"content":"Спасибо за подарок! 🐸","created_at":"2026-12-09T09:41:00Z","is_mine":false,
+      "reply_to":{"id":"m2","sender_name":"Вадим","content":"Почти готово — сегодня собираю новую версию"},"reactions":[{"emoji":"❤️","count":2,"mine":true},{"emoji":"🔥","count":1,"mine":false}]}]
+    """
+
+    static let posts = """
+    [{"id":"p1","author":\(me),"content":"Новая версия GRAM для iPhone: свайпы между разделами, истории и магазин подарков #gram","created_at":"2026-12-09T08:00:00Z","likes_count":128,"comments_count":14,"reposts_count":6,"views_count":2400,"is_liked":true},
+     {"id":"p2","author":\(lena),"content":"Зимний Москва-сити ❄️ #зима","created_at":"2026-12-08T17:30:00Z","likes_count":56,"comments_count":4,"views_count":800},
+     {"id":"p3","author":\(mark),"content":"Кто тоже собирает коллекцию Plush Pepe? Покажите свои модели 👇 #подарки","created_at":"2026-12-08T12:10:00Z","likes_count":31,"comments_count":22,"views_count":640}]
+    """
+
+    static let notifications = """
+    [{"id":"n1","kind":"gift","actor":\(lena),"text":"Лена подарила вам «Jelly Bunny»","created_at":"2026-12-09T09:00:00Z","is_read":false},
+     {"id":"n2","kind":"like","actor":\(mark),"text":"Марку понравилась ваша публикация","created_at":"2026-12-08T20:00:00Z","is_read":false},
+     {"id":"n3","kind":"follow","actor":\(alisa),"text":"Алиса подписалась на вас","created_at":"2026-12-08T10:00:00Z","is_read":true}]
+    """
+
+    static let stories = """
+    [{"author":\(lena),"stories":[{"id":"s1","title":"Снег!","media_url":"","created_at":"2026-12-09T07:00:00Z"}],"has_unseen":true},
+     {"author":\(mark),"stories":[{"id":"s2","title":"","media_url":"","created_at":"2026-12-09T06:00:00Z"}],"has_unseen":true},
+     {"author":\(alisa),"stories":[{"id":"s3","title":"","media_url":"","created_at":"2026-12-08T22:00:00Z"}],"has_unseen":false}]
+    """
+
+    static let gifts = "[\(pepe),\(cap),\(bunny),\(potion),\(ring),\(rose)]"
+
+    static let catalog = """
+    [{"id":"d1","slug":"santa-hat","name":"Santa Hat","rarity":"rare","price_stars":150,"accent":"#1c1c26"},
+     {"id":"d2","slug":"plush-pepe","name":"Plush Pepe","rarity":"legendary","price_stars":3500,"limited":true,"remaining":120,"edition_size":5000,"accent":"#1c1c26"},
+     {"id":"d3","slug":"jelly-bunny","name":"Jelly Bunny","rarity":"rare","price_stars":250,"accent":"#1c1c26"},
+     {"id":"d4","slug":"magic-potion","name":"Magic Potion","rarity":"epic","price_stars":900,"accent":"#1c1c26"},
+     {"id":"d5","slug":"eternal-rose","name":"Eternal Rose","rarity":"rare","price_stars":300,"accent":"#1c1c26"},
+     {"id":"d6","slug":"signet-ring","name":"Signet Ring","rarity":"epic","price_stars":1200,"sold_out":true,"accent":"#1c1c26"}]
+    """
+}

@@ -71,3 +71,40 @@ jobs:
           name: build-log
           path: ios/build.log
           if-no-files-found: ignore
+
+  # The same app on the iOS Simulator in demo mode (Sources/Core/Demo.swift), photographed screen
+  # by screen, so the design can be reviewed without an iPhone.
+  screens:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the newest Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: Name faces and project
+        working-directory: ios
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fonts"
+          "$RUNNER_TEMP/fonts/bin/pip" install --quiet fonttools brotli || true
+          "$RUNNER_TEMP/fonts/bin/python" tools/make-name-fonts.py fonts-src Sources/Resources/Fonts || true
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Screenshots
+        working-directory: ios
+        run: bash tools/screens.sh screens chats chat home profile peer appearance settings explore alerts contacts shop premium
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: |
+            ios/screens
+            ios/build-sim.log
+          if-no-files-found: ignore

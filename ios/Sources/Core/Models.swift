@@ -129,6 +129,11 @@ struct GiftSummary: Codable, Identifiable, Hashable {
     var modelName: String?
     var valueStars: Int?
     var isOwnedByMe: Bool?
+    var designSlug: String?
+    var model: String?
+    var symbol: String?
+    var patternColor: String?
+    var art: String?
 
     /// A chat's GiftCompact says `upgraded`; a collection's GiftOut says when it was upgraded.
     var isUpgraded: Bool { upgraded == true || upgradedAt != nil }

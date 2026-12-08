@@ -86,7 +86,7 @@ struct SettingsView: View {
         return VStack(spacing: 4) {
             ZStack {
                 ForEach(Array((me?.coverGifts ?? []).prefix(6).enumerated()), id: \.offset) { index, gift in
-                    GiftArt(gift: gift, size: 26).offset(coverOffset(index))
+                    GiftArt(gift: gift, size: 26, bare: true).offset(coverOffset(index))
                 }
                 RingedAvatar(url: me?.avatarUrl, name: me?.name ?? "G", size: 104, ring: me?.avatarRing, color: me?.profileColor)
             }
@@ -145,14 +145,7 @@ struct GiftTile: View {
     let gift: GiftSummary
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            Group {
-                if gift.isUpgraded, let center = Color(css: gift.accent) {
-                    RadialGradient(colors: [center, Color(css: gift.backdropEdge) ?? center.opacity(0.6)], center: .center, startRadius: 2, endRadius: 80)
-                } else {
-                    Theme.surface
-                }
-            }
-            GiftArt(gift: gift, size: 56).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Color.clear.overlay { GiftArt(gift: gift, size: 112, fill: true) }
             if gift.isUpgraded, let serial = gift.serialNumber {
                 Text("#\(serial)").font(.gram(9.5, .bold)).foregroundStyle(.black)
                     .frame(width: 92).padding(.vertical, 2).background(.white.opacity(0.92))

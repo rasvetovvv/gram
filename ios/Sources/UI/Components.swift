@@ -83,7 +83,7 @@ struct NameLine: View {
             if user?.verified == true { VerifiedMark(size: size * 0.95) }
             NameMarks(marks: user?.nameMarks, size: size * 0.95)
             if user?.isPremium == true { PremiumMark(size: size * 0.95, color: user?.profileColor) }
-            if let gift = user?.nameGift { GiftArt(gift: gift, size: size * 1.15) }
+            if let gift = user?.nameGift { GiftArt(gift: gift, size: size * 1.15, bare: true) }
         }
     }
 }
@@ -99,10 +99,11 @@ struct GiftCard: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                backdrop
-                GiftArt(gift: gift, size: 96)
+                GiftBackdrop(gift: gift, tile: 30)
+                GiftArt(gift: gift, size: 112, bare: true)
+                if gift.isUpgraded { GiftSparkles(count: 5, size: 140) }
             }
-            .frame(height: 140)
+            .frame(height: 150)
             .overlay(alignment: .topTrailing) {
                 if let serial = gift.serialNumber, gift.isUpgraded {
                     Ribbon(text: "#\(serial)")
@@ -143,32 +144,155 @@ struct GiftCard: View {
         return "Покажите этот подарок на своей странице."
     }
 
-    @ViewBuilder private var backdrop: some View {
-        if gift.isUpgraded, let center = Color(css: gift.accent) {
-            let edge = Color(css: gift.backdropEdge) ?? center.opacity(0.6)
-            RadialGradient(colors: [center, edge], center: .center, startRadius: 4, endRadius: 150)
-        } else {
-            RadialGradient(colors: [Color(hex: 0x3a3550), Color(hex: 0x1d1b28)], center: .center, startRadius: 4, endRadius: 150)
+}
+
+/// Where the website's gift artwork lives (web/src/lib/api.ts giftStickerUrl / giftSymbolUrl):
+/// behind GRAM's own proxy, as PNGs sized for the tile.
+enum GiftArtwork {
+    static func slug(_ name: String) -> String {
+        let lowered = name.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "'", with: "")
+        var out = ""
+        var dash = false
+        for scalar in lowered.unicodeScalars {
+            if ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) {
+                out.unicodeScalars.append(scalar)
+                dash = false
+            } else if !dash && !out.isEmpty {
+                out.append("-")
+                dash = true
+            }
+        }
+        while out.hasSuffix("-") { out.removeLast() }
+        return out
+    }
+
+    static func sticker(design: String, model: String?, size: Int) -> URL? {
+        let base = slug(design)
+        guard !base.isEmpty else { return nil }
+        let path = model.map { "model/\(base)/\(slug($0))" } ?? "original/\(base)"
+        return API.shared.url("/api/gifts/art/\(path)?ext=png&size=\(size)")
+    }
+
+    static func symbol(design: String, symbol: String?) -> URL? {
+        let base = slug(design)
+        guard !base.isEmpty, let symbol, !symbol.isEmpty else { return nil }
+        return API.shared.url("/api/gifts/art/symbol/\(base)/\(slug(symbol))?ext=png&size=64")
+    }
+
+    /// The website draws its eight plain gifts as emoji (gift-art.tsx REGULAR_ART).
+    static let regular: [String: String] = [
+        "regular-heart": "❤️", "regular-bear": "🧸", "regular-rose": "🌹", "regular-bouquet": "💐",
+        "regular-cake": "🎂", "regular-rocket": "🚀", "regular-trophy": "🏆", "regular-ring": "💍"
+    ]
+}
+
+extension GiftSummary {
+    /// The design a minted item belongs to: its own design slug, or its slug without the serial.
+    var design: String {
+        if let designSlug, !designSlug.isEmpty { return designSlug }
+        if let slug, let range = slug.range(of: "-[0-9]+$", options: .regularExpression) { return String(slug[..<range.lowerBound]) }
+        return slug ?? name ?? ""
+    }
+    var wornModel: String? {
+        guard isUpgraded else { return nil }
+        let value = (model?.isEmpty == false ? model : nil) ?? (modelName?.isEmpty == false ? modelName : nil)
+        return value
+    }
+    var symbolName: String? { isUpgraded ? (symbol?.isEmpty == false ? symbol : pattern) : nil }
+}
+
+/// The collectible's backdrop: its model's colours as a radial gradient, with its symbol tiled
+/// over it in the pattern colour at 22% (gift-art.tsx GiftBackdrop / PatternLayer).
+struct GiftBackdrop: View {
+    let gift: GiftSummary
+    var tile: CGFloat = 52
+
+    var body: some View {
+        let center = Color(css: gift.accent) ?? Color(hex: 0x1c1c26)
+        let edge = Color(css: gift.backdropEdge) ?? Color(hex: 0x08080a)
+        GeometryReader { proxy in
+            ZStack {
+                RadialGradient(colors: [gift.isUpgraded ? center : Color(hex: 0x2a2833), gift.isUpgraded ? edge : Color(hex: 0x141318)],
+                               center: UnitPoint(x: 0.5, y: 0.36), startRadius: 0, endRadius: max(proxy.size.width, proxy.size.height) * 0.75)
+                if let url = GiftArtwork.symbol(design: gift.design, symbol: gift.symbolName) {
+                    AsyncImage(url: url, scale: 64 / tile) { phase in
+                        if let image = phase.image {
+                            image.renderingMode(.template).resizable(resizingMode: .tile)
+                                .foregroundStyle(Color(css: gift.patternColor) ?? .white)
+                                .opacity(0.22)
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
+/// A gift as the website draws it (gift-art.tsx): the backdrop, then the model's sticker inset by
+/// 12%, with sparkles on epic and legendary collectibles. `bare` is the sticker alone, for marks
+/// beside a name or over a cover.
 struct GiftArt: View {
     let gift: GiftSummary
     var size: CGFloat
+    var bare = false
+    var fill = false
+
     var body: some View {
-        Group {
-            if let link = API.shared.media(gift.imageUrl) {
-                AsyncImage(url: link) { phase in
-                    if let image = phase.image { image.resizable().scaledToFit() } else { ProgressView().tint(.white) }
+        let inset = bare ? 0 : size * 0.12
+        let emoji = GiftArtwork.regular[gift.design]
+        ZStack {
+            if !bare { GiftBackdrop(gift: gift, tile: max(16, size / 4.5)) }
+            Group {
+                if let emoji {
+                    Text(emoji).font(.system(size: size * 0.6))
+                } else if let url = GiftArtwork.sticker(design: gift.design, model: gift.wornModel, size: size > 128 ? 256 : 128) {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFit()
+                        } else if phase.error != nil, let fallback = API.shared.media(gift.imageUrl) {
+                            AsyncImage(url: fallback) { image in image.resizable().scaledToFit() } placeholder: { Color.clear }
+                        } else {
+                            Color.clear
+                        }
+                    }
+                } else {
+                    Image(systemName: "gift.fill").resizable().scaledToFit().foregroundStyle(.white.opacity(0.85)).padding(size * 0.18)
                 }
-            } else {
-                Image(systemName: "gift.fill").resizable().scaledToFit().foregroundStyle(.white.opacity(0.85)).padding(size * 0.18)
+            }
+            .padding(inset)
+            if !bare, gift.isUpgraded, size >= 72 { GiftSparkles(count: sparkleCount, size: size) }
+        }
+        .frame(width: fill ? nil : size, height: fill ? nil : size)
+        .frame(maxWidth: fill ? .infinity : nil, maxHeight: fill ? .infinity : nil)
+        .clipped()
+        .accessibilityLabel(gift.name ?? "Подарок")
+    }
+
+    private var sparkleCount: Int {
+        switch gift.rarity ?? "rare" {
+        case "epic": 3
+        case "legendary", "mythic": 5
+        default: 0
+        }
+    }
+}
+
+struct GiftSparkles: View {
+    let count: Int
+    let size: CGFloat
+    private let spots: [(CGFloat, CGFloat, CGFloat)] = [(0.18, 0.24, 5), (0.82, 0.30, 4), (0.26, 0.76, 3.5), (0.78, 0.72, 4.5), (0.50, 0.14, 3)]
+
+    var body: some View {
+        GeometryReader { proxy in
+            ForEach(0..<min(count, spots.count), id: \.self) { index in
+                let spot = spots[index]
+                Circle()
+                    .fill(RadialGradient(colors: [.white, .white.opacity(0)], center: .center, startRadius: 0, endRadius: spot.2 / 100 * size))
+                    .frame(width: spot.2 / 100 * size * 2, height: spot.2 / 100 * size * 2)
+                    .position(x: proxy.size.width * spot.0, y: proxy.size.height * spot.1)
             }
         }
-        .frame(width: size, height: size)
-        .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
-        .accessibilityLabel(gift.name ?? "Подарок")
+        .allowsHitTesting(false)
     }
 }
 

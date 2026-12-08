@@ -410,7 +410,7 @@ struct GiftShopView: View {
                     ForEach(models) { model in
                         Button { opened = model } label: {
                             VStack(spacing: 6) {
-                                GiftArt(gift: model.summary, size: 64).frame(height: 76)
+                                GiftArt(gift: model.summary, size: 64, bare: true).frame(height: 76)
                                 Text(model.name).font(.gram(12, .semibold)).lineLimit(1)
                                 Text(model.soldOut == true ? "Распродан" : "\(model.priceStars) ★")
                                     .font(.gram(12, .bold))
@@ -483,7 +483,7 @@ struct GiftBuySheet: View {
             Form {
                 Section {
                     VStack(spacing: 8) {
-                        GiftArt(gift: model.summary, size: 120).frame(height: 130)
+                        GiftArt(gift: model.summary, size: 120, bare: true).frame(height: 130)
                         Text(model.name).font(.gram(22, .bold))
                         if let text = model.description, !text.isEmpty {
                             Text(text).font(.gram(14)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)

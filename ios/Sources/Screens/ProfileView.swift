@@ -199,7 +199,7 @@ struct ProfileView: View {
             if !header.isEmpty {
                 HStack(spacing: 12) {
                     ForEach(header) { gift in
-                        Button { openedGift = gift } label: { GiftArt(gift: gift, size: 38) }.buttonStyle(.plain)
+                        Button { openedGift = gift } label: { GiftArt(gift: gift, size: 38, bare: true) }.buttonStyle(.plain)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -229,7 +229,7 @@ struct ProfileView: View {
             NameMarks(marks: user.nameMarks, size: 20)
             if user.isPremium == true { PremiumMark(size: 20, color: user.profileColor) }
             if let gift = user.nameGift ?? user.featuredGift {
-                Button { openedGift = gift } label: { GiftArt(gift: gift, size: 26) }.buttonStyle(.plain)
+                Button { openedGift = gift } label: { GiftArt(gift: gift, size: 26, bare: true) }.buttonStyle(.plain)
             }
         }
         .padding(.horizontal, plate == "plate" ? 12 : 0).padding(.vertical, plate == "plate" ? 4 : 0)

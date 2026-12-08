@@ -32,10 +32,10 @@ enum AppSection: String, CaseIterable, Identifiable {
 struct MainView: View {
     @EnvironmentObject private var session: Session
     /// The page the pager shows; tapping a tab or swiping left and right changes it, as in Android.
-    @State private var page: AppSection? = .chats
+    @State private var page: AppSection? = Demo.initialSection
     /// Each section keeps its own stack. A screen pushed inside one hides the tab bar and stops the
     /// pager, so the back swipe and horizontal gestures inside the screen are not stolen.
-    @State private var paths: [AppSection: NavigationPath] = [:]
+    @State private var paths: [AppSection: NavigationPath] = Demo.initialPaths
     @Namespace private var drop
 
     private var section: AppSection { page ?? .chats }
