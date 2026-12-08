@@ -27,6 +27,7 @@ struct FeedView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
+                StoriesBar()
                 Picker("Лента", selection: $mode) {
                     Text("Для вас").tag("for_you")
                     Text("Подписки").tag("following")

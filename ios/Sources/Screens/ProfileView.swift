@@ -279,11 +279,10 @@ struct ProfileView: View {
                 HStack(spacing: 8) {
                     tile("Чат", "bubble.left.fill") { await openChat() }
                     tile("QR-код", "qrcode") { showingQR = true }
-                    ShareLink(item: API.shared.url("/u/\(user.username)")) {
-                        tileLabel("Поделиться", "square.and.arrow.up")
-                    }
-                    .buttonStyle(.plain)
+                    NavigationLink { GiftShopView(recipient: user.username) } label: { tileLabel("Подарок", "gift.fill") }
+                        .buttonStyle(.plain)
                     Menu {
+                        ShareLink(item: API.shared.url("/u/\(user.username)")) { Label("Поделиться", systemImage: "square.and.arrow.up") }
                         Button { UIPasteboard.general.string = API.shared.url("/u/\(user.username)").absoluteString } label: {
                             Label("Скопировать ссылку", systemImage: "link")
                         }
@@ -306,9 +305,14 @@ struct ProfileView: View {
                 .buttonStyle(.plain)
             }
             if let balance = user.starsBalance {
-                Label("\(balance)", systemImage: "star.fill").font(.system(size: 14, weight: .bold))
+                let pill = Label("\(balance)", systemImage: "star.fill").font(.system(size: 14, weight: .bold))
                     .foregroundStyle(Color(hex: 0xffd24b))
                     .padding(.horizontal, 12).frame(height: 32).background(Theme.tile, in: Capsule())
+                if isMe {
+                    NavigationLink { StarsView() } label: { pill }.buttonStyle(.plain)
+                } else {
+                    pill
+                }
             }
             if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.unread) }
             meta(user)

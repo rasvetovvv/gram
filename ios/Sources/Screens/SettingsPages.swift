@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Settings pages wired to the website API, so a change here is the same change on imlarp.xyz.
 enum SettingsRoute: Hashable {
-    case account, appearance, privacy, notifications, devices, saved, gifts
+    case account, appearance, privacy, notifications, devices, saved, gifts, stars, premium, shop
 }
 
 // MARK: Privacy
@@ -322,6 +322,13 @@ struct GiftsView: View {
         .background(Theme.canvas)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { GiftShopView(recipient: username == session.me?.username ? nil : username) } label: {
+                    Label("Магазин", systemImage: "bag")
+                }
+            }
+        }
         .sheet(item: $opened) { gift in
             GiftSheet(gift: gift, owner: username == session.me?.username).environmentObject(session).presentationDetents([.medium]).preferredColorScheme(.dark)
         }

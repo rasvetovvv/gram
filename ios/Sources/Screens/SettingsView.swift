@@ -29,9 +29,10 @@ struct SettingsView: View {
         SettingItem(title: "Язык", subtitle: "", icon: "globe", value: "Русский")
     ]
     private let features: [SettingItem] = [
-        SettingItem(title: "GRAM Premium", subtitle: "Больше возможностей и оформления", icon: "star", value: nil),
-        SettingItem(title: "Звёзды", subtitle: "", icon: "star.circle", value: nil),
+        SettingItem(title: "GRAM Premium", subtitle: "Больше возможностей и оформления", icon: "star", value: nil, route: .premium),
+        SettingItem(title: "Звёзды", subtitle: "Баланс и история операций", icon: "star.circle", value: nil, route: .stars),
         SettingItem(title: "Подарки", subtitle: "Витрина и полученные подарки", icon: "gift", value: nil, route: .gifts),
+        SettingItem(title: "Магазин подарков", subtitle: "Подарить себе или другу", icon: "bag", value: nil, route: .shop),
         SettingItem(title: "Папки", subtitle: "Папки чатов", icon: "folder.badge.plus", value: nil),
         SettingItem(title: "Организации", subtitle: "Значок организации в профиле", icon: "building.2", value: nil)
     ]
@@ -70,6 +71,9 @@ struct SettingsView: View {
             case .devices: DevicesView()
             case .saved: PostListView(title: "Сохранённое", source: "/api/feed/bookmarks")
             case .gifts: GiftsView(username: session.me?.username ?? "")
+            case .stars: StarsView()
+            case .premium: PremiumView()
+            case .shop: GiftShopView()
             }
         }
         .confirmationDialog("Выйти из аккаунта?", isPresented: $confirmSignOut) {
