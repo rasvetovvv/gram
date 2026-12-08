@@ -26,6 +26,14 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
+      - name: Build the website's name faces (woff2 to TTF)
+        working-directory: ios
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fonts"
+          "$RUNNER_TEMP/fonts/bin/pip" install --quiet fonttools brotli || echo "::warning::fonttools not installed"
+          "$RUNNER_TEMP/fonts/bin/python" tools/make-name-fonts.py fonts-src Sources/Resources/Fonts || echo "::warning::name faces skipped"
+          ls -la Sources/Resources/Fonts
+
       - name: Generate the Xcode project
         working-directory: ios
         run: |

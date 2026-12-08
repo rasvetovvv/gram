@@ -114,9 +114,16 @@ enum Looks {
         levelColors.first { $0.slug == slug } ?? levelColors[0]
     }
 
-    /// iOS does not ship the website's faces, so each maps to the closest system lettering.
+    /// The website's own face when the build carried it (tools/make-name-fonts.py), at the size
+    /// the website sets it (Caveat 1.2em, Stalinist 0.8em); otherwise the closest system face.
     static func nameFont(_ slug: String?, size: CGFloat, weight: Font.Weight) -> Font {
-        switch slug ?? "default" {
+        let key = slug ?? "default"
+        if key != "default", UIFont(name: "GRAMName-\(key)", size: size) != nil {
+            let scale: CGFloat = key == "caveat" ? 1.2 : key == "stalinist" ? 0.8 : 1
+            return .custom("GRAMName-\(key)", fixedSize: size * scale)
+        }
+        if key == "default" { return .gram(size, weight) }
+        return switch key {
         case "literata": .system(size: size, weight: .semibold, design: .serif)
         case "comfortaa": .system(size: size, weight: .bold, design: .rounded)
         case "pixel": .system(size: size * 0.95, weight: .semibold, design: .monospaced)
@@ -124,7 +131,7 @@ enum Looks {
         case "caveat": .custom("Noteworthy-Bold", size: size * 1.12)
         case "stalinist": .system(size: size * 0.82, weight: .black).width(.expanded)
         case "wetpaint": .custom("MarkerFelt-Wide", size: size)
-        default: .system(size: size, weight: weight)
+        default: .gram(size, weight)
         }
     }
 
