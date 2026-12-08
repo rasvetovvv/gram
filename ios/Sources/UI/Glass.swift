@@ -54,7 +54,7 @@ struct GlassIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.gram(17, .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
                 .glassCircle()
@@ -91,7 +91,7 @@ struct SearchField: View {
                     .buttonStyle(.plain).foregroundStyle(Theme.accent)
             }
         }
-        .font(.system(size: 16))
+        .font(.gram(16))
         .padding(.horizontal, 14).frame(height: 40)
         .background(Theme.surface, in: Capsule())
         .animation(.easeOut(duration: 0.2), value: focused)

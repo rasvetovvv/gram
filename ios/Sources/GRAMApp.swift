@@ -4,12 +4,17 @@ import SwiftUI
 struct GRAMApp: App {
     @StateObject private var session = Session()
 
+    init() {
+        GramAssets.registerFonts()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(session)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
+                .font(.gram(16))
         }
     }
 }

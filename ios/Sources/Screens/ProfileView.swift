@@ -74,7 +74,7 @@ struct ProfileView: View {
                     }
                 } else if let problem {
                     VStack(spacing: 10) {
-                        Image(systemName: "person.crop.circle.badge.exclamationmark").font(.system(size: 40)).foregroundStyle(Theme.muted)
+                        Image(systemName: "person.crop.circle.badge.exclamationmark").font(.gram(40)).foregroundStyle(Theme.muted)
                         Text(problem).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                         Button("Повторить") { Task { await load() } }
                     }
@@ -147,14 +147,14 @@ struct ProfileView: View {
                 .padding(.top, -56)
                 nameRow(user)
                 if let role = user.roleTitle, !role.isEmpty {
-                    Text(role).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.muted)
+                    Text(role).font(.gram(14, .semibold)).foregroundStyle(Theme.muted)
                 }
                 HStack(spacing: 8) {
                     if let level = user.ratingLevel, level > 0 { LevelShield(level: level, color: user.levelColor) }
-                    Text(presence(user)).font(.system(size: 14, weight: user.isOnline == true ? .medium : .regular))
+                    Text(presence(user)).font(.gram(14, user.isOnline == true ? .medium : .regular))
                         .foregroundStyle(user.isOnline == true ? (theme.isDefault ? Theme.online : accent) : Theme.muted)
                     if let streak = user.streakDays, streak > 0 {
-                        Label("\(streak)", systemImage: "flame.fill").font(.system(size: 13, weight: .bold))
+                        Label("\(streak)", systemImage: "flame.fill").font(.gram(13, .bold))
                             .foregroundStyle(Color(hex: 0xff9430))
                     }
                 }
@@ -167,9 +167,9 @@ struct ProfileView: View {
                         Text("**\(user.followingCount ?? 0)** подписок")
                     }
                 }
-                .font(.system(size: 14)).buttonStyle(.plain)
+                .font(.gram(14)).buttonStyle(.plain)
                 if let status = statusLine(user) {
-                    Text(status).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    Text(status).font(.gram(13)).foregroundStyle(Theme.muted)
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(Theme.tile, in: Capsule())
                 }
@@ -224,14 +224,10 @@ struct ProfileView: View {
         return HStack(spacing: 6) {
             StyledName(text: user.name, color: user.profileColor, font: user.nameFont, effect: user.nameEffect, size: 26, weight: .heavy)
                 .shadow(color: plate == "engraved" ? .white.opacity(0.25) : .clear, radius: 0, y: 1)
-            if user.isAdmin == true {
-                Image(systemName: "shield.lefthalf.filled").foregroundStyle(Theme.accent).accessibilityLabel("Команда GRAM")
-            }
+            if user.isAdmin == true { AdminMark(size: 20) }
             if user.verified { VerifiedMark(size: 20) }
-            if user.isPremium == true {
-                Image(systemName: "star.fill").font(.system(size: 18))
-                    .foregroundStyle(LinearGradient(colors: [Color(hex: 0xa984ff), Color(hex: 0x4aa8ff)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            }
+            NameMarks(marks: user.nameMarks, size: 20)
+            if user.isPremium == true { PremiumMark(size: 20, color: user.profileColor) }
             if let gift = user.nameGift ?? user.featuredGift {
                 Button { openedGift = gift } label: { GiftArt(gift: gift, size: 26) }.buttonStyle(.plain)
             }
@@ -252,16 +248,16 @@ struct ProfileView: View {
     private func ownerButtons(_ user: User) -> some View {
         HStack(spacing: 8) {
             if let views = user.profileViews {
-                Label("\(views)", systemImage: "eye").font(.system(size: 13, weight: .semibold))
+                Label("\(views)", systemImage: "eye").font(.gram(13, .semibold))
                     .padding(.horizontal, 10).frame(height: 34).background(Theme.tile, in: Capsule())
             }
             NavigationLink { AppearanceView() } label: {
-                Image(systemName: "paintpalette").font(.system(size: 15, weight: .semibold))
+                Image(systemName: "paintpalette").font(.gram(15, .semibold))
                     .frame(width: 34, height: 34).background(Theme.tile, in: Circle())
             }
             .accessibilityLabel("Оформление")
             NavigationLink { ProfileEditView() } label: {
-                Label("Изменить", systemImage: "pencil").font(.system(size: 14, weight: .bold))
+                Label("Изменить", systemImage: "pencil").font(.gram(14, .bold))
                     .padding(.horizontal, 14).frame(height: 34)
                     .foregroundStyle(.black).background(.white, in: Capsule())
             }
@@ -297,7 +293,7 @@ struct ProfileView: View {
                         else if user.followRequested == true { Label("Запрос отправлен", systemImage: "clock") }
                         else { Text("Читать") }
                     }
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.gram(16, .bold))
                     .frame(maxWidth: .infinity).frame(height: 50)
                     .foregroundStyle(user.isFollowing == true || user.followRequested == true ? Color.white : Color.black)
                     .background(user.isFollowing == true || user.followRequested == true ? AnyShapeStyle(Theme.tile) : AnyShapeStyle(Color.white), in: Capsule())
@@ -305,7 +301,7 @@ struct ProfileView: View {
                 .buttonStyle(.plain)
             }
             if let balance = user.starsBalance {
-                let pill = Label("\(balance)", systemImage: "star.fill").font(.system(size: 14, weight: .bold))
+                let pill = Label("\(balance)", systemImage: "star.fill").font(.gram(14, .bold))
                     .foregroundStyle(Color(hex: 0xffd24b))
                     .padding(.horizontal, 12).frame(height: 32).background(Theme.tile, in: Capsule())
                 if isMe {
@@ -318,7 +314,7 @@ struct ProfileView: View {
             meta(user)
             if let badges = user.badges, !badges.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("ЗНАЧКИ").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                    Text("ЗНАЧКИ").font(.gram(12, .semibold)).foregroundStyle(Theme.muted)
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(badges) { badge in
@@ -335,7 +331,7 @@ struct ProfileView: View {
             if user.profileSongUrl != nil { song(user) }
             if user.verified {
                 Label("Команда GRAM подтвердила, что это официальный профиль.", systemImage: "checkmark.shield.fill")
-                    .font(.system(size: 13)).foregroundStyle(.white.opacity(0.85))
+                    .font(.gram(13)).foregroundStyle(.white.opacity(0.85))
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
@@ -347,8 +343,8 @@ struct ProfileView: View {
 
     private func tileLabel(_ title: String, _ icon: String) -> some View {
         VStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 18, weight: .semibold))
-            Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Image(systemName: icon).font(.gram(18, .semibold))
+            Text(title).font(.gram(12, .semibold)).lineLimit(1)
         }
         .frame(maxWidth: .infinity).frame(height: 58)
         .glass(RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
@@ -391,10 +387,10 @@ struct ProfileView: View {
 
     private func metaRow(_ row: MetaRow) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: row.icon).font(.system(size: 16)).foregroundStyle(accent).frame(width: 22)
+            Image(systemName: row.icon).font(.gram(16)).foregroundStyle(accent).frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.value).font(.system(size: 15)).foregroundStyle(row.url == nil ? .white : accent).multilineTextAlignment(.leading)
-                Text(row.label).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(row.value).font(.gram(15)).foregroundStyle(row.url == nil ? .white : accent).multilineTextAlignment(.leading)
+                Text(row.label).font(.gram(12)).foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 0)
         }
@@ -408,11 +404,11 @@ struct ProfileView: View {
             playing.toggle()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 16, weight: .bold))
+                Image(systemName: playing ? "pause.fill" : "play.fill").font(.gram(16, .bold))
                     .frame(width: 40, height: 40).background(accent, in: Circle()).foregroundStyle(.black)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(user.profileSongTitle ?? "Трек профиля").font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                    Text(user.profileSongArtist ?? "").font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Text(user.profileSongTitle ?? "Трек профиля").font(.gram(15, .semibold)).lineLimit(1)
+                    Text(user.profileSongArtist ?? "").font(.gram(13)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
                 Spacer()
                 Image(systemName: "music.note").foregroundStyle(Theme.muted)
@@ -425,9 +421,9 @@ struct ProfileView: View {
 
     private var closedPanel: some View {
         VStack(spacing: 8) {
-            Image(systemName: "lock.fill").font(.system(size: 30)).foregroundStyle(Theme.muted)
-            Text("Закрытый аккаунт").font(.system(size: 17, weight: .bold))
-            Text("Подпишитесь, чтобы видеть публикации, истории и подарки.").font(.system(size: 14)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+            Image(systemName: "lock.fill").font(.gram(30)).foregroundStyle(Theme.muted)
+            Text("Закрытый аккаунт").font(.gram(17, .bold))
+            Text("Подпишитесь, чтобы видеть публикации, истории и подарки.").font(.gram(14)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
         }
         .padding(32)
     }
@@ -444,7 +440,7 @@ struct ProfileView: View {
                             if item == .gifts, !gifts.isEmpty { Text("\(gifts.count)").foregroundStyle(tab == item ? .black.opacity(0.55) : Theme.muted) }
                             if item == .wall, let count = user?.wallCount, count > 0 { Text("\(count)").foregroundStyle(tab == item ? .black.opacity(0.55) : Theme.muted) }
                         }
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.gram(14, .bold))
                         .padding(.horizontal, 14).frame(height: 34)
                         .foregroundStyle(tab == item ? Color.black : Color.white)
                         .background(tab == item ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.tile), in: Capsule())
@@ -470,7 +466,7 @@ struct ProfileView: View {
                 if user?.canPostOnWall == true || isMe {
                     Button { writingOnWall = true } label: {
                         Label(isMe ? "Написать на своей стене" : "Написать на стене", systemImage: "square.and.pencil")
-                            .font(.system(size: 15, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 46)
+                            .font(.gram(15, .semibold)).frame(maxWidth: .infinity).frame(height: 46)
                             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     .buttonStyle(.plain).padding(12)
@@ -667,14 +663,14 @@ struct ProfileQRView: View {
                             .frame(width: 200, height: 200).padding(12)
                             .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
-                    Text("@\(user?.username ?? "")").font(.system(size: 20, weight: .heavy)).foregroundStyle(.black.opacity(0.8))
+                    Text("@\(user?.username ?? "")").font(.gram(20, .heavy)).foregroundStyle(.black.opacity(0.8))
                 }
                 .padding(20)
             }
             .frame(width: 280, height: 320)
             ShareLink(item: link) {
                 Label("Поделиться ссылкой", systemImage: "square.and.arrow.up")
-                    .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 18).frame(height: 44)
+                    .font(.gram(15, .semibold)).padding(.horizontal, 18).frame(height: 44)
                     .glassCapsule(interactive: true)
             }
             .buttonStyle(.plain)
@@ -706,15 +702,15 @@ struct GiftSheet: View {
     var body: some View {
         VStack(spacing: 12) {
             GiftTile(gift: gift).frame(width: 150)
-            Text(gift.name ?? "Подарок").font(.system(size: 22, weight: .bold))
+            Text(gift.name ?? "Подарок").font(.gram(22, .bold))
             HStack(spacing: 10) {
                 if let serial = gift.serialNumber { Text("#\(serial)") }
                 if let model = gift.modelName, !model.isEmpty { Text("· \(model)") }
                 if let value = gift.valueStars, value > 0 { Label("\(value)", systemImage: "star.fill").foregroundStyle(Color(hex: 0xffd24b)) }
             }
-            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.muted)
+            .font(.gram(15, .semibold)).foregroundStyle(Theme.muted)
             if let note = gift.message, !note.isEmpty {
-                Text("«\(note)»").font(.system(size: 15)).multilineTextAlignment(.center).padding(.horizontal, 24)
+                Text("«\(note)»").font(.gram(15)).multilineTextAlignment(.center).padding(.horizontal, 24)
             }
             if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.unread) }
             HStack(spacing: 8) {
@@ -740,8 +736,8 @@ struct GiftSheet: View {
 
     private func label(_ title: String, _ icon: String) -> some View {
         VStack(spacing: 3) {
-            Image(systemName: icon).font(.system(size: 17))
-            Text(title).font(.system(size: 12, weight: .semibold))
+            Image(systemName: icon).font(.gram(17))
+            Text(title).font(.gram(12, .semibold))
         }
         .frame(maxWidth: .infinity).frame(height: 56)
         .glass(RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
@@ -766,7 +762,7 @@ struct BadgeIcon: View {
                     if let image = phase.image { image.resizable().scaledToFit() } else { Theme.tile }
                 }
             } else {
-                Image(systemName: "rosette").font(.system(size: size * 0.6)).foregroundStyle(rarityColor)
+                Image(systemName: "rosette").font(.gram(size * 0.6)).foregroundStyle(rarityColor)
             }
         }
         .frame(width: size, height: size)
@@ -790,9 +786,9 @@ struct BadgeSheet: View {
     var body: some View {
         VStack(spacing: 12) {
             BadgeIcon(badge: badge, size: 72)
-            Text(badge.title).font(.system(size: 22, weight: .bold))
+            Text(badge.title).font(.gram(22, .bold))
             if let text = badge.description, !text.isEmpty {
-                Text(text).font(.system(size: 15)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.horizontal, 24)
+                Text(text).font(.gram(15)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.horizontal, 24)
             }
         }
         .padding(24)
@@ -813,7 +809,7 @@ struct FlowLinks: View {
                     if let url = URL(string: item.url) {
                         Link(destination: url) {
                             Label(item.title?.isEmpty == false ? item.title! : (url.host ?? item.url), systemImage: "link")
-                                .font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                                .font(.gram(14, .semibold)).lineLimit(1)
                                 .padding(.horizontal, 12).frame(height: 34)
                                 .foregroundStyle(accent)
                                 .background(Theme.surface, in: Capsule())
@@ -832,7 +828,7 @@ struct StoryTile: View {
         Color.clear.aspectRatio(3 / 4, contentMode: .fit)
             .overlay {
                 if story.isVideo {
-                    ZStack { Theme.surface; Image(systemName: "play.circle.fill").font(.system(size: 36)) }
+                    ZStack { Theme.surface; Image(systemName: "play.circle.fill").font(.gram(36)) }
                 } else {
                     AsyncImage(url: API.shared.media(story.mediaUrl)) { phase in
                         if let image = phase.image { image.resizable().scaledToFill() } else { Theme.surface }
@@ -841,15 +837,15 @@ struct StoryTile: View {
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 2) {
-                    if let title = story.title, !title.isEmpty { Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(2) }
-                    if let views = story.viewsCount { Label("\(views)", systemImage: "eye").font(.system(size: 11)) }
+                    if let title = story.title, !title.isEmpty { Text(title).font(.gram(13, .semibold)).lineLimit(2) }
+                    if let views = story.viewsCount { Label("\(views)", systemImage: "eye").font(.gram(11)) }
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
             }
             .overlay(alignment: .topTrailing) {
-                if story.highlight == true { Image(systemName: "pin.fill").font(.system(size: 12)).padding(8) }
+                if story.highlight == true { Image(systemName: "pin.fill").font(.gram(12)).padding(8) }
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
@@ -898,7 +894,7 @@ struct StoryViewer: View {
                 .padding()
                 Spacer()
                 if let title = story.title, !title.isEmpty {
-                    Text(title).font(.system(size: 17, weight: .semibold)).padding().frame(maxWidth: .infinity)
+                    Text(title).font(.gram(17, .semibold)).padding().frame(maxWidth: .infinity)
                         .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
                 }
             }
@@ -926,14 +922,14 @@ struct ReplyCard: View {
                 if let parent {
                     HStack(spacing: 8) {
                         AvatarView(url: parent.author?.avatarUrl, name: parent.author?.name ?? "?", size: 22)
-                        Text("в ответ @\(parent.author?.username ?? "")").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Text("в ответ @\(parent.author?.username ?? "")").font(.gram(13)).foregroundStyle(Theme.muted)
                     }
-                    Text(parent.content ?? "").font(.system(size: 14)).foregroundStyle(Theme.muted).lineLimit(2)
+                    Text(parent.content ?? "").font(.gram(14)).foregroundStyle(Theme.muted).lineLimit(2)
                         .padding(.leading, 10)
                         .overlay(alignment: .leading) { Capsule().fill(Theme.line).frame(width: 2) }
                 }
-                Text(reply.content).font(.system(size: 15)).multilineTextAlignment(.leading)
-                Text(DateText.short(reply.createdAt)).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(reply.content).font(.gram(15)).multilineTextAlignment(.leading)
+                Text(DateText.short(reply.createdAt)).font(.gram(12)).foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)

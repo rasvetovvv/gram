@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The looks a GRAM profile can wear, with the same slugs the website stores
 /// (web/src/lib/profile-color.ts, profile-looks.ts, components/profile/profile-effects.tsx).
@@ -195,7 +196,10 @@ struct StyledName: View {
     }
 }
 
-/// The avatar with its ring, as `data-ring` draws it on the website.
+/// The avatar with its ring. The website's rainbow, gold and laurel rings are the Android app's
+/// season frames (frame_s0_*.webp, untinted, 1.364 x the avatar); dashed and double are its
+/// studio frames (studio_*.webp, tinted with the profile colour, 1.2108 x the avatar); orbit and
+/// neon are drawn, as Android draws them.
 struct RingedAvatar: View {
     let url: String?
     let name: String
@@ -208,88 +212,112 @@ struct RingedAvatar: View {
     var body: some View {
         let theme = Looks.theme(color)
         let accent = theme.isDefault ? Theme.accent : theme.accent
-        ZStack {
-            switch ring ?? "none" {
-            case "spin":
-                TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { timeline in
-                    let angle = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4) / 4 * 360
-                    Circle().stroke(AngularGradient(colors: [accent, accent.opacity(0), accent], center: .center), lineWidth: 4)
+        let kind = ring ?? "none"
+        AvatarView(url: url, name: name, size: size, online: online)
+            .frame(width: size, height: size)
+            .overlay {
+                switch kind {
+                case "rainbow", "gold", "laurel":
+                    if let art = GramAssets.cosmetic("frame_s0_\(kind)") {
+                        Image(uiImage: art).resizable().scaledToFit().frame(width: size * 1.364, height: size * 1.364)
+                            .allowsHitTesting(false)
+                    }
+                case "dashed", "double":
+                    if let art = GramAssets.cosmetic(kind == "dashed" ? "studio_dashed" : "studio_double_line") {
+                        Image(uiImage: art.withRenderingMode(.alwaysTemplate)).resizable().scaledToFit()
+                            .foregroundStyle(accent)
+                            .frame(width: size * 1.2108, height: size * 1.2108)
+                            .allowsHitTesting(false)
+                    }
+                case "spin":
+                    TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { timeline in
+                        let angle = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4) / 4 * 360
+                        ZStack {
+                            Circle().stroke(accent.opacity(0.25), lineWidth: max(2, size * 0.03))
+                            Circle().trim(from: 0, to: 0.28)
+                                .stroke(AngularGradient(colors: [accent.opacity(0), accent], center: .center, startAngle: .degrees(0), endAngle: .degrees(100)), style: StrokeStyle(lineWidth: max(2.5, size * 0.04), lineCap: .round))
+                            Circle().fill(.white).frame(width: max(5, size * 0.07)).offset(y: -size * 0.58)
+                                .shadow(color: accent, radius: 4)
+                        }
+                        .frame(width: size * 1.16, height: size * 1.16)
                         .rotationEffect(.degrees(angle))
+                    }
+                    .allowsHitTesting(false)
+                case "neon":
+                    Circle().stroke(accent, lineWidth: max(2, size * 0.028))
+                        .frame(width: size * 1.1, height: size * 1.1)
+                        .shadow(color: accent.opacity(0.9), radius: size * 0.08)
+                        .shadow(color: accent.opacity(0.6), radius: size * 0.03)
+                        .allowsHitTesting(false)
+                default:
+                    EmptyView()
                 }
-            case "rainbow":
-                Circle().stroke(AngularGradient(colors: Looks.rainbow, center: .center), lineWidth: 4)
-            case "gold":
-                Circle().stroke(AngularGradient(colors: Looks.goldStops, center: .center), lineWidth: 4)
-                    .shadow(color: Color(hex: 0xffd24b).opacity(0.5), radius: 6)
-            case "neon":
-                Circle().stroke(accent, lineWidth: 3).shadow(color: accent, radius: 8).shadow(color: accent, radius: 2)
-            case "double":
-                Circle().stroke(accent, lineWidth: 2)
-                Circle().stroke(accent.opacity(0.6), lineWidth: 2).padding(-6)
-            case "dashed":
-                Circle().stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [7, 6]))
-            case "laurel":
-                HStack(spacing: size * 0.62) {
-                    Image(systemName: "laurel.leading")
-                    Image(systemName: "laurel.trailing")
-                }
-                .font(.system(size: size * 0.62))
-                .foregroundStyle(LinearGradient(colors: Looks.goldStops, startPoint: .top, endPoint: .bottom))
-            default:
-                EmptyView()
             }
-            AvatarView(url: url, name: name, size: size, online: online)
-                .padding(ring == nil || ring == "none" ? 0 : 5)
-        }
-        .frame(width: size + (ring == nil || ring == "none" ? 0 : 10), height: size + (ring == nil || ring == "none" ? 0 : 10))
     }
 }
 
-/// The profile card's frame (`data-frame`), drawn around the cover and identity together.
+/// The profile card's frame, as the Android app draws it (ci/x2.e): a border in the frame's
+/// colours and the frame's corner art (cosmetics/cardframe_<frame>_corner.webp) in each corner,
+/// mirrored, with a crest on the top edge for the frames that have one.
 struct CardFrame: ViewModifier {
     let slug: String?
-    var radius: CGFloat = 26
+    var radius: CGFloat = 24
+    var corner: CGFloat = 38
+
+    /// The website's frames by the Android art that draws them (the adapter's mapping).
+    private var art: String? {
+        switch slug ?? "none" {
+        case "baguette": "gilded"
+        case "winter": "frost"
+        case "vine", "frost", "circuit", "pixel", "neon", "gold", "blueprint": slug
+        default: nil
+        }
+    }
+
+    private var border: [Color] {
+        switch art ?? "" {
+        case "gilded", "gold": [Color(hex: 0x8a5e10), Color(hex: 0xf6dc8f), Color(hex: 0xb9852a), Color(hex: 0xfff1c2), Color(hex: 0x8a5e10), Color(hex: 0xd9a93a)]
+        case "vine": [Color(hex: 0x5f9a52), Color(hex: 0x2f5a2c), Color(hex: 0x5f9a52)]
+        case "frost": [Color(hex: 0xdcf4ff).opacity(0.95), Color(hex: 0x8cc8eb).opacity(0.5), Color(hex: 0xdcf4ff).opacity(0.85)]
+        case "circuit": [Color(hex: 0x2fd27a).opacity(0.7), Color(hex: 0x2fd27a).opacity(0.45)]
+        case "neon": [Color(hex: 0xff58a6), Color(hex: 0x7df9ff), Color(hex: 0xff58a6)]
+        case "pixel", "blueprint": [Color(hex: 0xf7f7f7), Color(hex: 0xf7f7f7)]
+        default: [.clear]
+        }
+    }
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .clipShape(shape)
             .overlay {
-                switch slug ?? "none" {
-                case "baguette":
-                    shape.strokeBorder(LinearGradient(colors: [Color(hex: 0xc9a66b), Color(hex: 0x7a5a2b), Color(hex: 0xe8cf98)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 7)
-                        .overlay(shape.inset(by: 8).strokeBorder(Color(hex: 0xe8cf98).opacity(0.6), lineWidth: 1))
-                case "vine":
-                    shape.strokeBorder(LinearGradient(colors: [Color(hex: 0x5fd97a), Color(hex: 0x1f7a3f)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 3, dash: [14, 5]))
-                        .overlay(alignment: .topLeading) { corner("leaf.fill", Color(hex: 0x5fd97a)) }
-                        .overlay(alignment: .bottomTrailing) { corner("leaf.fill", Color(hex: 0x5fd97a)).rotationEffect(.degrees(180)) }
-                case "frost", "winter":
-                    shape.strokeBorder(LinearGradient(colors: [.white, Color(hex: 0x9fd4ff), .white], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 3)
-                        .shadow(color: Color(hex: 0x9fd4ff).opacity(0.7), radius: 8)
-                        .overlay(alignment: .topTrailing) { corner("snowflake", .white) }
-                        .overlay(alignment: .bottomLeading) { corner("snowflake", Color(hex: 0x9fd4ff)) }
-                case "circuit":
-                    shape.strokeBorder(Color(hex: 0x33ccb8), style: StrokeStyle(lineWidth: 2, dash: [18, 4, 2, 4]))
-                        .shadow(color: Color(hex: 0x33ccb8).opacity(0.6), radius: 4)
-                case "pixel":
-                    shape.strokeBorder(Color(hex: 0xff58a6), style: StrokeStyle(lineWidth: 5, dash: [5, 5]))
-                case "neon":
-                    shape.strokeBorder(LinearGradient(colors: [Color(hex: 0xff58a6), Color(hex: 0x7df9ff)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 3)
-                        .shadow(color: Color(hex: 0xff58a6), radius: 10)
-                case "blueprint":
-                    shape.strokeBorder(Color.white.opacity(0.85), style: StrokeStyle(lineWidth: 1.5, dash: [6, 3]))
-                        .background(GridPattern(step: 14, color: Color.white.opacity(0.07)).clipShape(shape))
-                case "gold":
-                    shape.strokeBorder(AngularGradient(colors: Looks.goldStops, center: .center), lineWidth: 4)
-                        .shadow(color: Color(hex: 0xffd24b).opacity(0.45), radius: 8)
-                default:
-                    EmptyView()
+                if let art {
+                    ZStack {
+                        shape.strokeBorder(LinearGradient(colors: border, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: art == "pixel" || art == "blueprint" ? 1.5 : 2.5)
+                            .shadow(color: art == "neon" ? Color(hex: 0xff58a6).opacity(0.8) : art == "frost" ? Color(hex: 0x8cc8eb).opacity(0.5) : .clear, radius: 6)
+                        if let image = GramAssets.cosmetic("cardframe_\(art)_corner") {
+                            cornerArt(image, x: 1, y: 1, alignment: .topLeading)
+                            cornerArt(image, x: -1, y: 1, alignment: .topTrailing)
+                            cornerArt(image, x: 1, y: -1, alignment: .bottomLeading)
+                            cornerArt(image, x: -1, y: -1, alignment: .bottomTrailing)
+                        }
+                        if let crest = GramAssets.cosmetic("cardframe_\(art)_crest") {
+                            Image(uiImage: crest).resizable().scaledToFit().frame(width: corner * 1.7)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                .offset(y: -corner * 0.34)
+                        }
+                    }
+                    .allowsHitTesting(false)
                 }
             }
+            .padding(.top, art != nil && GramAssets.cosmetic("cardframe_\(art ?? "")_crest") != nil ? corner * 0.34 : 0)
     }
 
-    private func corner(_ symbol: String, _ color: Color) -> some View {
-        Image(systemName: symbol).font(.system(size: 18, weight: .bold)).foregroundStyle(color).padding(6)
+    private func cornerArt(_ image: UIImage, x: CGFloat, y: CGFloat, alignment: Alignment) -> some View {
+        Image(uiImage: image).resizable().scaledToFit()
+            .frame(width: corner, height: corner)
+            .scaleEffect(x: x, y: y)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
     }
 }
 

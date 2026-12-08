@@ -105,7 +105,7 @@ struct SettingsView: View {
     }
 
     private func groupTitle(_ text: String) -> some View {
-        Text(text.uppercased()).font(.system(size: 13)).foregroundStyle(Theme.muted)
+        Text(text.uppercased()).font(.gram(13)).foregroundStyle(Theme.muted)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 32).padding(.top, 22).padding(.bottom, 8)
     }
 
@@ -118,14 +118,14 @@ struct SettingsView: View {
     @ViewBuilder
     private func row(_ title: String, _ subtitle: String, _ icon: String, _ value: String?, destination: Bool = false, route: SettingsRoute? = nil) -> some View {
         let content = HStack(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 17)).frame(width: 38, height: 38).background(Theme.tile, in: Circle())
+            Image(systemName: icon).font(.gram(17)).frame(width: 38, height: 38).background(Theme.tile, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 16))
-                if !subtitle.isEmpty { Text(subtitle).font(.system(size: 13.5)).foregroundStyle(Theme.muted).lineLimit(1) }
+                Text(title).font(.gram(16))
+                if !subtitle.isEmpty { Text(subtitle).font(.gram(13.5)).foregroundStyle(Theme.muted).lineLimit(1) }
             }
             Spacer()
             if let value { Text(value).foregroundStyle(Theme.muted) }
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.32))
+            Image(systemName: "chevron.right").font(.gram(13, .semibold)).foregroundStyle(.white.opacity(0.32))
         }
         .padding(.horizontal, 14).frame(minHeight: 60)
         .contentShape(Rectangle())
@@ -154,7 +154,7 @@ struct GiftTile: View {
             }
             GiftArt(gift: gift, size: 56).frame(maxWidth: .infinity, maxHeight: .infinity)
             if gift.isUpgraded, let serial = gift.serialNumber {
-                Text("#\(serial)").font(.system(size: 9.5, weight: .bold)).foregroundStyle(.black)
+                Text("#\(serial)").font(.gram(9.5, .bold)).foregroundStyle(.black)
                     .frame(width: 92).padding(.vertical, 2).background(.white.opacity(0.92))
                     .rotationEffect(.degrees(45)).offset(x: 24, y: 14)
             }

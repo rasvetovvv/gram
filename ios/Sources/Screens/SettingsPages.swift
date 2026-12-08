@@ -249,7 +249,7 @@ struct DevicesView: View {
                 ForEach(sessions) { item in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
-                            Text(device(item.userAgent)).font(.system(size: 16, weight: .semibold))
+                            Text(device(item.userAgent)).font(.gram(16, .semibold))
                             if item.current == true { Text("это устройство").font(.caption).foregroundStyle(Theme.accent) }
                         }
                         Text("Вход \(DateText.short(item.createdAt))").font(.footnote).foregroundStyle(Theme.muted)

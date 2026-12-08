@@ -28,6 +28,7 @@ struct ProfileUpdate: Encodable {
     var cardFrame: String? = nil
     var cardPattern: String? = nil
     var namePlate: String? = nil
+    var nameMarks: [String]? = nil
 }
 
 struct StatusUpdate: Encodable {
@@ -85,7 +86,7 @@ struct ProfileEditView: View {
                         .frame(height: 120).frame(maxWidth: .infinity).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         PhotosPicker(selection: $coverItem, matching: .images) {
-                            Label("Обложка", systemImage: "photo").font(.system(size: 13, weight: .semibold))
+                            Label("Обложка", systemImage: "photo").font(.gram(13, .semibold))
                                 .padding(.horizontal, 12).frame(height: 32).glassCapsule(interactive: true)
                         }
                         .buttonStyle(.plain)
@@ -94,7 +95,7 @@ struct ProfileEditView: View {
                     PhotosPicker(selection: $avatarItem, matching: .images) {
                         ZStack(alignment: .bottomTrailing) {
                             AvatarView(url: session.me?.avatarUrl, name: session.me?.name ?? "G", size: 92)
-                            Image(systemName: "camera.fill").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                            Image(systemName: "camera.fill").font(.gram(14, .bold)).foregroundStyle(.white)
                                 .frame(width: 32, height: 32).background(Theme.accent, in: Circle())
                         }
                     }
@@ -269,7 +270,7 @@ struct AppearanceView: View {
                 preview
                 if !premium {
                     Label("Цвет, шрифт и эффект имени — с GRAM Premium. Выбранное раньше продолжает работать.", systemImage: "star.circle.fill")
-                        .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        .font(.gram(13)).foregroundStyle(Theme.muted)
                         .padding(12).background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 section("Цвет профиля") {
@@ -279,7 +280,7 @@ struct AppearanceView: View {
                             Circle().fill(LinearGradient(colors: [theme.from, theme.to], startPoint: .topLeading, endPoint: .bottomTrailing))
                                 .frame(width: 40, height: 40)
                                 .overlay(Circle().stroke(.white, lineWidth: (look.profileColor ?? "default") == theme.slug ? 3 : 0).padding(-4))
-                                .overlay { if locked { Image(systemName: "lock.fill").font(.system(size: 13)).foregroundStyle(.black.opacity(0.6)) } }
+                                .overlay { if locked { Image(systemName: "lock.fill").font(.gram(13)).foregroundStyle(.black.opacity(0.6)) } }
                                 .padding(4)
                         }
                         .buttonStyle(.plain).disabled(locked)
@@ -294,7 +295,7 @@ struct AppearanceView: View {
                         } content: {
                             VStack(spacing: 2) {
                                 Text("Имя").font(Looks.nameFont(option.slug, size: 18, weight: .bold))
-                                Text(option.label).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                                Text(option.label).font(.gram(11)).foregroundStyle(Theme.muted)
                             }
                         }
                     }
@@ -307,11 +308,12 @@ struct AppearanceView: View {
                         } content: {
                             VStack(spacing: 2) {
                                 StyledName(text: "Имя", color: look.profileColor, font: look.nameFont, effect: option.slug, size: 17, weight: .bold)
-                                Text(option.label).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                                Text(option.label).font(.gram(11)).foregroundStyle(Theme.muted)
                             }
                         }
                     }
                 }
+                marksPicker
                 textChips("Табличка имени", Looks.plates, selection: $look.namePlate, fallback: "none")
                 section("Кольцо аватара") {
                     ForEach(Looks.rings) { option in
@@ -320,7 +322,7 @@ struct AppearanceView: View {
                         } content: {
                             VStack(spacing: 4) {
                                 RingedAvatar(url: me?.avatarUrl, name: me?.name ?? "G", size: 40, ring: option.slug, color: look.profileColor)
-                                Text(option.label).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                                Text(option.label).font(.gram(11)).foregroundStyle(Theme.muted)
                             }
                         }
                     }
@@ -332,7 +334,7 @@ struct AppearanceView: View {
                         } content: {
                             VStack(spacing: 4) {
                                 Theme.tile.frame(width: 64, height: 44).modifier(CardFrame(slug: option.slug, radius: 10))
-                                Text(option.label).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                                Text(option.label).font(.gram(11)).foregroundStyle(Theme.muted)
                             }
                         }
                     }
@@ -345,7 +347,7 @@ struct AppearanceView: View {
                             VStack(spacing: 4) {
                                 ZStack { Theme.tile; CardPattern(slug: option.slug) }
                                     .frame(width: 64, height: 44).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                Text(option.label).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                                Text(option.label).font(.gram(11)).foregroundStyle(Theme.muted)
                             }
                         }
                     }
@@ -408,6 +410,7 @@ struct AppearanceView: View {
                     .padding(.top, -44)
                 HStack(spacing: 6) {
                     StyledName(text: me?.name ?? "Имя", color: look.profileColor, font: look.nameFont, effect: look.nameEffect, size: 24, weight: .heavy)
+                    NameMarks(marks: look.nameMarks, size: 20)
                     if let level = me?.ratingLevel, level > 0 { LevelShield(level: level, color: look.levelColor) }
                 }
                 .padding(.horizontal, look.namePlate == "plate" ? 12 : 0).padding(.vertical, look.namePlate == "plate" ? 4 : 0)
@@ -417,7 +420,7 @@ struct AppearanceView: View {
                         Capsule().fill(LinearGradient(colors: [theme.from, theme.to], startPoint: .leading, endPoint: .trailing)).frame(height: 3).offset(y: 5)
                     }
                 }
-                Text("в сети").font(.system(size: 13)).foregroundStyle(theme.isDefault ? Theme.online : accent)
+                Text("в сети").font(.gram(13)).foregroundStyle(theme.isDefault ? Theme.online : accent)
             }
             .padding(.bottom, 16)
         }
@@ -427,9 +430,39 @@ struct AppearanceView: View {
         .animation(.snappy, value: look.cardFrame)
     }
 
+    /// The website's «Значки у имени»: up to seven, in the order they were picked.
+    private var marksPicker: some View {
+        let chosen = look.nameMarks ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("ЗНАЧКИ У ИМЕНИ").font(.gram(12, .semibold)).foregroundStyle(Theme.muted)
+                Spacer()
+                Text("\(chosen.count) / \(NameMarkCatalog.limit)").font(.gram(12, .semibold)).foregroundStyle(Theme.muted)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
+                ForEach(NameMarkCatalog.all, id: \.slug) { mark in
+                    let on = chosen.contains(mark.slug)
+                    Button {
+                        var next = chosen
+                        if on { next.removeAll { $0 == mark.slug } } else if next.count < NameMarkCatalog.limit { next.append(mark.slug) }
+                        look.nameMarks = next
+                    } label: {
+                        Image("mark_\(mark.slug)").resizable().scaledToFit().frame(width: 28, height: 28)
+                            .padding(6)
+                            .background(on ? Theme.accent.opacity(0.22) : Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(on ? Theme.accent : .clear, lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(mark.label)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+    }
+
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased()).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+            Text(title.uppercased()).font(.gram(12, .semibold)).foregroundStyle(Theme.muted)
             ScrollView(.horizontal) {
                 HStack(spacing: 8) { content() }.padding(.vertical, 4).padding(.horizontal, 2)
             }
@@ -445,7 +478,7 @@ struct AppearanceView: View {
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(selected ? Theme.accent : .clear, lineWidth: 2))
                 .overlay(alignment: .topTrailing) {
-                    if locked { Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(Theme.muted).padding(5) }
+                    if locked { Image(systemName: "lock.fill").font(.gram(10)).foregroundStyle(Theme.muted).padding(5) }
                 }
                 .opacity(locked ? 0.55 : 1)
         }
@@ -458,7 +491,7 @@ struct AppearanceView: View {
             ForEach(options) { option in
                 let selected = (selection.wrappedValue ?? fallback) == option.slug
                 Button { selection.wrappedValue = option.slug } label: {
-                    Text(option.label).font(.system(size: 14, weight: .semibold))
+                    Text(option.label).font(.gram(14, .semibold))
                         .padding(.horizontal, 14).frame(height: 36)
                         .foregroundStyle(selected ? Color.black : Color.white)
                         .background(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.surface), in: Capsule())
@@ -483,7 +516,7 @@ struct AppearanceView: View {
             profileEffect: me?.profileEffect ?? "none", profileTrail: me?.profileTrail ?? "none", profileLayout: me?.profileLayout ?? "classic",
             profileIcons: me?.profileIcons ?? "color", profileTint: me?.profileTint ?? "none", levelColor: me?.levelColor ?? "violet",
             avatarRing: me?.avatarRing ?? "none", cardFrame: me?.cardFrame ?? "none", cardPattern: me?.cardPattern ?? "none",
-            namePlate: me?.namePlate ?? "none"
+            namePlate: me?.namePlate ?? "none", nameMarks: me?.nameMarks ?? []
         )
         loaded = true
     }
@@ -508,6 +541,7 @@ struct AppearanceView: View {
         if look.cardFrame != (me?.cardFrame ?? "none") { change.cardFrame = look.cardFrame }
         if look.cardPattern != (me?.cardPattern ?? "none") { change.cardPattern = look.cardPattern }
         if look.namePlate != (me?.namePlate ?? "none") { change.namePlate = look.namePlate }
+        if (look.nameMarks ?? []) != (me?.nameMarks ?? []) { change.nameMarks = look.nameMarks ?? [] }
         do {
             session.me = try await API.shared.patch("/api/users/me", change, as: User.self)
             dismiss()

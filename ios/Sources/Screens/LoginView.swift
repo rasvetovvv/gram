@@ -13,7 +13,7 @@ struct LoginView: View {
     var body: some View {
         VStack(spacing: 18) {
             Spacer()
-            Text("GRAM").font(.system(size: 40, weight: .heavy))
+            Text("GRAM").font(.gram(40, .heavy))
             if session.pendingChallenge == nil {
                 Text("Войдите в свой аккаунт").foregroundStyle(Theme.muted)
                 field("Почта или ник", text: $identifier).textContentType(.username).textInputAutocapitalization(.never)

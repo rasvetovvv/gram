@@ -61,11 +61,11 @@ struct ChatsView: View {
             if !archived && archivedCount > 0 && query.isEmpty && filter == .all {
                 NavigationLink(value: ChatsRoute.archive) {
                     HStack(spacing: 12) {
-                        Image(systemName: "archivebox.fill").font(.system(size: 22)).foregroundStyle(.white)
+                        Image(systemName: "archivebox.fill").font(.gram(22)).foregroundStyle(.white)
                             .frame(width: 54, height: 54).background(Theme.tile, in: Circle())
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Архив").font(.system(size: 16, weight: .semibold))
-                            Text("\(archivedCount) чат(ов)").font(.system(size: 15)).foregroundStyle(Theme.muted)
+                            Text("Архив").font(.gram(16, .semibold))
+                            Text("\(archivedCount) чат(ов)").font(.gram(15)).foregroundStyle(Theme.muted)
                         }
                     }
                 }
@@ -119,7 +119,7 @@ struct ChatsView: View {
             HStack(spacing: 6) {
                 ForEach(ChatFilter.allCases) { item in
                     Button { withAnimation(.snappy) { filter = item } } label: {
-                        Text(item.title).font(.system(size: 14, weight: .semibold))
+                        Text(item.title).font(.gram(14, .semibold))
                             .padding(.horizontal, 14).frame(height: 32)
                             .foregroundStyle(filter == item ? .white : Theme.muted)
                             .background(filter == item ? Theme.accent : Theme.surface, in: Capsule())
@@ -224,25 +224,28 @@ struct ChatRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
                     if chat.kind == "secret" || chat.isSecret == true {
-                        Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(Theme.online)
+                        Image(systemName: "lock.fill").font(.gram(12)).foregroundStyle(Theme.online)
                     }
-                    Text(chat.displayTitle).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                    if chat.other?.verified == true && chat.isGroup != true { VerifiedMark() }
-                    if chat.muted == true { Image(systemName: "speaker.slash.fill").font(.system(size: 11)).foregroundStyle(Theme.muted) }
+                    if chat.isGroup != true, let other = chat.other {
+                        NameLine(user: { var copy = other; copy.displayName = chat.displayTitle; return copy }(), size: 16)
+                    } else {
+                        Text(chat.displayTitle).font(.gram(16, .semibold)).lineLimit(1)
+                    }
+                    if chat.muted == true { Image(systemName: "speaker.slash.fill").font(.gram(11)).foregroundStyle(Theme.muted) }
                     Spacer()
-                    Text(DateText.short(chat.updatedAt)).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                    Text(DateText.short(chat.updatedAt)).font(.gram(14)).foregroundStyle(Theme.muted)
                 }
                 HStack(alignment: .top) {
-                    Text(chat.lastMessage ?? "").font(.system(size: 15)).foregroundStyle(Theme.muted).lineLimit(2)
+                    Text(chat.lastMessage ?? "").font(.gram(15)).foregroundStyle(Theme.muted).lineLimit(2)
                     Spacer()
                     if let unread = chat.unreadCount, unread > 0 {
-                        Text("\(unread)").font(.system(size: 13, weight: .semibold))
+                        Text("\(unread)").font(.gram(13, .semibold))
                             .padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22)
                             .background(chat.muted == true ? Color.white.opacity(0.22) : Theme.accent, in: Capsule())
                     } else if chat.markedUnread == true {
                         Circle().fill(Theme.accent).frame(width: 12, height: 12).padding(.top, 4)
                     } else if chat.pinned == true {
-                        Image(systemName: "pin.fill").font(.system(size: 13)).foregroundStyle(Theme.muted).rotationEffect(.degrees(45))
+                        Image(systemName: "pin.fill").font(.gram(13)).foregroundStyle(Theme.muted).rotationEffect(.degrees(45))
                     }
                 }
             }
@@ -269,9 +272,9 @@ struct NewChatView: View {
                 if query.isEmpty {
                     Button { Task { await start("/api/chats/saved") } } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "bookmark.fill").font(.system(size: 20)).foregroundStyle(.white)
+                            Image(systemName: "bookmark.fill").font(.gram(20)).foregroundStyle(.white)
                                 .frame(width: 46, height: 46).background(Theme.accent, in: Circle())
-                            Text("Избранное").font(.system(size: 16, weight: .semibold))
+                            Text("Избранное").font(.gram(16, .semibold))
                         }
                     }
                     .listRowBackground(Theme.canvas)
@@ -375,7 +378,7 @@ struct ChatView: View {
             NameLine(user: chat.other.map { user in var copy = user; copy.displayName = chat.displayTitle; return copy },
                      size: 15, weight: .semibold)
             Text(subtitle)
-                .font(.system(size: 12)).foregroundStyle(chat.other?.isOnline == true && chat.isGroup != true ? Theme.online : Theme.muted)
+                .font(.gram(12)).foregroundStyle(chat.other?.isOnline == true && chat.isGroup != true ? Theme.online : Theme.muted)
         }
         .padding(.horizontal, 14).padding(.vertical, 5)
         .glassCapsule()
@@ -430,11 +433,11 @@ struct ChatView: View {
                 HStack(spacing: 10) {
                     Rectangle().fill(Theme.accent).frame(width: 3)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(replyTo.sender?.name ?? "Ответ").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent)
-                        Text(replyTo.content ?? "Вложение").font(.system(size: 13)).lineLimit(1).foregroundStyle(Theme.muted)
+                        Text(replyTo.sender?.name ?? "Ответ").font(.gram(13, .semibold)).foregroundStyle(Theme.accent)
+                        Text(replyTo.content ?? "Вложение").font(.gram(13)).lineLimit(1).foregroundStyle(Theme.muted)
                     }
                     Spacer()
-                    Button { self.replyTo = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)) }
+                    Button { self.replyTo = nil } label: { Image(systemName: "xmark").font(.gram(13, .bold)) }
                         .buttonStyle(.plain).accessibilityLabel("Отменить ответ")
                 }
                 .frame(height: 40)
@@ -444,7 +447,7 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 PhotosPicker(selection: $photo, matching: .images) {
                     Image(systemName: "paperclip")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.gram(17, .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .glassCircle()
@@ -460,7 +463,7 @@ struct ChatView: View {
                 Button { Task { await send() } } label: {
                     Group {
                         if sending { ProgressView().tint(.white) }
-                        else { Image(systemName: empty ? "mic" : "arrow.up").font(.system(size: 18, weight: .bold)) }
+                        else { Image(systemName: empty ? "mic" : "arrow.up").font(.gram(18, .bold)) }
                     }
                     .frame(width: 44, height: 44)
                     .background(empty ? Color.clear : Theme.accent, in: Circle())
@@ -560,13 +563,13 @@ struct MessageView: View {
                     GiftCard(gift: gift, fromName: message.sender?.name ?? peerName, mine: mine, time: DateText.time(message.createdAt))
                     if message.giftClaimable == true {
                         Button(action: claim) {
-                            Text("Забрать подарок").font(.system(size: 15, weight: .semibold))
+                            Text("Забрать подарок").font(.gram(15, .semibold))
                                 .padding(.horizontal, 20).frame(height: 40)
                                 .background(Theme.accent, in: Capsule())
                         }
                         .buttonStyle(.plain)
                     } else if let winner = message.giftClaimedBy {
-                        Text("Забрал(а) \(winner.name)").font(.system(size: 13, weight: .semibold))
+                        Text("Забрал(а) \(winner.name)").font(.gram(13, .semibold))
                             .padding(.horizontal, 10).padding(.vertical, 4).glassCapsule()
                     }
                     reactionsRow(mine: mine)
@@ -575,7 +578,7 @@ struct MessageView: View {
                 .padding(.vertical, 6)
             } else if message.service == true {
                 Text(message.content ?? "")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.gram(13, .semibold))
                     .padding(.horizontal, 10).padding(.vertical, 4)
                     .glassCapsule()
                     .frame(maxWidth: .infinity)
@@ -595,18 +598,18 @@ struct MessageView: View {
     private func bubble(mine: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if isGroup && !mine, let sender = message.sender {
-                Text(sender.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.palette(for: sender.name).1)
+                Text(sender.name).font(.gram(13, .semibold)).foregroundStyle(Theme.palette(for: sender.name).1)
             }
             if let from = message.forwardedFrom {
-                Text("Переслано от \(from.name)").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
+                Text("Переслано от \(from.name)").font(.gram(12, .semibold)).foregroundStyle(.white.opacity(0.75))
             }
             if let quote = message.replyTo {
                 HStack(spacing: 6) {
                     Rectangle().fill(mine ? Color.white : Theme.accent).frame(width: 2.5)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(quote.senderName ?? "").font(.system(size: 13, weight: .semibold))
+                        Text(quote.senderName ?? "").font(.gram(13, .semibold))
                             .foregroundStyle(mine ? Color.white : Theme.accent)
-                        Text(quote.content ?? "").font(.system(size: 13)).lineLimit(1).foregroundStyle(.white.opacity(0.75))
+                        Text(quote.content ?? "").font(.gram(13)).lineLimit(1).foregroundStyle(.white.opacity(0.75))
                     }
                 }
                 .padding(.vertical, 3).padding(.trailing, 8)
@@ -620,26 +623,26 @@ struct MessageView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             } else if message.mediaUrl != nil {
                 Label(mediaLabel, systemImage: message.mediaKind == "voice" ? "waveform" : "play.rectangle.fill")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.gram(15, .semibold))
             }
             if let name = message.fileName {
-                Label(name, systemImage: "doc.fill").font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                Label(name, systemImage: "doc.fill").font(.gram(15, .semibold)).lineLimit(1)
             }
             if let dice = message.diceValue {
-                Image(systemName: "die.face.\(min(max(dice, 1), 6)).fill").font(.system(size: 44))
+                Image(systemName: "die.face.\(min(max(dice, 1), 6)).fill").font(.gram(44))
             }
             HStack(alignment: .lastTextBaseline, spacing: 6) {
-                if let text = message.content, !text.isEmpty { Text(text).font(.system(size: 16)) }
+                if let text = message.content, !text.isEmpty { Text(text).font(.gram(16)) }
                 Spacer(minLength: 0)
                 HStack(spacing: 2) {
                     if message.editedAt != nil { Text("ред.") }
                     Text(DateText.time(message.createdAt))
                     if mine {
                         Image(systemName: message.read == true ? "checkmark.circle.fill" : "checkmark")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.gram(10, .bold))
                     }
                 }
-                .font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
+                .font(.gram(11)).foregroundStyle(.white.opacity(0.6))
                 .fixedSize()
             }
         }
@@ -663,7 +666,7 @@ struct MessageView: View {
             HStack(spacing: 4) {
                 ForEach(reactions, id: \.emoji) { reaction in
                     Button { react(reaction.emoji) } label: {
-                        Text("\(reaction.emoji) \(reaction.count)").font(.system(size: 13, weight: .semibold))
+                        Text("\(reaction.emoji) \(reaction.count)").font(.gram(13, .semibold))
                             .padding(.horizontal, 8).frame(height: 26)
                             .background(reaction.mine == true ? Theme.accent : Color.white.opacity(0.14), in: Capsule())
                     }

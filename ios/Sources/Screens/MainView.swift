@@ -92,7 +92,7 @@ struct MainView: View {
         let count = item == .chats ? session.unreadChats : item == .alerts ? session.unreadAlerts : 0
         if count > 0 {
             Text(count > 99 ? "99+" : "\(count)")
-                .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                .font(.gram(10, .bold)).foregroundStyle(.white)
                 .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
                 .background(Theme.unread, in: Capsule())
                 .offset(x: 10, y: -4)
@@ -120,11 +120,11 @@ struct MainView: View {
                                 .overlay(Circle().stroke(section == item ? Theme.accent : .clear, lineWidth: 2))
                         } else {
                             Image(systemName: section == item ? item.icon + ".fill" : item.icon)
-                                .font(.system(size: 20, weight: .medium))
+                                .font(.gram(20, .medium))
                                 .frame(height: 26)
                                 .overlay(alignment: .topTrailing) { badge(for: item) }
                         }
-                        Text(item.title).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(item.title).font(.gram(10, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(section == item ? Theme.accent : Theme.muted)
                     .frame(maxWidth: .infinity).frame(height: 54)

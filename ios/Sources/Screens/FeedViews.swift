@@ -128,7 +128,7 @@ struct PostView: View {
                         AvatarView(url: post.author?.avatarUrl, name: post.author?.name ?? "?", size: 38)
                         VStack(alignment: .leading, spacing: 1) {
                             NameLine(user: post.author, size: 15, weight: .semibold)
-                            Text("@\(post.author?.username ?? "") · \(DateText.short(post.createdAt))").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                            Text("@\(post.author?.username ?? "") · \(DateText.short(post.createdAt))").font(.gram(13)).foregroundStyle(Theme.muted)
                         }
                     }
                 }
@@ -144,7 +144,7 @@ struct PostView: View {
                         Button(role: .destructive) { confirmDelete = true } label: { Label("Удалить", systemImage: "trash") }
                     }
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.muted)
+                    Image(systemName: "ellipsis").font(.gram(17, .semibold)).foregroundStyle(Theme.muted)
                         .frame(width: 36, height: 36).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Ещё")
@@ -177,7 +177,7 @@ struct PostView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(alignment: .topTrailing) {
                     if (post.imageUrls?.count ?? 0) > 1 {
-                        Text("1/\(post.imageUrls?.count ?? 1)").font(.system(size: 12, weight: .semibold))
+                        Text("1/\(post.imageUrls?.count ?? 1)").font(.gram(12, .semibold))
                             .padding(.horizontal, 8).padding(.vertical, 3).glassCapsule().padding(10)
                     }
                 }
@@ -223,7 +223,7 @@ struct PostView: View {
             }
             Spacer()
             if let views = post.viewsCount, views > 0 {
-                Label("\(views)", systemImage: "eye").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Label("\(views)", systemImage: "eye").font(.gram(13)).foregroundStyle(Theme.muted)
             }
             Button {
                 Task {
@@ -231,7 +231,7 @@ struct PostView: View {
                 }
             } label: {
                 Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.gram(15, .semibold))
                     .foregroundStyle(isSaved ? Theme.accent : .white)
                     .frame(width: 38, height: 38)
                     .glassCircle()
@@ -243,7 +243,7 @@ struct PostView: View {
 
     private func chip(_ text: String, _ icon: String, tint: Color) -> some View {
         Label(text, systemImage: icon)
-            .font(.system(size: 14, weight: .semibold))
+            .font(.gram(14, .semibold))
             .foregroundStyle(tint)
             .labelStyle(.titleAndIcon)
             .padding(.horizontal, 12).frame(height: 36)
@@ -258,7 +258,7 @@ struct RichText: View {
 
     var body: some View {
         Text(attributed)
-            .font(.system(size: size))
+            .font(.gram(size))
             .tint(Theme.accent)
     }
 
@@ -297,7 +297,7 @@ struct PostDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 PostView(post: post, linked: false)
-                Text("Комментарии").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.muted)
+                Text("Комментарии").font(.gram(15, .semibold)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
                 if comments.isEmpty {
                     Text("Будьте первым, кто ответит.").foregroundStyle(Theme.muted).padding(16)
@@ -333,9 +333,9 @@ struct PostDetailView: View {
             }
             if let replyTo {
                 HStack {
-                    Text("Ответ \(replyTo.author?.name ?? "")").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent)
+                    Text("Ответ \(replyTo.author?.name ?? "")").font(.gram(13, .semibold)).foregroundStyle(Theme.accent)
                     Spacer()
-                    Button { self.replyTo = nil } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)) }.buttonStyle(.plain)
+                    Button { self.replyTo = nil } label: { Image(systemName: "xmark").font(.gram(12, .bold)) }.buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
             }
@@ -347,7 +347,7 @@ struct PostDetailView: View {
                     .glass(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 Button { Task { await send() } } label: {
-                    Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold))
+                    Image(systemName: "arrow.up").font(.gram(18, .bold))
                         .frame(width: 44, height: 44)
                         .background(empty ? Color.clear : Theme.accent, in: Circle())
                         .glassCircle()
@@ -397,7 +397,7 @@ struct CommentRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     NameLine(user: comment.author, size: 14, weight: .semibold)
-                    Text(DateText.short(comment.createdAt)).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    Text(DateText.short(comment.createdAt)).font(.gram(12)).foregroundStyle(Theme.muted)
                 }
                 RichText(text: comment.content, size: 15)
             }
@@ -413,10 +413,10 @@ struct CommentRow: View {
                     Image(systemName: comment.likedByMe == true ? "heart.fill" : "heart")
                         .foregroundStyle(comment.likedByMe == true ? Theme.unread : Theme.muted)
                     if let likes = comment.likesCount, likes > 0 {
-                        Text("\(likes)").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                        Text("\(likes)").font(.gram(11)).foregroundStyle(Theme.muted)
                     }
                 }
-                .font(.system(size: 14))
+                .font(.gram(14))
                 .frame(width: 32)
             }
             .buttonStyle(.plain)
@@ -444,7 +444,7 @@ struct ComposeView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     TextField("Что нового?", text: $text, axis: .vertical)
                         .lineLimit(4...14)
-                        .font(.system(size: 17))
+                        .font(.gram(17))
                         .padding(14)
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     if !previews.isEmpty {
@@ -459,7 +459,7 @@ struct ComposeView: View {
                     }
                     PhotosPicker(selection: $items, maxSelectionCount: 4, matching: .images) {
                         Label(previews.isEmpty ? "Добавить фото" : "Изменить фото", systemImage: "photo.on.rectangle")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.gram(15, .semibold))
                             .padding(.horizontal, 16).frame(height: 40)
                             .glassCapsule(interactive: true)
                     }
@@ -573,7 +573,7 @@ struct ExploreView: View {
 
     private func trendRow(_ trend: Trend) -> some View {
         HStack {
-            Text("#\(trend.tag)").font(.system(size: 16, weight: .semibold))
+            Text("#\(trend.tag)").font(.gram(16, .semibold))
             Spacer()
             Text("\(trend.postsCount ?? 0) публ.").foregroundStyle(Theme.muted)
         }
@@ -590,7 +590,7 @@ struct PersonRow: View {
             AvatarView(url: user.avatarUrl, name: user.name, size: 46, online: user.isOnline == true)
             VStack(alignment: .leading, spacing: 2) {
                 NameLine(user: user)
-                Text(subtitle ?? "@\(user.username)").font(.system(size: 14))
+                Text(subtitle ?? "@\(user.username)").font(.gram(14))
                     .foregroundStyle(user.isOnline == true && subtitle == nil ? Theme.accent : Theme.muted)
             }
         }
@@ -619,11 +619,11 @@ struct NotificationsView: View {
                         .buttonStyle(.plain)
                         .frame(width: 44)
                     } else {
-                        Image(systemName: icon(item.kind)).font(.system(size: 20)).frame(width: 44, height: 44).background(Theme.surface, in: Circle())
+                        Image(systemName: icon(item.kind)).font(.gram(20)).frame(width: 44, height: 44).background(Theme.surface, in: Circle())
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(item.text ?? item.message ?? "").font(.system(size: 15))
-                        Text(DateText.short(item.createdAt)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Text(item.text ?? item.message ?? "").font(.gram(15))
+                        Text(DateText.short(item.createdAt)).font(.gram(13)).foregroundStyle(Theme.muted)
                     }
                 }
                 .listRowBackground(item.isRead == false ? Theme.accent.opacity(0.08) : Theme.canvas)

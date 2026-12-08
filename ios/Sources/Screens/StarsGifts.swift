@@ -95,12 +95,12 @@ struct StoriesBar: View {
                     VStack(spacing: 4) {
                         ZStack(alignment: .bottomTrailing) {
                             AvatarView(url: session.me?.avatarUrl, name: session.me?.name ?? "G", size: 62)
-                            Image(systemName: "plus").font(.system(size: 12, weight: .black)).foregroundStyle(.white)
+                            Image(systemName: "plus").font(.gram(12, .black)).foregroundStyle(.white)
                                 .frame(width: 22, height: 22).background(Theme.accent, in: Circle())
                                 .overlay(Circle().stroke(Theme.canvas, lineWidth: 2))
                         }
                         .padding(4)
-                        Text("Ваша история").font(.system(size: 11)).lineLimit(1)
+                        Text("Ваша история").font(.gram(11)).lineLimit(1)
                     }
                     .frame(width: 74)
                 }
@@ -111,7 +111,7 @@ struct StoriesBar: View {
                             AvatarView(url: entry.author.avatarUrl, name: entry.author.name, size: 62)
                                 .padding(4)
                                 .overlay(Circle().stroke(entry.hasUnseen == false ? AnyShapeStyle(Theme.tile) : AnyShapeStyle(AngularGradient(colors: [Color(hex: 0xa984ff), Theme.accent, Color(hex: 0x33ccb8), Color(hex: 0xa984ff)], center: .center)), lineWidth: 2.5))
-                            Text(entry.author.name).font(.system(size: 11)).lineLimit(1)
+                            Text(entry.author.name).font(.gram(11)).lineLimit(1)
                         }
                         .frame(width: 74)
                     }
@@ -186,14 +186,14 @@ struct StoryPlayer: View {
                         AvatarView(url: person.avatarUrl, name: person.name, size: 34)
                         VStack(alignment: .leading, spacing: 0) {
                             NameLine(user: person, size: 15)
-                            Text(DateText.short(story.createdAt)).font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
+                            Text(DateText.short(story.createdAt)).font(.gram(12)).foregroundStyle(.white.opacity(0.7))
                         }
                         Spacer()
                         GlassIconButton(systemName: "xmark", label: "Закрыть") { finish() }
                     }
                     Spacer()
                     if let title = story.title, !title.isEmpty {
-                        Text(title).font(.system(size: 17, weight: .semibold)).multilineTextAlignment(.center)
+                        Text(title).font(.gram(17, .semibold)).multilineTextAlignment(.center)
                             .padding(12).frame(maxWidth: .infinity)
                             .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
                     }
@@ -268,9 +268,9 @@ struct StoryComposerView: View {
                         if let preview {
                             Image(uiImage: preview).resizable().scaledToFill()
                         } else if isVideo {
-                            Label("Видео выбрано", systemImage: "video.fill").font(.system(size: 16, weight: .semibold))
+                            Label("Видео выбрано", systemImage: "video.fill").font(.gram(16, .semibold))
                         } else {
-                            Label("Выбрать фото или видео", systemImage: "photo.on.rectangle.angled").font(.system(size: 16, weight: .semibold))
+                            Label("Выбрать фото или видео", systemImage: "photo.on.rectangle.angled").font(.gram(16, .semibold))
                         }
                     }
                     .frame(height: 360)
@@ -332,9 +332,9 @@ struct StarsView: View {
     var body: some View {
         List {
             VStack(spacing: 6) {
-                Image(systemName: "star.fill").font(.system(size: 44))
+                Image(systemName: "star.fill").font(.gram(44))
                     .foregroundStyle(LinearGradient(colors: Looks.goldStops, startPoint: .top, endPoint: .bottom))
-                Text(balance.map { "\($0)" } ?? "—").font(.system(size: 40, weight: .heavy))
+                Text(balance.map { "\($0)" } ?? "—").font(.gram(40, .heavy))
                 Text("Баланс звёзд").foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 16)
@@ -349,12 +349,12 @@ struct StarsView: View {
                             .background((item.amount >= 0 ? Theme.online : Theme.unread).opacity(0.16), in: Circle())
                             .foregroundStyle(item.amount >= 0 ? Theme.online : Theme.unread)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(item.description ?? item.kind ?? "").font(.system(size: 15)).lineLimit(2)
+                            Text(item.description ?? item.kind ?? "").font(.gram(15)).lineLimit(2)
                             Text([item.counterparty.map { "@\($0.username)" }, DateText.short(item.createdAt)].compactMap { $0 }.joined(separator: " · "))
-                                .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                                .font(.gram(12)).foregroundStyle(Theme.muted)
                         }
                         Spacer()
-                        Text("\(item.amount > 0 ? "+" : "")\(item.amount) ★").font(.system(size: 15, weight: .bold))
+                        Text("\(item.amount > 0 ? "+" : "")\(item.amount) ★").font(.gram(15, .bold))
                             .foregroundStyle(item.amount >= 0 ? Theme.online : .white)
                     }
                     .listRowBackground(Theme.surface)
@@ -394,7 +394,7 @@ struct GiftShopView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let balance {
-                    Label("\(balance) ★ на балансе", systemImage: "star.fill").font(.system(size: 14, weight: .semibold))
+                    Label("\(balance) ★ на балансе", systemImage: "star.fill").font(.gram(14, .semibold))
                         .foregroundStyle(Color(hex: 0xffd24b))
                 }
                 ScrollView(.horizontal) {
@@ -411,9 +411,9 @@ struct GiftShopView: View {
                         Button { opened = model } label: {
                             VStack(spacing: 6) {
                                 GiftArt(gift: model.summary, size: 64).frame(height: 76)
-                                Text(model.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                                Text(model.name).font(.gram(12, .semibold)).lineLimit(1)
                                 Text(model.soldOut == true ? "Распродан" : "\(model.priceStars) ★")
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(.gram(12, .bold))
                                     .padding(.horizontal, 10).frame(height: 24)
                                     .background(model.soldOut == true ? AnyShapeStyle(Theme.tile) : AnyShapeStyle(Theme.accent), in: Capsule())
                             }
@@ -421,7 +421,7 @@ struct GiftShopView: View {
                             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .overlay(alignment: .topTrailing) {
                                 if model.limited == true, let left = model.remaining {
-                                    Text("\(left)").font(.system(size: 10, weight: .bold)).padding(.horizontal, 6).frame(height: 18)
+                                    Text("\(left)").font(.gram(10, .bold)).padding(.horizontal, 6).frame(height: 18)
                                         .background(Theme.unread, in: Capsule()).padding(6)
                                 }
                             }
@@ -456,7 +456,7 @@ struct GiftShopView: View {
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: 14, weight: .semibold)).padding(.horizontal, 14).frame(height: 32)
+            Text(title).font(.gram(14, .semibold)).padding(.horizontal, 14).frame(height: 32)
                 .foregroundStyle(selected ? Color.black : Color.white)
                 .background(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.surface), in: Capsule())
         }
@@ -484,12 +484,12 @@ struct GiftBuySheet: View {
                 Section {
                     VStack(spacing: 8) {
                         GiftArt(gift: model.summary, size: 120).frame(height: 130)
-                        Text(model.name).font(.system(size: 22, weight: .bold))
+                        Text(model.name).font(.gram(22, .bold))
                         if let text = model.description, !text.isEmpty {
-                            Text(text).font(.system(size: 14)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                            Text(text).font(.gram(14)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                         }
                         if model.limited == true, let size = model.editionSize {
-                            Text("Тираж \(size) · осталось \(model.remaining ?? 0)").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                            Text("Тираж \(size) · осталось \(model.remaining ?? 0)").font(.gram(13)).foregroundStyle(Theme.muted)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -517,7 +517,7 @@ struct GiftBuySheet: View {
                     Group {
                         if sending { ProgressView().tint(.white) } else { Text("Подарить за \(model.priceStars) ★") }
                     }
-                    .font(.system(size: 17, weight: .bold)).frame(maxWidth: .infinity).frame(height: 54)
+                    .font(.gram(17, .bold)).frame(maxWidth: .infinity).frame(height: 54)
                     .background(Theme.accent, in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -562,13 +562,13 @@ struct PremiumView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                Image(systemName: "star.fill").font(.system(size: 64))
+                Image(systemName: "star.fill").font(.gram(64))
                     .foregroundStyle(LinearGradient(colors: [Color(hex: 0xa984ff), Color(hex: 0x4aa8ff), Color(hex: 0xff58a6)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .padding(.top, 10)
-                Text("GRAM Premium").font(.system(size: 28, weight: .heavy))
+                Text("GRAM Premium").font(.gram(28, .heavy))
                 if let entitlement = plan?.entitlement, entitlement.active == true {
                     Text("Активен до \(DateText.day(entitlement.expiresAt))\(entitlement.giftedBy.map { " · подарок от @\($0.username)" } ?? "")")
-                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.online)
+                        .font(.gram(15, .semibold)).foregroundStyle(Theme.online)
                 } else {
                     Text("Больше возможностей и оформления").foregroundStyle(Theme.muted)
                 }
@@ -579,10 +579,10 @@ struct PremiumView: View {
                             Image(systemName: "sparkles").foregroundStyle(Color(hex: 0xa984ff)).frame(width: 26)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack {
-                                    Text(benefit.title).font(.system(size: 15, weight: .semibold))
-                                    if benefit.soon == true { Text("скоро").font(.system(size: 11, weight: .bold)).padding(.horizontal, 6).background(Theme.tile, in: Capsule()) }
+                                    Text(benefit.title).font(.gram(15, .semibold))
+                                    if benefit.soon == true { Text("скоро").font(.gram(11, .bold)).padding(.horizontal, 6).background(Theme.tile, in: Capsule()) }
                                 }
-                                if let text = benefit.description { Text(text).font(.system(size: 13)).foregroundStyle(Theme.muted) }
+                                if let text = benefit.description { Text(text).font(.gram(13)).foregroundStyle(Theme.muted) }
                             }
                             Spacer(minLength: 0)
                         }
@@ -597,14 +597,14 @@ struct PremiumView: View {
                             Text("Обычный").frame(width: 76)
                             Text("Premium").frame(width: 76)
                         }
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted).padding(12)
+                        .font(.gram(12, .semibold)).foregroundStyle(Theme.muted).padding(12)
                         ForEach(limits, id: \.slug) { limit in
                             HStack {
                                 Text(limit.title).frame(maxWidth: .infinity, alignment: .leading)
                                 Text("\(limit.free)").frame(width: 76)
                                 Text("\(limit.premium)").bold().foregroundStyle(Color(hex: 0xa984ff)).frame(width: 76)
                             }
-                            .font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 8)
+                            .font(.gram(14)).padding(.horizontal, 12).padding(.vertical, 8)
                         }
                     }
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -622,7 +622,7 @@ struct PremiumView: View {
                     Group {
                         if buying { ProgressView().tint(.white) } else { Text("Подключить за \(plan.priceStars) ★ в месяц") }
                     }
-                    .font(.system(size: 17, weight: .bold)).frame(maxWidth: .infinity).frame(height: 54)
+                    .font(.gram(17, .bold)).frame(maxWidth: .infinity).frame(height: 54)
                     .background(LinearGradient(colors: [Color(hex: 0xa984ff), Color(hex: 0x4aa8ff)], startPoint: .leading, endPoint: .trailing), in: Capsule())
                 }
                 .buttonStyle(.plain)

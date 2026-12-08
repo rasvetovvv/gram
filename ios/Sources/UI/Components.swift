@@ -32,7 +32,7 @@ struct AvatarView: View {
         let colors = Theme.palette(for: name)
         return ZStack {
             LinearGradient(colors: [colors.0, colors.1], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Text(initials).font(.system(size: size * 0.36, weight: .bold)).foregroundStyle(.black.opacity(0.62))
+            Text(initials).font(.gram(size * 0.36, .bold)).foregroundStyle(.black.opacity(0.62))
         }
     }
 
@@ -46,10 +46,29 @@ struct AvatarView: View {
 struct VerifiedMark: View {
     var size: CGFloat = 16
     var body: some View {
-        Image(systemName: "checkmark.seal.fill")
-            .font(.system(size: size))
-            .foregroundStyle(.white, Theme.accent)
+        Image("gram_verified").resizable().scaledToFit().frame(width: size, height: size)
             .accessibilityLabel("Подтверждённый аккаунт")
+    }
+}
+
+/// The website's Premium star (premium-mark.tsx): the profile's accent, or Premium violet.
+struct PremiumMark: View {
+    var size: CGFloat = 16
+    var color: String?
+    var body: some View {
+        let theme = Looks.theme(color)
+        Image("gram_premium").renderingMode(.template).resizable().scaledToFit().frame(width: size, height: size)
+            .foregroundStyle(theme.isDefault ? Color(hex: 0x8f7dff) : theme.accent)
+            .accessibilityLabel("GRAM Premium")
+    }
+}
+
+/// The staff mark: the scalloped badge in violet with a V (admin-mark.tsx).
+struct AdminMark: View {
+    var size: CGFloat = 16
+    var body: some View {
+        Image("gram_admin").resizable().scaledToFit().frame(width: size, height: size)
+            .accessibilityLabel("Администратор GRAM")
     }
 }
 
@@ -62,11 +81,8 @@ struct NameLine: View {
         HStack(spacing: 4) {
             StyledName(text: user?.name ?? "", color: user?.profileColor, font: user?.nameFont, effect: user?.nameEffect, size: size, weight: weight)
             if user?.verified == true { VerifiedMark(size: size * 0.95) }
-            if user?.isPremium == true {
-                Image(systemName: "star.fill").font(.system(size: size * 0.8))
-                    .foregroundStyle(LinearGradient(colors: [Color(hex: 0xa984ff), Color(hex: 0x4aa8ff)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .accessibilityLabel("GRAM Premium")
-            }
+            NameMarks(marks: user?.nameMarks, size: size * 0.95)
+            if user?.isPremium == true { PremiumMark(size: size * 0.95, color: user?.profileColor) }
             if let gift = user?.nameGift { GiftArt(gift: gift, size: size * 1.15) }
         }
     }
@@ -94,14 +110,14 @@ struct GiftCard: View {
             }
             .clipped()
             VStack(spacing: 6) {
-                Text(title).font(.system(size: 16, weight: .semibold)).multilineTextAlignment(.center)
-                Text(subtitle).font(.system(size: 13)).foregroundStyle(.white.opacity(0.78)).multilineTextAlignment(.center)
+                Text(title).font(.gram(16, .semibold)).multilineTextAlignment(.center)
+                Text(subtitle).font(.gram(13)).foregroundStyle(.white.opacity(0.78)).multilineTextAlignment(.center)
                 Text("Посмотреть")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.gram(14, .semibold))
                     .padding(.horizontal, 18).frame(height: 36)
                     .glassCapsule(interactive: true)
                     .padding(.top, 6)
-                Text(time).font(.system(size: 12)).foregroundStyle(.white.opacity(0.55)).padding(.top, 2)
+                Text(time).font(.gram(12)).foregroundStyle(.white.opacity(0.55)).padding(.top, 2)
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
         }
@@ -160,7 +176,7 @@ struct Ribbon: View {
     let text: String
     var body: some View {
         Text(text)
-            .font(.system(size: 11, weight: .bold))
+            .font(.gram(11, .bold))
             .foregroundStyle(.white)
             .frame(width: 124).padding(.vertical, 3)
             .background(Theme.accent)
