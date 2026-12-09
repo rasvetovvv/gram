@@ -21,7 +21,7 @@ enum Demo {
         case "explore": return .explore
         case "alerts": return .alerts
         case "contacts": return .contacts
-        case "settings", "profile", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy": return .settings
+        case "settings", "profile", "peer", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy": return .settings
         default: return .chats
         }
     }

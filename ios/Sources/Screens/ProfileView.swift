@@ -142,7 +142,6 @@ struct ProfileView: View {
                     RingedAvatar(url: user.avatarUrl, name: user.name, size: 104, ring: user.avatarRing, color: user.profileColor, online: user.isOnline == true)
                         .background(Circle().fill(Theme.canvas).padding(-3))
                     Spacer()
-                    if isMe && !centered { ownerButtons(user) }
                 }
                 .padding(.top, -56)
                 nameRow(user)
@@ -173,7 +172,7 @@ struct ProfileView: View {
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(Theme.tile, in: Capsule())
                 }
-                if isMe && centered { ownerButtons(user).padding(.top, 6) }
+                if isMe { ownerButtons(user).padding(.top, 8) }
             }
             .padding(.horizontal, 16).padding(.bottom, 16)
         }
@@ -247,19 +246,20 @@ struct ProfileView: View {
 
     private func ownerButtons(_ user: User) -> some View {
         HStack(spacing: 8) {
-            if let views = user.profileViews {
-                Label("\(views)", systemImage: "eye").font(.gram(13, .semibold))
-                    .padding(.horizontal, 10).frame(height: 34).background(Theme.tile, in: Capsule())
+            NavigationLink { ProfileEditView() } label: {
+                Label("Изменить", systemImage: "pencil").font(.gram(15, .bold)).lineLimit(1)
+                    .frame(maxWidth: .infinity).frame(height: 42)
+                    .foregroundStyle(.black).background(.white, in: Capsule())
             }
             NavigationLink { AppearanceView() } label: {
-                Image(systemName: "paintpalette").font(.gram(15, .semibold))
-                    .frame(width: 34, height: 34).background(Theme.tile, in: Circle())
+                Label("Оформление", systemImage: "paintpalette").font(.gram(15, .semibold)).lineLimit(1)
+                    .frame(maxWidth: .infinity).frame(height: 42)
+                    .background(Theme.tile, in: Capsule())
             }
-            .accessibilityLabel("Оформление")
-            NavigationLink { ProfileEditView() } label: {
-                Label("Изменить", systemImage: "pencil").font(.gram(14, .bold))
-                    .padding(.horizontal, 14).frame(height: 34)
-                    .foregroundStyle(.black).background(.white, in: Capsule())
+            if let views = user.profileViews {
+                Label("\(views)", systemImage: "eye").font(.gram(14, .semibold)).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 14).frame(height: 42).background(Theme.tile, in: Capsule())
+                    .accessibilityLabel("Просмотры профиля: \(views)")
             }
         }
         .buttonStyle(.plain)
@@ -626,7 +626,7 @@ struct ConnectionsView: View {
                 .pickerStyle(.segmented).plainRow()
                 SearchField(text: $query).plainRow()
                 ForEach(people.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.username.localizedCaseInsensitiveContains(query) }) { person in
-                    NavigationLink(value: person.username) { PersonRow(user: person) }.listRowBackground(Theme.canvas)
+                    PersonRow(user: person).frame(maxWidth: .infinity, alignment: .leading).rowLink(person.username).listRowBackground(Theme.canvas)
                 }
             }
             .listStyle(.plain)

@@ -53,22 +53,28 @@ struct ChatsView: View {
 
     var body: some View {
         List {
+            if !archived {
+                RootHeader(title: "Чаты") {
+                    GlassIconButton(systemName: "square.and.pencil", label: "Новый чат") { composing = true }
+                }
+                .headerRow()
+            }
             SearchField(text: $query).plainRow()
             if !archived {
                 chips.plainRow()
             }
             if let problem { Text(problem).foregroundStyle(Theme.unread).listRowBackground(Color.clear) }
             if !archived && archivedCount > 0 && query.isEmpty && filter == .all {
-                NavigationLink(value: ChatsRoute.archive) {
-                    HStack(spacing: 12) {
+                HStack(spacing: 12) {
                         Image(systemName: "archivebox.fill").font(.gram(22)).foregroundStyle(.white)
                             .frame(width: 54, height: 54).background(Theme.tile, in: Circle())
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Архив").font(.gram(16, .semibold))
                             Text("\(archivedCount) чат(ов)").font(.gram(15)).foregroundStyle(Theme.muted)
                         }
+                        Spacer()
                     }
-                }
+                .rowLink(ChatsRoute.archive)
                 .listRowBackground(Theme.canvas)
             }
             if loaded && visible.isEmpty && problem == nil {
@@ -76,7 +82,8 @@ struct ChatsView: View {
                     .foregroundStyle(Theme.muted).listRowBackground(Color.clear)
             }
             ForEach(visible) { chat in
-                NavigationLink(value: chat) { ChatRow(chat: chat) }
+                ChatRow(chat: chat)
+                    .rowLink(chat)
                     .listRowBackground(chat.pinned == true && !archived ? Theme.surface : Theme.canvas)
                     .listRowSeparatorTint(Theme.line)
                     .contextMenu { menu(for: chat) }
@@ -88,13 +95,7 @@ struct ChatsView: View {
         .scrollDismissesKeyboard(.immediately)
         .background(Theme.canvas)
         .navigationTitle(archived ? "Архив" : "Чаты")
-        .toolbar {
-            if !archived {
-                ToolbarItem(placement: .topBarTrailing) {
-                    GlassIconButton(systemName: "square.and.pencil", label: "Новый чат") { composing = true }
-                }
-            }
-        }
+        .toolbar(archived ? .automatic : .hidden, for: .navigationBar)
         .modifier(ChatDestinations(enabled: !archived, path: $path))
         .sheet(isPresented: $composing) {
             NewChatView { chat in

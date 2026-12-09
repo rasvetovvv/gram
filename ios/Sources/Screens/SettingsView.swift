@@ -14,6 +14,7 @@ struct SettingItem: Identifiable {
 struct SettingsView: View {
     @EnvironmentObject private var session: Session
     @State private var confirmSignOut = false
+    @State private var showingQR = false
 
     private let general: [SettingItem] = [
         SettingItem(title: "Аккаунт", subtitle: "Имя, ник и «О себе»", icon: "person.circle", value: nil, route: .account),
@@ -55,11 +56,14 @@ struct SettingsView: View {
             }
         }
         .background(Theme.canvas)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                GlassIconButton(systemName: "qrcode", label: "QR-код профиля") {}
-            }
+        .overlay(alignment: .topTrailing) {
+            GlassIconButton(systemName: "qrcode", label: "QR-код профиля") { showingQR = true }
+                .padding(.trailing, 16).padding(.top, 4)
         }
+        .sheet(isPresented: $showingQR) {
+            ProfileQRView(user: session.me).presentationDetents([.medium, .large]).preferredColorScheme(.dark)
+        }
+        .rootScreen()
         .navigationDestination(for: String.self) { ProfileView(username: $0) }
         .modifier(PostDestinations())
         .navigationDestination(for: SettingsRoute.self) { route in

@@ -106,3 +106,53 @@ extension View {
             .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
     }
 }
+
+/// The title bar of a top-level section, as Android sets it: the title in heavy Inter on the
+/// left, round glass actions on the right. It scrolls with the content; the system bar is hidden
+/// on these screens (`rootScreen()`), so pushed screens keep their own.
+struct RootHeader<Trailing: View>: View {
+    let title: String
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title).font(.gram(30, .heavy)).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 4)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+extension RootHeader where Trailing == EmptyView {
+    init(title: String) { self.init(title: title) { EmptyView() } }
+}
+
+extension View {
+    /// A top-level section: no system bar, our own header instead.
+    func rootScreen() -> some View {
+        toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// A whole list row that opens `value`, without the system's disclosure chevron — Android and
+    /// Telegram rows carry none.
+    func rowLink<V: Hashable>(_ value: V) -> some View {
+        background(NavigationLink(value: value) { EmptyView() }.opacity(0))
+    }
+
+    /// A header row in a List: full width, no insets, no separator, no background.
+    func headerRow() -> some View {
+        listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
+    }
+}
+
+extension View {
+    /// `rowLink` when there is somewhere to go.
+    @ViewBuilder
+    func rowLink<V: Hashable>(optional value: V?) -> some View {
+        if let value { rowLink(value) } else { self }
+    }
+}

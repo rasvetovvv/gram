@@ -27,6 +27,9 @@ struct FeedView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
+                RootHeader(title: "Главная") {
+                    GlassIconButton(systemName: "square.and.pencil", label: "Новая публикация") { composing = true }
+                }
                 StoriesBar()
                 Picker("Лента", selection: $mode) {
                     Text("Для вас").tag("for_you")
@@ -47,11 +50,7 @@ struct FeedView: View {
         }
         .background(Theme.canvas)
         .navigationTitle("Главная")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                GlassIconButton(systemName: "square.and.pencil", label: "Новая публикация") { composing = true }
-            }
-        }
+        .rootScreen()
         .navigationDestination(for: String.self) { ProfileView(username: $0) }
         .modifier(PostDestinations())
         .sheet(isPresented: $composing) {
@@ -519,33 +518,33 @@ struct ExploreView: View {
 
     var body: some View {
         List {
+            RootHeader(title: "Обзор").headerRow()
             SearchField(text: $query, prompt: "Люди, сообщества, теги").plainRow()
             if query.isEmpty {
                 Section("Актуальное") {
                     ForEach(trends, id: \.tag) { trend in
-                        NavigationLink(value: TagRoute(tag: trend.tag)) { trendRow(trend) }.listRowBackground(Theme.canvas)
+                        trendRow(trend).rowLink(TagRoute(tag: trend.tag)).listRowBackground(Theme.canvas)
                     }
                 }
             } else {
                 if !people.isEmpty {
                     Section("Люди") {
                         ForEach(people) { person in
-                            NavigationLink(value: person.username) { PersonRow(user: person) }.listRowBackground(Theme.canvas)
+                            PersonRow(user: person).rowLink(person.username).listRowBackground(Theme.canvas)
                         }
                     }
                 }
                 if !tags.isEmpty {
                     Section("Теги") {
                         ForEach(tags, id: \.tag) { trend in
-                            NavigationLink(value: TagRoute(tag: trend.tag)) { trendRow(trend) }.listRowBackground(Theme.canvas)
+                            trendRow(trend).rowLink(TagRoute(tag: trend.tag)).listRowBackground(Theme.canvas)
                         }
                     }
                 }
                 if query.count >= 2 {
-                    NavigationLink(value: SearchPostsRoute(query: query)) {
-                        Label("Публикации со словами «\(query)»", systemImage: "text.magnifyingglass")
-                    }
-                    .listRowBackground(Theme.canvas)
+                    Label("Публикации со словами «\(query)»", systemImage: "text.magnifyingglass")
+                        .rowLink(SearchPostsRoute(query: query))
+                        .listRowBackground(Theme.canvas)
                 }
             }
             TabBarClearance().listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -555,6 +554,7 @@ struct ExploreView: View {
         .scrollDismissesKeyboard(.immediately)
         .background(Theme.canvas)
         .navigationTitle("Обзор")
+        .rootScreen()
         .navigationDestination(for: String.self) { ProfileView(username: $0) }
         .navigationDestination(for: SearchPostsRoute.self) { route in
             PostListView(title: route.query, source: "/api/feed?q=\(route.query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? route.query)")
@@ -606,6 +606,10 @@ struct NotificationsView: View {
 
     var body: some View {
         List {
+            RootHeader(title: "Уведомления") {
+                GlassIconButton(systemName: "checkmark.circle", label: "Прочитать все") { Task { await readAll() } }
+            }
+            .headerRow()
             if let problem { Text(problem).foregroundStyle(Theme.unread).listRowBackground(Color.clear) }
             if items.isEmpty && problem == nil {
                 Text("Уведомлений пока нет.").foregroundStyle(Theme.muted).listRowBackground(Color.clear)
@@ -613,11 +617,13 @@ struct NotificationsView: View {
             ForEach(items) { item in
                 HStack(alignment: .top, spacing: 12) {
                     if let actor = item.actor {
-                        NavigationLink(value: actor.username) {
-                            AvatarView(url: actor.avatarUrl, name: actor.name, size: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .frame(width: 44)
+                        AvatarView(url: actor.avatarUrl, name: actor.name, size: 44)
+                            .overlay(alignment: .bottomTrailing) {
+                                Image(systemName: icon(item.kind)).font(.gram(10, .bold)).foregroundStyle(.white)
+                                    .frame(width: 20, height: 20).background(Theme.accent, in: Circle())
+                                    .overlay(Circle().stroke(Theme.canvas, lineWidth: 2))
+                                    .offset(x: 3, y: 3)
+                            }
                     } else {
                         Image(systemName: icon(item.kind)).font(.gram(20)).frame(width: 44, height: 44).background(Theme.surface, in: Circle())
                     }
@@ -626,6 +632,8 @@ struct NotificationsView: View {
                         Text(DateText.short(item.createdAt)).font(.gram(13)).foregroundStyle(Theme.muted)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .rowLink(optional: item.actor?.username)
                 .listRowBackground(item.isRead == false ? Theme.accent.opacity(0.08) : Theme.canvas)
                 .contextMenu {
                     Button(role: .destructive) { Task { await remove(item) } } label: { Label("Удалить", systemImage: "trash") }
@@ -637,12 +645,8 @@ struct NotificationsView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.canvas)
         .navigationTitle("Уведомления")
+        .rootScreen()
         .modifier(PostDestinations())
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                GlassIconButton(systemName: "checkmark.circle", label: "Прочитать все") { Task { await readAll() } }
-            }
-        }
         .navigationDestination(for: String.self) { ProfileView(username: $0) }
         .refreshable { await load() }
         .task { await poll() }
@@ -700,15 +704,16 @@ struct ContactsView: View {
 
     var body: some View {
         List {
+            RootHeader(title: "Контакты").headerRow()
             SearchField(text: $query).plainRow()
             if people.isEmpty {
                 Text("Здесь будут люди, на которых вы подписаны.").foregroundStyle(Theme.muted).listRowBackground(Color.clear)
             }
             ForEach(visible) { person in
-                NavigationLink(value: person.username) {
-                    PersonRow(user: person, subtitle: person.isOnline == true ? "в сети" : nil)
-                }
-                .listRowBackground(Theme.canvas)
+                PersonRow(user: person, subtitle: person.isOnline == true ? "в сети" : nil)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .rowLink(person.username)
+                    .listRowBackground(Theme.canvas)
             }
             TabBarClearance().listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
@@ -717,6 +722,7 @@ struct ContactsView: View {
         .scrollDismissesKeyboard(.immediately)
         .background(Theme.canvas)
         .navigationTitle("Контакты")
+        .rootScreen()
         .modifier(PostDestinations())
         .navigationDestination(for: String.self) { ProfileView(username: $0) }
         .refreshable { await load() }
