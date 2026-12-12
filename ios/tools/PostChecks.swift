@@ -70,6 +70,22 @@ import Foundation
         let retry = ReplyMessageInput(content: "T", replyToId: "m", clientMessageId: "id")
         let outgoing = try JSONSerialization.jsonObject(with: encoder.encode(retry)) as! [String: Any]
         precondition(outgoing["client_message_id"] as? String == "id" && outgoing["reply_to_id"] as? String == "m")
+        // Produced by the GRAM API on a throwaway SQLite database. Only test identifiers remain.
+        struct Sample: Decodable {
+            let post: Post
+            let messages: [Message]
+            let info: ChatDetails
+            let folder: ChatFolder
+        }
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: "tools/chat-fixture.json"))
+        let sample = try decoder.decode(Sample.self, from: bytes)
+        precondition(sample.info.chat.id == sample.folder.chatIds.first)
+        precondition(sample.info.messagesCount == sample.messages.count && sample.info.members.count == 2)
+        precondition(sample.messages.contains { $0.pinned == true && $0.editedAt != nil })
+        precondition(sample.messages.contains { $0.voiceDurationMs == 4100 && $0.voicePeaks == [1,2,4,3] })
+        precondition(sample.messages.contains { $0.poll?.options.filter(\.mine).count == 2 })
+        precondition(sample.post.canEdit == true && sample.post.poll?.options.count == 2)
+        print("API sample passed: group info, folder, pin, edit, voice, 2 votes and post")
         print("Chat checks passed: vote, checklist, permissions, history, pin, client message id")
         print("Post checks passed: ownership, feed, pin, delete, poll expiry, edit, publication, targets")
     }

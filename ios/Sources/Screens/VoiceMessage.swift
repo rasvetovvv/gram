@@ -200,7 +200,10 @@ struct VoicePlayback: View {
                 if value.isFinite { elapsed = Int(value * 1000) }
                 let end = player.currentItem?.duration.seconds ?? .nan
                 if end.isFinite && end > 0 && value >= end - 0.04 {
-                    pause(); player.seek(to: .zero); elapsed = 0; return
+                    _ = await player.seek(to: .zero)
+                    elapsed = 0
+                    pause()
+                    return
                 }
                 try? await Task.sleep(for: .milliseconds(120))
             }
