@@ -25,7 +25,7 @@ enum Demo {
         case "explore": return .explore
         case "alerts": return .alerts
         case "contacts": return .contacts
-        case "settings", "profile", "centered", "peer", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy": return .settings
+        case "settings", "profile", "centered", "peer", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy", "folders": return .settings
         default: return .chats
         }
     }
@@ -46,6 +46,7 @@ enum Demo {
         case "premium": return [.settings: NavigationPath([SettingsRoute.premium])]
         case "stars": return [.settings: NavigationPath([SettingsRoute.stars])]
         case "gifts": return [.settings: NavigationPath([SettingsRoute.gifts])]
+        case "folders": return [.settings: NavigationPath([SettingsRoute.folders])]
         case "privacy": return [.settings: NavigationPath([SettingsRoute.privacy])]
         default: break
         }
@@ -75,6 +76,8 @@ enum Demo {
                 .replacingOccurrences(of: #""avatar_ring":"laurel""#, with: #""avatar_ring":"double""#) : me
         case "/api/users/lena": body = lena
         case "/api/chats": body = chats
+        case "/api/chats/folders":
+            body = #"[{"id":"f1","title":"Команда","chat_ids":["c3","c2"],"unread_count":14},{"id":"f2","title":"Друзья","chat_ids":["c1","c4"],"unread_count":2}]"#
         case "/api/chats/c3/info":
             body = """
             {"chat":{"id":"c3","title":"GRAM · команда","is_group":true,"kind":"group","members_count":3,"is_owner":true,"can_invite":true},
@@ -98,6 +101,9 @@ enum Demo {
              "channels":[{"kind":"channel","id":"n1","title":"Новости GRAM","username":"gramnews"}]}
             """#
         case "/api/notifications": body = notifications
+        case "/api/notifications/page": body = "{\"items\":\(notifications),\"next_cursor\":null}"
+        case "/api/notifications/unread-count": body = #"{"unread_count":2}"#
+        case "/api/users/lena/notification-mute": body = #"{"muted":false}"#
         case "/api/trends": body = #"[{"tag":"gram","posts_count":1240},{"tag":"подарки","posts_count":812},{"tag":"зима","posts_count":433},{"tag":"swift","posts_count":97}]"#
         case "/api/stories/feed": body = stories
         case "/api/gifts": body = gifts
@@ -166,7 +172,7 @@ enum Demo {
 
     static let notifications = """
     [{"id":"n1","kind":"gift","actor":\(lena),"text":"Лена подарила вам «Jelly Bunny»","created_at":"2026-12-09T09:00:00Z","is_read":false},
-     {"id":"n2","kind":"like","actor":\(mark),"text":"Марку понравилась ваша публикация","created_at":"2026-12-08T20:00:00Z","is_read":false},
+     {"id":"n2","kind":"like","entity_id":"p1","actor":\(mark),"text":"Марку понравилась ваша публикация","created_at":"2026-12-08T20:00:00Z","is_read":false},
      {"id":"n3","kind":"follow","actor":\(alisa),"text":"Алиса подписалась на вас","created_at":"2026-12-08T10:00:00Z","is_read":true}]
     """
 

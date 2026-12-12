@@ -52,6 +52,8 @@ struct ProfileView: View {
     @State private var writingOnWall = false
     @State private var player: AVPlayer?
     @State private var playing = false
+    @State private var authorMuted: Bool?
+    @State private var changingMute = false
 
     private var isMe: Bool { user?.isMe == true || (user != nil && user?.id == session.me?.id) }
     private var theme: ProfileTheme { Looks.theme(user?.profileColor) }
@@ -118,6 +120,11 @@ struct ProfileView: View {
         .refreshable { await load() }
         .task { await load() }
         .onDisappear { player?.pause(); playing = false }
+        .onReceive(NotificationCenter.default.publisher(for: .gramNotificationMute)) { event in
+            if event.object as? String == user?.username && !isMe {
+                Task { authorMuted = try? await API.shared.get("/api/users/\(username)/notification-mute", as: AuthorMute.self).muted }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: PostChange.notification)) { event in
             guard let change = event.object as? PostChange else { return }
             let pinned = posts.first(where: { $0.isPinned == true && $0.repostedBy == nil })?.id
@@ -302,6 +309,11 @@ struct ProfileView: View {
                         ShareLink(item: API.shared.url("/u/\(user.username)")) { Label("Поделиться", systemImage: "square.and.arrow.up") }
                         Button { UIPasteboard.general.string = API.shared.url("/u/\(user.username)").absoluteString } label: {
                             Label("Скопировать ссылку", systemImage: "link")
+                        }
+                        if let authorMuted {
+                            Button { Task { await changeMute(authorMuted) } } label: {
+                                Label(authorMuted ? "Включить уведомления" : "Отключить уведомления", systemImage: authorMuted ? "bell" : "bell.slash")
+                            }.disabled(changingMute)
                         }
                         Button(role: user.isBlocked == true ? nil : .destructive) { Task { await toggleBlock() } } label: {
                             Label(user.isBlocked == true ? "Разблокировать" : "Заблокировать", systemImage: "hand.raised")
@@ -601,6 +613,9 @@ struct ProfileView: View {
             if !(error is CancellationError) { problem = error.localizedDescription }
             return
         }
+        if !isMe {
+            authorMuted = try? await API.shared.get("/api/users/\(username)/notification-mute", as: AuthorMute.self).muted
+        }
         guard contentOpen else { return }
         async let feed = try? API.shared.get("/api/feed?author=\(username)&limit=100", as: [Post].self)
         async let wallPosts = try? API.shared.get("/api/feed?wall=\(username)&limit=100", as: [Post].self)
@@ -617,6 +632,18 @@ struct ProfileView: View {
     private func openChat() async {
         do { openedChat = try await API.shared.post("/api/chats/direct/\(username)", as: Chat.self) }
         catch { problem = error.localizedDescription }
+    }
+
+    private func changeMute(_ muted: Bool) async {
+        guard !changingMute else { return }
+        changingMute = true
+        defer { changingMute = false }
+        let path = "/api/users/\(username)/notification-mute"
+        do {
+            if muted { authorMuted = try await API.shared.delete(path, as: AuthorMute.self).muted }
+            else { authorMuted = try await API.shared.put(path, Empty(), as: AuthorMute.self).muted }
+            NotificationCenter.default.post(name: .gramNotificationMute, object: username)
+        } catch { problem = error.localizedDescription }
     }
 
     private func toggleFollow() async {

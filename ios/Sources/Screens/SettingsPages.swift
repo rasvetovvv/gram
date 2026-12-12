@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Settings pages wired to the website API, so a change here is the same change on imlarp.xyz.
 enum SettingsRoute: Hashable {
-    case account, appearance, privacy, notifications, devices, saved, gifts, stars, premium, shop
+    case account, appearance, privacy, notifications, devices, saved, gifts, stars, premium, shop, folders
 }
 
 // MARK: Privacy

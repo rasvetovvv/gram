@@ -327,7 +327,14 @@ struct Post: Codable, Identifiable, Hashable {
     var picture: String? { pictures.first }
 }
 
+struct AlertsPage: Decodable {
+    let items: [NotificationItem]
+    let nextCursor: String?
+}
+struct AlertCount: Decodable { let unreadCount: Int }
+struct AuthorMute: Decodable { let muted: Bool }
 struct NotificationItem: Codable, Identifiable, Hashable {
+    var entityId: String?
     let id: String
     var kind: String?
     var actor: User?

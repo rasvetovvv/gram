@@ -34,7 +34,7 @@ struct SettingsView: View {
         SettingItem(title: "Звёзды", subtitle: "Баланс и история операций", icon: "star.circle", value: nil, route: .stars),
         SettingItem(title: "Подарки", subtitle: "Витрина и полученные подарки", icon: "gift", value: nil, route: .gifts),
         SettingItem(title: "Магазин подарков", subtitle: "Подарить себе или другу", icon: "bag", value: nil, route: .shop),
-        SettingItem(title: "Папки", subtitle: "Папки чатов", icon: "folder.badge.plus", value: nil),
+        SettingItem(title: "Папки", subtitle: "Папки чатов", icon: "folder.badge.plus", value: nil, route: .folders),
         SettingItem(title: "Организации", subtitle: "Значок организации в профиле", icon: "building.2", value: nil)
     ]
 
@@ -74,6 +74,7 @@ struct SettingsView: View {
             case .stars: StarsView()
             case .premium: PremiumView()
             case .shop: GiftShopView()
+            case .folders: ChatFoldersView()
             }
         }
         .confirmationDialog("Выйти из аккаунта?", isPresented: $confirmSignOut) {

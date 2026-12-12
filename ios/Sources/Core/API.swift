@@ -6,6 +6,7 @@ final class API {
     static let shared = API()
     static let origin = URL(string: "https://imlarp.xyz")!
 
+    private let userAgent = "GRAM-iOS/" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown")
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
@@ -61,6 +62,10 @@ final class API {
         try await send(path, method: "PUT", body: body)
     }
 
+    func delete<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
+        try await send(path, method: "DELETE", body: Optional<Empty>.none)
+    }
+
     func delete(_ path: String) async throws {
         let _: Ignored = try await send(path, method: "DELETE", body: Optional<Empty>.none)
     }
@@ -82,7 +87,7 @@ final class API {
         request.httpMethod = "POST"
         request.timeoutInterval = 120
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("GRAM-iOS/0.2", forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await session.upload(for: request, from: body)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -104,7 +109,7 @@ final class API {
         var request = URLRequest(url: url(path))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("GRAM-iOS/0.2", forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try encoder.encode(body)

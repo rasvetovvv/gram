@@ -638,11 +638,24 @@ struct PersonRow: View {
     }
 }
 
-/// «Уведы»: notifications; opening the page marks them read, as on the website.
+/// Read state changes on a deliberate tap, not when the horizontal pager preloads a tab.
+extension Notification.Name {
+    static let gramNotificationMute = Notification.Name("gram.alerts.mute")
+}
 struct NotificationsView: View {
     @EnvironmentObject private var session: Session
     @State private var items: [NotificationItem] = []
     @State private var problem: String?
+    @State private var cursor: String?
+    @State private var loading = false
+    @State private var more = false
+    @State private var loaded = false
+    @State private var generation = 0
+    @State private var destinationChat: Chat?
+    @State private var destinationPost: Post?
+    @State private var profile: String?
+    @State private var muting: User?
+    @State private var opening = false
 
     var body: some View {
         List {
@@ -651,7 +664,8 @@ struct NotificationsView: View {
             }
             .headerRow()
             if let problem { Text(problem).foregroundStyle(Theme.unread).listRowBackground(Color.clear) }
-            if items.isEmpty && problem == nil {
+            if !loaded && problem == nil { ProgressView().listRowBackground(Color.clear) }
+            if loaded && items.isEmpty && problem == nil {
                 Text("Уведомлений пока нет.").foregroundStyle(Theme.muted).listRowBackground(Color.clear)
             }
             ForEach(items) { item in
@@ -668,16 +682,32 @@ struct NotificationsView: View {
                         Image(systemName: icon(item.kind)).font(.gram(20)).frame(width: 44, height: 44).background(Theme.surface, in: Circle())
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(item.text ?? item.message ?? "").font(.gram(15))
+                        Text(item.text ?? item.message ?? item.actor?.name ?? "Уведомление").font(.gram(15))
                         Text(DateText.short(item.createdAt)).font(.gram(13)).foregroundStyle(Theme.muted)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .rowLink(optional: item.actor?.username)
+                .contentShape(Rectangle())
+                .onTapGesture { Task { await open(item) } }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { Task { await open(item) } }
                 .listRowBackground(item.isRead == false ? Theme.accent.opacity(0.08) : Theme.canvas)
                 .contextMenu {
+                    if item.isRead != true {
+                        Button { Task { await read(item) } } label: { Label("Отметить прочитанным", systemImage: "checkmark") }
+                    }
+                    if let actor = item.actor, actor.id != session.me?.id {
+                        Button { profile = actor.username } label: { Label("Открыть профиль", systemImage: "person") }
+                        Button { muting = actor } label: { Label("Не уведомлять об авторе", systemImage: "bell.slash") }
+                    }
                     Button(role: .destructive) { Task { await remove(item) } } label: { Label("Удалить", systemImage: "trash") }
                 }
+            }
+            if cursor != nil {
+                Button { Task { await older() } } label: {
+                    if more { ProgressView() } else { Text("Показать раньше") }
+                }
+                .disabled(more || loading).listRowBackground(Theme.canvas)
             }
             TabBarClearance().listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
@@ -688,7 +718,17 @@ struct NotificationsView: View {
         .rootScreen()
         .modifier(PostDestinations())
         .navigationDestination(for: String.self) { ProfileView(username: $0) }
-        .refreshable { await load() }
+        .navigationDestination(item: $profile) { ProfileView(username: $0) }
+        .navigationDestination(item: $destinationPost) { PostDetailView(post: $0) }
+        .navigationDestination(item: $destinationChat) { ChatView(chat: $0) }
+        .onReceive(NotificationCenter.default.publisher(for: .gramNotificationMute)) { _ in
+            generation += 1
+            Task { await load(reset: true) }
+        }
+        .confirmationDialog("Отключить уведомления об авторе? Вернуть их можно в профиле.", isPresented: Binding(get: { muting != nil }, set: { if !$0 { muting = nil } }), titleVisibility: .visible, presenting: muting) { actor in
+            Button("Отключить для @" + actor.username) { Task { await mute(actor) } }
+        }
+        .refreshable { await load(reset: true) }
         .task { await poll() }
     }
 
@@ -709,25 +749,104 @@ struct NotificationsView: View {
         }
     }
 
-    private func load() async {
+    private func load(reset: Bool = false) async {
+        if (loading || more) && !reset { return }
+        generation += 1
+        let version = generation
+        loading = true
+        defer { if version == generation { loading = false } }
         do {
-            items = try await API.shared.get("/api/notifications", as: [NotificationItem].self)
-            session.unreadAlerts = items.filter { $0.isRead == false }.count
+            async let total = API.shared.get("/api/notifications/unread-count", as: AlertCount.self)
+            let page = try await API.shared.get("/api/notifications/page?limit=50", as: AlertsPage.self)
+            let count = try await total
+            guard version == generation && !Task.isCancelled else { return }
+            if reset || items.count <= 50 || page.nextCursor == nil {
+                items = page.items
+                cursor = page.nextCursor
+            } else {
+                let fresh = Set(page.items.map(\.id))
+                if let anchor = page.items.last, let end = items.firstIndex(where: { $0.id == anchor.id }) {
+                    items = page.items + items.dropFirst(end + 1).filter { !fresh.contains($0.id) }
+                } else {
+                    items = page.items
+                    cursor = page.nextCursor
+                }
+            }
+            session.unreadAlerts = count.unreadCount
+            loaded = true
             problem = nil
-        } catch {
-            if !(error is CancellationError) { problem = error.localizedDescription }
-        }
+        } catch { if !Task.isCancelled && version == generation { problem = error.localizedDescription } }
+    }
+
+    private func older() async {
+        guard !loading && !more, let cursor, let key = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return }
+        more = true
+        let version = generation
+        defer { more = false }
+        do {
+            let page = try await API.shared.get("/api/notifications/page?limit=50&cursor=\(key)", as: AlertsPage.self)
+            guard version == generation else { return }
+            let known = Set(items.map(\.id))
+            items += page.items.filter { !known.contains($0.id) }
+            self.cursor = page.nextCursor
+            problem = nil
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func open(_ item: NotificationItem) async {
+        guard !opening else { return }
+        opening = true
+        defer { opening = false }
+        if item.isRead != true { await read(item) }
+        do {
+            if let id = item.entityId, item.kind == "message" {
+                let chats = try await API.shared.get("/api/chats", as: [Chat].self)
+                destinationChat = chats.first { $0.id == id }
+                if destinationChat == nil { problem = "Чат больше недоступен" }
+            } else if let id = item.entityId, item.kind == "like" || item.kind == "comment" {
+                guard UUID(uuidString: id) != nil || Demo.enabled else { return }
+                if Demo.enabled { destinationPost = try await API.shared.get("/api/feed", as: [Post].self).first { $0.id == id } }
+                else { destinationPost = try await API.shared.get("/api/feed/\(id)", as: Post.self) }
+            } else { profile = item.actor?.username }
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func read(_ item: NotificationItem) async {
+        do {
+            _ = try await API.shared.post("/api/notifications/\(item.id)/read", as: Ignored.self)
+            generation += 1
+            loading = false
+            if let i = items.firstIndex(where: { $0.id == item.id }), items[i].isRead != true {
+                items[i].isRead = true
+                session.unreadAlerts = max(0, session.unreadAlerts - 1)
+            }
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func mute(_ author: User) async {
+        do {
+            _ = try await API.shared.put("/api/users/\(author.username)/notification-mute", Empty(), as: Ignored.self)
+            NotificationCenter.default.post(name: .gramNotificationMute, object: author.username)
+        } catch { problem = error.localizedDescription }
     }
 
     private func readAll() async {
-        _ = try? await API.shared.post("/api/notifications/read-all", as: Ignored.self)
-        await load()
+        do {
+            _ = try await API.shared.post("/api/notifications/read-all", as: Ignored.self)
+            for i in items.indices { items[i].isRead = true }
+            session.unreadAlerts = 0
+            await load(reset: true)
+        } catch { problem = error.localizedDescription }
     }
 
     private func remove(_ item: NotificationItem) async {
-        if (try? await API.shared.delete("/api/notifications/\(item.id)")) != nil {
+        do {
+            try await API.shared.delete("/api/notifications/\(item.id)")
+            generation += 1
+            loading = false
+            if item.isRead == false { session.unreadAlerts = max(0, session.unreadAlerts - 1) }
             items.removeAll { $0.id == item.id }
-        }
+        } catch { problem = error.localizedDescription }
     }
 }
 

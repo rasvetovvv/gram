@@ -39,6 +39,10 @@ struct ChatsView: View {
     @State private var chats: [Chat] = []
     @State private var query = ""
     @State private var filter: ChatFilter = .all
+    @State private var folders: [ChatFolder] = []
+    @State private var folderID: String?
+    @State private var managingFolders = false
+    @State private var folderRevision = 0
     @State private var problem: String?
     @State private var loaded = false
     @State private var composing = false
@@ -48,7 +52,8 @@ struct ChatsView: View {
     private var archivedCount: Int { chats.filter { $0.archived == true }.count }
 
     private var visible: [Chat] {
-        mine.filter { filter.matches($0) }
+        let custom = folders.first { $0.id == folderID }
+        return mine.filter { custom?.chatIds.contains($0.id) ?? filter.matches($0) }
             .filter { query.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(query) || ($0.lastMessage ?? "").localizedCaseInsensitiveContains(query) }
     }
 
@@ -65,7 +70,7 @@ struct ChatsView: View {
                 chips.plainRow()
             }
             if let problem { Text(problem).foregroundStyle(Theme.unread).listRowBackground(Color.clear) }
-            if !archived && archivedCount > 0 && query.isEmpty && filter == .all {
+            if !archived && archivedCount > 0 && query.isEmpty && filter == .all && folderID == nil {
                 HStack(spacing: 12) {
                         Image(systemName: "archivebox.fill").font(.gram(22)).foregroundStyle(.white)
                             .frame(width: 54, height: 54).background(Theme.tile, in: Circle())
@@ -79,7 +84,7 @@ struct ChatsView: View {
                 .listRowBackground(Theme.canvas)
             }
             if loaded && visible.isEmpty && problem == nil {
-                Text(archived ? "В архиве пусто." : query.isEmpty ? "Здесь будут ваши переписки. Нажмите карандаш, чтобы начать чат." : "Ничего не найдено.")
+                Text(archived ? "В архиве пусто." : folderID != nil && query.isEmpty ? "Нет активных чатов в папке." : query.isEmpty ? "Здесь будут ваши переписки. Нажмите карандаш, чтобы начать чат." : "Ничего не найдено.")
                     .foregroundStyle(Theme.muted).listRowBackground(Color.clear)
             }
             ForEach(visible) { chat in
@@ -99,6 +104,16 @@ struct ChatsView: View {
         .toolbar(archived ? .automatic : .hidden, for: .navigationBar)
         .modifier(ChatDestinations(enabled: !archived, path: $path))
         .task { if Demo.enabled && Demo.screen == "newgroup" { composing = true } }
+        .onReceive(NotificationCenter.default.publisher(for: .gramFoldersUpdated)) { event in
+            if let fresh = event.object as? [ChatFolder] { setFolders(fresh) }
+        }
+        .sheet(isPresented: $managingFolders) {
+            NavigationStack {
+                ChatFoldersView().toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Готово") { managingFolders = false } }
+                }
+            }
+        }
         .sheet(isPresented: $composing) {
             NewChatView { chat in
                 composing = false
@@ -120,23 +135,65 @@ struct ChatsView: View {
     private var chips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
-                ForEach(ChatFilter.allCases) { item in
-                    Button { withAnimation(.snappy) { filter = item } } label: {
-                        Text(item.title).font(.gram(14, .semibold))
-                            .padding(.horizontal, 14).frame(height: 32)
-                            .foregroundStyle(filter == item ? .white : Theme.muted)
-                            .background(filter == item ? Theme.accent : Theme.surface, in: Capsule())
+                ForEach(ChatFilter.allCases.filter { $0 != .channels || mine.contains(where: { $0.kind == "channel" }) }) { item in
+                    chip(item.title, active: folderID == nil && filter == item) {
+                        folderID = nil
+                        filter = item
                     }
-                    .buttonStyle(.plain)
                 }
+                ForEach(folders) { item in
+                    chip(item.title + (item.unreadCount > 0 ? " · \(item.unreadCount)" : ""), active: folderID == item.id) {
+                        folderID = item.id
+                    }
+                }
+                Button { managingFolders = true } label: {
+                    Image(systemName: "folder.badge.plus").frame(width: 44, height: 34)
+                        .background(Theme.surface, in: Capsule())
+                }.accessibilityLabel("Управление папками")
             }
         }
         .scrollIndicators(.hidden)
     }
 
+    private func chip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.snappy) { action() } } label: {
+            Text(title).font(.gram(14, .semibold)).lineLimit(1)
+                .padding(.horizontal, 14).frame(height: 34)
+                .foregroundStyle(active ? .white : Theme.muted)
+                .background(active ? Theme.accent : Theme.surface, in: Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func setFolders(_ items: [ChatFolder]) {
+        folderRevision += 1
+        folders = items
+        if let folderID, !items.contains(where: { $0.id == folderID }) {
+            self.folderID = nil
+            filter = .all
+        }
+    }
+
+    private func toggleFolder(_ item: ChatFolder, chat: Chat) async {
+        let path = "/api/chats/folders/\(item.id)/chats/\(chat.id)"
+        do {
+            let result: ChatFolder
+            if item.chatIds.contains(chat.id) { result = try await API.shared.delete(path, as: ChatFolder.self) }
+            else { result = try await API.shared.put(path, Empty(), as: ChatFolder.self) }
+            setFolders(folders.map { $0.id == item.id ? result : $0 })
+        } catch { problem = error.localizedDescription }
+    }
+
     @ViewBuilder
     private func menu(for chat: Chat) -> some View {
         if !archived {
+            Menu {
+                ForEach(folders) { item in
+                    Button { Task { await toggleFolder(item, chat: chat) } } label: {
+                        Label(item.title, systemImage: item.chatIds.contains(chat.id) ? "checkmark" : "folder")
+                    }
+                }
+                Button("Управление папками") { managingFolders = true }
+            } label: { Label("Папки", systemImage: "folder") }
             Button { Task { await update(chat, ChatStateInput(pinned: chat.pinned != true)) } } label: {
                 Label(chat.pinned == true ? "Открепить" : "Закрепить", systemImage: chat.pinned == true ? "pin.slash" : "pin")
             }
@@ -175,6 +232,12 @@ struct ChatsView: View {
     private func load() async {
         do {
             let fresh = try await API.shared.get("/api/chats", as: [Chat].self)
+            if !archived && (!loaded || fresh != chats || managingFolders) {
+                let revision = folderRevision
+                if let items = try? await API.shared.get("/api/chats/folders", as: [ChatFolder].self), revision == folderRevision {
+                    setFolders(items)
+                }
+            }
             if fresh != chats { chats = fresh }
             problem = nil
             session.unreadChats = fresh.filter { $0.archived != true && $0.muted != true && (($0.unreadCount ?? 0) > 0 || $0.markedUnread == true) }.count
@@ -357,6 +420,7 @@ struct ChatView: View {
     @State private var retryText: String?
     @State private var retryReply: String?
     @State private var changing = Set<String>()
+    @EnvironmentObject private var account: Session
     @FocusState private var typing: Bool
     @Environment(\.scenePhase) private var phase
     static let quickReactions = ["❤️", "👍", "🔥", "😂", "😮", "😢", "🎉", "👎"]
@@ -393,6 +457,9 @@ struct ChatView: View {
                     AvatarView(url: chat.avatar, name: chat.displayTitle, size: 36)
                 }.accessibilityLabel("О чате").disabled(chat.secret)
             }
+        }
+        .onChange(of: showingInfo) { _, visible in
+            if !visible { Task { await load() } }
         }
         .navigationDestination(isPresented: $showingInfo) {
             ConversationInfo(initial: chat) { chat = $0 }
@@ -439,7 +506,9 @@ struct ChatView: View {
     }
 
     private var history: some View {
-        ScrollViewReader { proxy in
+        let ids = found
+        let hit = ids.indices.contains(match) ? ids[match] : nil
+        return ScrollViewReader { proxy in
             VStack(spacing: 0) {
                 if searching { searchBar(proxy) }
                 if let pin = messages.last(where: { $0.pinned == true }), !searching {
@@ -471,7 +540,7 @@ struct ChatView: View {
                                     if messages.contains(where: { $0.id == id }) { withAnimation { proxy.scrollTo(id, anchor: .center) } }
                                     else { receipt = "Исходного сообщения нет среди загруженных" }
                                 })
-                                .background((found.indices.contains(match) && found[match] == message.id) ? Color.yellow.opacity(0.24) : Color.clear, in: RoundedRectangle(cornerRadius: 18))
+                                .background((hit == message.id) ? Color.yellow.opacity(0.24) : Color.clear, in: RoundedRectangle(cornerRadius: 18))
                                 .id(message.id).contextMenu { menu(for: message) }
                         }
                         Color.clear.frame(height: 8).id("bottom")
@@ -732,8 +801,19 @@ struct ChatView: View {
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         do {
+            let limit = (UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true ? 64 : 24)
+                * (account.me?.isPremium == true ? 4 : 1)
             let data = try await Task.detached {
-                try Data(contentsOf: url, options: .mappedIfSafe)
+                let maxBytes = limit * 1024 * 1024
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard size <= maxBytes else {
+                    throw API.Failure(status: 413, message: "Размер вложения превышает \(limit) МБ")
+                }
+                let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                guard data.count <= maxBytes else {
+                    throw API.Failure(status: 413, message: "Размер вложения превышает \(limit) МБ")
+                }
+                return data
             }.value
             let name = url.lastPathComponent.components(separatedBy: .newlines).joined().replacingOccurrences(of: "\"", with: "_")
             let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"

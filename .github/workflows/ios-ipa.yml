@@ -104,7 +104,7 @@ jobs:
 
       - name: Screenshots
         working-directory: ios
-        run: bash tools/screens.sh screens chat group info transfer newgroup voice chats home forward viewers profile centered settings peer appearance gifts shop edit premium explore alerts contacts
+        run: bash tools/screens.sh screens folders alerts chats chat group info transfer newgroup voice home forward viewers profile centered settings peer appearance gifts shop edit premium explore contacts
 
       - uses: actions/upload-artifact@v4
         if: always()
