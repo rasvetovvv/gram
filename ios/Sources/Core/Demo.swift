@@ -6,7 +6,11 @@ import SwiftUI
 /// the API answers from these fixtures and nothing leaves the device except gift artwork.
 /// `-GRAMScreen <name>` opens one screen straight away.
 enum Demo {
+    #if targetEnvironment(simulator)
     static let enabled = ProcessInfo.processInfo.arguments.contains("-GRAMDemo")
+    #else
+    static let enabled = false
+    #endif
 
     static var screen: String {
         let arguments = ProcessInfo.processInfo.arguments
@@ -21,7 +25,7 @@ enum Demo {
         case "explore": return .explore
         case "alerts": return .alerts
         case "contacts": return .contacts
-        case "settings", "profile", "peer", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy": return .settings
+        case "settings", "profile", "centered", "peer", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy": return .settings
         default: return .chats
         }
     }
@@ -31,7 +35,7 @@ enum Demo {
         switch screen {
         case "chat":
             if let chat = try? decoder.decode([Chat].self, from: Data(chats.utf8)).first { return [.chats: NavigationPath([chat])] }
-        case "profile": return [.settings: NavigationPath(["gram"])]
+        case "profile", "centered": return [.settings: NavigationPath(["gram"])]
         case "peer": return [.settings: NavigationPath(["lena"])]
         case "appearance": return [.settings: NavigationPath([SettingsRoute.appearance])]
         case "edit": return [.settings: NavigationPath([SettingsRoute.account])]
@@ -60,7 +64,12 @@ enum Demo {
         }
         let body: String?
         switch route {
-        case "/api/auth/me", "/api/users/me", "/api/users/gram": body = me
+        case "/api/auth/me", "/api/users/me", "/api/users/gram":
+            body = screen == "centered" ? me
+                .replacingOccurrences(of: #""profile_color":"violet""#, with: #""profile_color":"red","profile_layout":"centered","profile_tint":"card""#)
+                .replacingOccurrences(of: #""card_frame":"gold""#, with: #""card_frame":"neon""#)
+                .replacingOccurrences(of: #""display_name":"Вадим""#, with: #""display_name":"Длинное имя профиля""#)
+                .replacingOccurrences(of: #""avatar_ring":"laurel""#, with: #""avatar_ring":"double""#) : me
         case "/api/users/lena": body = lena
         case "/api/chats": body = chats
         case "/api/feed": body = posts

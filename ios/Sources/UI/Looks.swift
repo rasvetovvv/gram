@@ -220,7 +220,7 @@ struct RingedAvatar: View {
         let theme = Looks.theme(color)
         let accent = theme.isDefault ? Theme.accent : theme.accent
         let kind = ring ?? "none"
-        AvatarView(url: url, name: name, size: size, online: online)
+        AvatarView(url: url, name: name, size: size)
             .frame(width: size, height: size)
             .overlay {
                 switch kind {
@@ -258,6 +258,15 @@ struct RingedAvatar: View {
                         .allowsHitTesting(false)
                 default:
                     EmptyView()
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if online {
+                    Circle().fill(Theme.online)
+                        .frame(width: size * 0.19, height: size * 0.19)
+                        .overlay(Circle().stroke(Theme.canvas, lineWidth: 3))
+                        .offset(x: -size * 0.035, y: -size * 0.035)
+                        .accessibilityHidden(true)
                 }
             }
     }

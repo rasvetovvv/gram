@@ -98,7 +98,7 @@ jobs:
 
       - name: Screenshots
         working-directory: ios
-        run: bash tools/screens.sh screens chats chat home profile peer appearance settings explore alerts contacts shop premium
+        run: bash tools/screens.sh screens profile centered settings home peer appearance chat chats gifts shop edit premium explore alerts contacts
 
       - uses: actions/upload-artifact@v4
         if: always()

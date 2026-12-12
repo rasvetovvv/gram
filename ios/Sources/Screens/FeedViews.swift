@@ -20,6 +20,8 @@ struct PostDestinations: ViewModifier {
 /// «Главная»: the feed, «Для вас» and «Подписки» as in the Android app, and the composer.
 struct FeedView: View {
     @State private var mode = "for_you"
+    @State private var loadedMode: String?
+    @State private var refreshID = UUID()
     @State private var posts: [Post] = []
     @State private var problem: String?
     @State private var composing = false
@@ -31,19 +33,22 @@ struct FeedView: View {
                     GlassIconButton(systemName: "square.and.pencil", label: "Новая публикация") { composing = true }
                 }
                 StoriesBar()
-                Picker("Лента", selection: $mode) {
-                    Text("Для вас").tag("for_you")
-                    Text("Подписки").tag("following")
+                FeedTabs(mode: $mode).padding(.bottom, 4)
+                if let problem {
+                    VStack(spacing: 12) {
+                        Text(problem).multilineTextAlignment(.center).foregroundStyle(Theme.muted)
+                        Button("Повторить") { Task { await load() } }.buttonStyle(.bordered)
+                    }.padding(24)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16).padding(.bottom, 8)
-                if let problem { Text(problem).foregroundStyle(Theme.unread).padding() }
-                if posts.isEmpty && problem == nil {
+                if loadedMode != mode {
+                    if problem == nil { ProgressView().padding(40) }
+                } else if posts.isEmpty && problem == nil {
                     Text(mode == "following" ? "Подпишитесь на людей, и их публикации появятся здесь." : "Пока пусто.")
-                        .foregroundStyle(Theme.muted).padding(32)
-                }
-                ForEach(posts) { post in
-                    PostView(post: post) { removed in posts.removeAll { $0.id == removed.id } }
+                        .foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(32)
+                } else {
+                    ForEach(posts) { post in
+                        PostView(post: post) { removed in posts.removeAll { $0.id == removed.id } }
+                    }
                 }
                 TabBarClearance()
             }
@@ -61,12 +66,56 @@ struct FeedView: View {
     }
 
     private func load() async {
+        let id = UUID()
+        refreshID = id
+        let requestedMode = mode
+        problem = nil
         do {
-            posts = try await API.shared.get("/api/feed?mode=\(mode)", as: [Post].self)
-            problem = nil
+            let result = try await API.shared.get("/api/feed?mode=\(requestedMode)", as: [Post].self)
+            guard !Task.isCancelled, id == refreshID, requestedMode == mode else { return }
+            posts = result
+            loadedMode = requestedMode
         } catch {
-            if !(error is CancellationError) { problem = error.localizedDescription }
+            guard !Task.isCancelled, id == refreshID, requestedMode == mode else { return }
+            problem = error.localizedDescription
         }
+    }
+}
+
+/// «Для вас» and «Подписки» as Android's tab row: two labels, an accent bar under the open one.
+struct FeedTabs: View {
+    @Binding var mode: String
+    @Namespace private var bar
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 0) {
+            tab("Для вас", "for_you")
+            tab("Подписки", "following")
+        }
+        .overlay(alignment: .bottom) { Theme.line.frame(height: 0.5) }
+    }
+
+    private func tab(_ title: String, _ value: String) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85)) { mode = value }
+        } label: {
+            VStack(spacing: 8) {
+                Text(title).font(.gram(15, .semibold))
+                    .foregroundStyle(mode == value ? Color.white : Theme.muted)
+                ZStack {
+                    Color.clear.frame(height: 3)
+                    if mode == value {
+                        Capsule().fill(Theme.accent).frame(width: 44, height: 3)
+                            .matchedGeometryEffect(id: "bar", in: bar)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .bottom)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(mode == value ? .isSelected : [])
     }
 }
 

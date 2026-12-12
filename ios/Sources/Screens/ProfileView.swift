@@ -86,7 +86,6 @@ struct ProfileView: View {
             }
         }
         .background(background)
-        .overlay { AmbientEffect(kind: user?.profileEffect).ignoresSafeArea() }
         .navigationTitle(user?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -138,12 +137,13 @@ struct ProfileView: View {
             cover(user)
             VStack(alignment: centered ? .center : .leading, spacing: 6) {
                 HStack(alignment: .bottom) {
-                    if centered { Spacer() }
+                    if centered { Spacer(minLength: 0) }
                     RingedAvatar(url: user.avatarUrl, name: user.name, size: 104, ring: user.avatarRing, color: user.profileColor, online: user.isOnline == true)
                         .background(Circle().fill(Theme.canvas).padding(-3))
                     Spacer()
                 }
                 .padding(.top, -56)
+                .padding(.bottom, user.avatarRing == "laurel" ? 12 : 4)
                 nameRow(user)
                 if let role = user.roleTitle, !role.isEmpty {
                     Text(role).font(.gram(14, .semibold)).foregroundStyle(Theme.muted)
@@ -166,13 +166,13 @@ struct ProfileView: View {
                         Text("**\(user.followingCount ?? 0)** подписок")
                     }
                 }
-                .font(.gram(14)).buttonStyle(.plain)
+                .font(.gram(14)).buttonStyle(.plain).lineLimit(1).minimumScaleFactor(0.78)
                 if let status = statusLine(user) {
                     Text(status).font(.gram(13)).foregroundStyle(Theme.muted)
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(Theme.tile, in: Capsule())
                 }
-                if isMe { ownerButtons(user).padding(.top, 8) }
+                if isMe { ownerButtons.padding(.top, 8) }
             }
             .padding(.horizontal, 16).padding(.bottom, 16)
         }
@@ -191,18 +191,27 @@ struct ProfileView: View {
                 defaultCover
             }
             CardPattern(slug: user.cardPattern)
+            AmbientEffect(kind: user.profileEffect)
+                .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
+                .allowsHitTesting(false)
             if user.profileTint == "strip" {
                 LinearGradient(colors: [accent.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
             }
             let header = Array((user.coverGifts ?? []).prefix(4))
             if !header.isEmpty {
-                HStack(spacing: 12) {
+                // Keep the frame's crest clear and leave the bottom edge for the avatar.
+                HStack(spacing: 6) {
                     ForEach(header) { gift in
-                        Button { openedGift = gift } label: { GiftArt(gift: gift, size: 38, bare: true) }.buttonStyle(.plain)
+                        Button { openedGift = gift } label: {
+                            GiftArt(gift: gift, size: 49, bare: true)
+                                .shadow(color: .black.opacity(0.25), radius: 5, y: 4)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                .padding(12)
+                .padding(.top, 32).padding(.horizontal, 18)
             }
         }
         .frame(height: 172)
@@ -220,15 +229,22 @@ struct ProfileView: View {
 
     private func nameRow(_ user: User) -> some View {
         let plate = user.namePlate ?? "none"
-        return HStack(spacing: 6) {
-            StyledName(text: user.name, color: user.profileColor, font: user.nameFont, effect: user.nameEffect, size: 26, weight: .heavy)
-                .shadow(color: plate == "engraved" ? .white.opacity(0.25) : .clear, radius: 0, y: 1)
+        let name = StyledName(text: user.name, color: user.profileColor, font: user.nameFont, effect: user.nameEffect, size: 26, weight: .heavy)
+            .shadow(color: plate == "engraved" ? .white.opacity(0.25) : .clear, radius: 0, y: 1)
+        let marks = HStack(spacing: 5) {
             if user.isAdmin == true { AdminMark(size: 20) }
             if user.verified { VerifiedMark(size: 20) }
             NameMarks(marks: user.nameMarks, size: 20)
             if user.isPremium == true { PremiumMark(size: 20, color: user.profileColor) }
             if let gift = user.nameGift ?? user.featuredGift {
                 Button { openedGift = gift } label: { GiftArt(gift: gift, size: 26, bare: true) }.buttonStyle(.plain)
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { name; marks }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: centered ? .center : .leading, spacing: 5) {
+                name.minimumScaleFactor(0.7)
+                marks
             }
         }
         .padding(.horizontal, plate == "plate" ? 12 : 0).padding(.vertical, plate == "plate" ? 4 : 0)
@@ -244,25 +260,21 @@ struct ProfileView: View {
         .padding(.top, 8)
     }
 
-    private func ownerButtons(_ user: User) -> some View {
+    private var ownerButtons: some View {
         HStack(spacing: 8) {
             NavigationLink { ProfileEditView() } label: {
                 Label("Изменить", systemImage: "pencil").font(.gram(15, .bold)).lineLimit(1)
-                    .frame(maxWidth: .infinity).frame(height: 42)
+                    .frame(maxWidth: .infinity).frame(height: 44)
                     .foregroundStyle(.black).background(.white, in: Capsule())
             }
             NavigationLink { AppearanceView() } label: {
                 Label("Оформление", systemImage: "paintpalette").font(.gram(15, .semibold)).lineLimit(1)
-                    .frame(maxWidth: .infinity).frame(height: 42)
+                    .frame(maxWidth: .infinity).frame(height: 44)
                     .background(Theme.tile, in: Capsule())
-            }
-            if let views = user.profileViews {
-                Label("\(views)", systemImage: "eye").font(.gram(14, .semibold)).lineLimit(1).fixedSize()
-                    .padding(.horizontal, 14).frame(height: 42).background(Theme.tile, in: Capsule())
-                    .accessibilityLabel("Просмотры профиля: \(views)")
             }
         }
         .buttonStyle(.plain)
+        .minimumScaleFactor(0.82)
         .padding(.bottom, 4)
     }
 
@@ -300,15 +312,27 @@ struct ProfileView: View {
                 }
                 .buttonStyle(.plain)
             }
-            if let balance = user.starsBalance {
-                let pill = Label("\(balance)", systemImage: "star.fill").font(.gram(14, .bold))
-                    .foregroundStyle(Color(hex: 0xffd24b))
-                    .padding(.horizontal, 12).frame(height: 32).background(Theme.tile, in: Capsule())
-                if isMe {
-                    NavigationLink { StarsView() } label: { pill }.buttonStyle(.plain)
-                } else {
-                    pill
+            if isMe && (user.starsBalance != nil || user.profileViews != nil) {
+                HStack(spacing: 12) {
+                    if let balance = user.starsBalance {
+                        NavigationLink { StarsView() } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "star.fill").foregroundStyle(Color(hex: 0xffc342))
+                                Text(balance.formatted(.number.locale(Locale(identifier: "ru_RU"))))
+                                Image(systemName: "chevron.right").font(.gram(11, .bold)).foregroundStyle(Theme.muted)
+                            }
+                            .padding(.horizontal, 14).frame(height: 38).background(Theme.surface, in: Capsule())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Баланс звёзд: \(balance)")
+                    }
+                    Spacer(minLength: 0)
+                    if let views = user.profileViews {
+                        Label("Просмотры · \(views)", systemImage: "eye")
+                            .foregroundStyle(Theme.muted)
+                            .accessibilityLabel("Просмотры профиля: \(views)")
+                    }
                 }
+                .font(.gram(14, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.unread) }
             meta(user)

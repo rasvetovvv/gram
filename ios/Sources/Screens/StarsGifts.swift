@@ -100,7 +100,7 @@ struct StoriesBar: View {
                                 .overlay(Circle().stroke(Theme.canvas, lineWidth: 2))
                         }
                         .padding(4)
-                        Text("Ваша история").font(.gram(11)).lineLimit(1)
+                        Text("Моя история").font(.gram(11)).lineLimit(1).minimumScaleFactor(0.85)
                     }
                     .frame(width: 74)
                 }

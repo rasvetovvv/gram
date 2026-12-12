@@ -48,6 +48,8 @@ struct MainView: View {
                     HStack(spacing: 0) {
                         ForEach(AppSection.allCases) { item in
                             NavigationStack(path: path(item)) { screen(item) }
+                                // Only the outer pager locks when a detail screen is open.
+                                .environment(\.isScrollEnabled, true)
                                 .containerRelativeFrame(.horizontal)
                                 .id(item)
                         }
