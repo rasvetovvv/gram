@@ -13,6 +13,12 @@ actor PhotoStore {
         guard url.host == API.origin.host, url.scheme == "https" else { throw URLError(.badURL) }
         let key = "\(maxPixel)|\(url.absoluteString)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
+        let data = try await original(url)
+        return try decode(data, key: key, maxPixel: maxPixel)
+    }
+
+    func original(_ url: URL) async throws -> Data {
+        guard url.host == API.origin.host, url.scheme == "https" else { throw URLError(.badURL) }
         let data: Data
         #if targetEnvironment(simulator)
         if Demo.enabled, url.path.hasPrefix("/demo/image-") {
@@ -23,6 +29,10 @@ actor PhotoStore {
         #else
         data = try await download(url)
         #endif
+        return data
+    }
+
+    private func decode(_ data: Data, key: NSString, maxPixel: Int) throws -> UIImage {
         try Task.checkCancellation()
         let settings: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

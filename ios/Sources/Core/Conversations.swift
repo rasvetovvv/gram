@@ -96,7 +96,7 @@ enum ConversationHistory {
 
 enum PhotoSize {
     static func inline(_ size: CGSize, available: CGFloat) -> CGSize {
-        guard size.width > 0, size.height > 0, available > 0 else { return .zero }
+        guard size.width > 0, size.height > 0, available > 0 else { return CGSize(width: 0, height: 0) }
         let factor = min(1, min(254, available) / size.width, 306 / size.height)
         return CGSize(width: size.width * factor, height: size.height * factor)
     }

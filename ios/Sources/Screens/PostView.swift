@@ -14,6 +14,7 @@ struct PostView: View {
     @State private var receipt: String?
     @State private var revealed = false
     @State private var pictureIndex = 0
+    @State private var photoAlbum: PhotoAlbum?
 
     private var path: String { "/api/feed/\(post.id)" }
     private var link: URL { API.shared.url("/post/\(post.id)") }
@@ -74,6 +75,7 @@ struct PostView: View {
                 if Demo.screen == "viewers" { panel = .viewers }
             }
         }
+        .fullScreenCover(item: $photoAlbum) { PhotoViewer(album: $0) }
         .sheet(item: $panel) { action in
             Group {
                 switch action {
@@ -163,6 +165,15 @@ struct PostView: View {
         }
     }
 
+    private func showPicture(_ index: Int) {
+        let items = post.pictures.enumerated().compactMap { pair -> GalleryPhoto? in
+            guard let url = API.shared.media(pair.element) else { return nil }
+            return GalleryPhoto(id: String(pair.offset), url: url, title: post.communityTitle ?? post.author?.name ?? "Публикация",
+                                date: post.createdAt, caption: post.content)
+        }
+        photoAlbum = PhotoAlbum(items, selected: String(index))
+    }
+
     @ViewBuilder private var attachments: some View {
         if post.sensitive == true && !revealed && (post.picture != nil || post.videoUrl != nil) {
             Button { revealed = true } label: {
@@ -180,7 +191,13 @@ struct PostView: View {
                         if let image = phase.image { image.resizable().scaledToFit() }
                         else if phase.error != nil { Image(systemName: "photo").foregroundStyle(Theme.muted) }
                         else { ProgressView() }
-                    }.tag(index)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { showPicture(index) }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel("Открыть фото \(index + 1)")
+                    .tag(index)
                 }
             }.tabViewStyle(.page(indexDisplayMode: .never))
             .frame(height: 300).background(Theme.surface)

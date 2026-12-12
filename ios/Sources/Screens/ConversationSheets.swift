@@ -192,6 +192,7 @@ struct ConversationInfo: View {
     @State private var timer: Int?
     @State private var removing: User?
     @State private var selectedMedia: ChatDetails.Attachment?
+    @State private var album: PhotoAlbum?
 
     private var chat: Chat { info?.chat ?? initial }
     private var path: String { "/api/chats/\(initial.id)" }
@@ -244,6 +245,7 @@ struct ConversationInfo: View {
         }
         .sheet(item: $gift) { GiftSheet(gift: $0).presentationDetents([.medium, .large]) }
         .sheet(item: $selectedMedia) { file in SharedMedia(file: file) }
+        .fullScreenCover(item: $album) { PhotoViewer(album: $0) }
         .alert("Название группы", isPresented: $renaming) {
             TextField("Название", text: $newName)
             Button("Отмена", role: .cancel) {}
@@ -300,7 +302,15 @@ struct ConversationInfo: View {
             let rows = tab == 1 ? details.media : details.files
             if rows.isEmpty { Text(tab == 1 ? "Медиа пока нет" : "Файлов пока нет").foregroundStyle(Theme.muted) }
             ForEach(rows) { file in
-                Button { selectedMedia = file } label: {
+                Button {
+                    if file.kind == "image" {
+                        let items = details.media.reversed().compactMap { item -> GalleryPhoto? in
+                            guard item.kind == "image", let url = API.shared.media(item.url) else { return nil }
+                            return GalleryPhoto(id: item.messageId, url: url, title: chat.displayTitle)
+                        }
+                        album = PhotoAlbum(items, selected: file.messageId)
+                    } else { selectedMedia = file }
+                } label: {
                     HStack {
                         if file.kind == "image" {
                             AsyncImage(url: API.shared.media(file.url)) { image in image.resizable().scaledToFill() } placeholder: { Color.clear }
@@ -363,7 +373,6 @@ struct SharedMedia: View {
     @State private var localFile: URL?
     @State private var temporaryDirectory: URL?
     @State private var problem: String?
-    @State private var zoom: CGFloat = 1
 
     var body: some View {
         NavigationStack {
@@ -373,14 +382,6 @@ struct SharedMedia: View {
                     if let localFile {
                         ShareLink(item: localFile) { Label("Сохранить или открыть", systemImage: "square.and.arrow.up") }
                     } else { ProgressView("Загрузка файла") }
-                } else if file.kind == "image" {
-                    AsyncImage(url: API.shared.media(file.url)) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFit().scaleEffect(zoom)
-                                .gesture(MagnifyGesture().onChanged { zoom = min(4, max(1, $0.magnification)) }.onEnded { _ in zoom = 1 })
-                        } else if phase.error != nil { Text("Не удалось загрузить фото") }
-                        else { ProgressView() }
-                    }
                 } else { VideoPlayer(player: player) }
             }
             .navigationTitle(file.name ?? "").navigationBarTitleDisplayMode(.inline)
@@ -398,7 +399,6 @@ struct SharedMedia: View {
             problem = "Адрес вложения недоступен"
             return
         }
-        if file.kind == "image" { return }
         if file.kind != "file" { player = AVPlayer(url: url); return }
         do {
             let (download, response) = try await URLSession.shared.download(from: url)

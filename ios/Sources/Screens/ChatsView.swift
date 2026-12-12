@@ -414,6 +414,9 @@ struct ChatView: View {
     @State private var makingVoice = false
     @State private var showingInfo = false
     @State private var opened: ChatDetails.Attachment?
+    @State private var photos: PhotoAlbum?
+    @State private var galleryCommand: GalleryCommand?
+    @State private var jumpTo: String?
     @State private var searching = false
     @State private var query = ""
     @State private var match = 0
@@ -491,6 +494,10 @@ struct ChatView: View {
             guard Demo.enabled else { return }
             if Demo.screen == "info" { showingInfo = true }
             if Demo.screen == "voice" { makingVoice = true }
+            if Demo.screen == "viewer" {
+                await load()
+                photos = PhotoAlbum.messages(messages, selected: "f2", title: chat.displayTitle)
+            }
             if Demo.screen == "keyboard" {
                 try? await Task.sleep(for: .milliseconds(1400))
                 guard !Task.isCancelled else { return }
@@ -506,6 +513,9 @@ struct ChatView: View {
             MessageForwardSheet(chatID: chat.id, message: message) { receipt = $0 }
         }
         .sheet(item: $opened) { file in SharedMedia(file: file) }
+        .fullScreenCover(item: $photos, onDismiss: finishGallery) { album in
+            PhotoViewer(album: album) { galleryCommand = $0 }
+        }
         .sheet(isPresented: $makingVoice) {
             VoiceComposer(chatID: chat.id, replyID: replyTo?.id) { sent in
                 replyTo = nil
@@ -564,7 +574,7 @@ struct ChatView: View {
                             MessageView(message: message, peerName: chat.other?.name, design: currentDesign, isGroup: chat.isGroup == true,
                                 react: { emoji in Task { await react(message, emoji) } },
                                 claim: { Task { await claim(message) } },
-                                open: { opened = $0 },
+                                open: openAttachment,
                                 vote: { index in Task { await vote(message, index) } },
                                 quote: { id in
                                     if messages.contains(where: { $0.id == id }) { withAnimation { proxy.scrollTo(id, anchor: .center) } }
@@ -585,6 +595,11 @@ struct ChatView: View {
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
                 }
+                .onChange(of: jumpTo) { _, id in
+                    guard let id else { return }
+                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    jumpTo = nil
+                }
                 .onChange(of: messages.last?.id) { old, id in
                     guard id != nil && !searching else { return }
                     if tailVisible || old == nil || messages.last?.isMine == true { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -598,6 +613,28 @@ struct ChatView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func openAttachment(_ file: ChatDetails.Attachment) {
+        typing = false
+        if file.kind == "image" {
+            photos = PhotoAlbum.messages(messages, selected: file.messageId, title: chat.displayTitle)
+        } else {
+            opened = file
+        }
+    }
+
+    private func finishGallery() {
+        guard let action = galleryCommand else { return }
+        galleryCommand = nil
+        switch action {
+        case .forward(let id):
+            forwarding = messages.first { $0.id == id && $0.isTransferable }
+        case .remove(let id):
+            deleting = messages.first { $0.id == id }
+        case .jump(let id):
+            jumpTo = id
         }
     }
 
