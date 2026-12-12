@@ -74,7 +74,7 @@ struct PhotoViewer: View {
                     header
                     Spacer(minLength: 10)
                     footer
-                }.opacity(max(0, 1 - offset / 120))
+                }.opacity(max(0, 1 - Double(offset) / 120))
                     .transition(.opacity)
             }
             if work { ProgressView().padding(20).glassCapsule() }
