@@ -35,9 +35,19 @@ xcrun simctl ui "$UDID" appearance dark || true
 xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 || true
 xcrun simctl install "$UDID" "$APP"
 
+swiftc tools/CheckScreen.swift -o "$PWD/build-sim/check-screen"
 for screen in "$@"; do
   xcrun simctl launch --terminate-running-process "$UDID" xyz.imlarp.gram.ios -GRAMDemo -GRAMScreen "$screen" > /dev/null
-  sleep 7
-  xcrun simctl io "$UDID" screenshot --type=png "$OUT/$screen.png" > /dev/null 2>&1
+  sleep 6
+  for attempt in 1 2 3 4; do
+    xcrun simctl io "$UDID" screenshot --type=png "$OUT/$screen.png" > /dev/null 2>&1
+    if "$PWD/build-sim/check-screen" "$OUT/$screen.png"; then break; fi
+    if [ "$attempt" -eq 4 ]; then
+      echo "::error::Empty content in $screen after four captures"
+      exit 1
+    fi
+    echo "Waiting for $screen to draw"
+    sleep 4
+  done
   echo "shot $screen"
 done

@@ -25,7 +25,7 @@ enum Demo {
         case "explore": return .explore
         case "alerts": return .alerts
         case "contacts": return .contacts
-        case "settings", "profile", "centered", "peer", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy", "folders": return .settings
+        case "settings", "profile", "centered", "peer", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy", "folders", "design": return .settings
         default: return .chats
         }
     }
@@ -51,6 +51,7 @@ enum Demo {
         case "stars": return [.settings: NavigationPath([SettingsRoute.stars])]
         case "gifts": return [.settings: NavigationPath([SettingsRoute.gifts])]
         case "folders": return [.settings: NavigationPath([SettingsRoute.folders])]
+        case "design": return [.settings: NavigationPath([SettingsRoute.chatDesign])]
         case "privacy": return [.settings: NavigationPath([SettingsRoute.privacy])]
         default: break
         }
@@ -129,7 +130,11 @@ enum Demo {
         case "/api/stars/transactions": body = #"[{"id":"t1","amount":-350,"description":"Подарок «Plush Pepe» для @lena","created_at":"2026-12-08T19:20:00Z"},{"id":"t2","amount":1000,"description":"Пополнение","created_at":"2026-12-07T12:00:00Z"}]"#
         case "/api/premium/plan": body = #"{"price_stars":299,"period_days":30,"stars_balance":4200,"benefits":[{"slug":"look","title":"Оформление имени","description":"Цвет, шрифт и эффект имени"},{"slug":"limits","title":"Больше лимитов","description":"Длиннее «О себе», больше ссылок и фото"}],"limits":[{"slug":"bio","title":"«О себе»","free":70,"premium":140},{"slug":"images","title":"Фото в посте","free":4,"premium":10}]}"#
         case "/api/users/me/settings": body = #"{"show_online":true,"private_account":false,"who_can_message":"everyone","show_birthday":true,"accept_gifts":true}"#
-        case "/api/users/me/privacy": body = #"{"rules":[]}"#
+        case "/api/users/me/privacy":
+            let list = ["PROFILE_PHOTO", "BIO", "GIFTS", "LAST_SEEN", "BIRTHDAY", "MESSAGES"].map {
+                #"{"rule":"\#($0)","audience":"everyone","allow":[],"deny":[]}"#
+            }
+            body = "{\"rules\":[\(list.joined(separator: ","))]}"
         case "/api/auth/sessions": body = "[]"
         default:
             if route.hasPrefix("/api/chats/"), route.hasSuffix("/messages") { body = messages }

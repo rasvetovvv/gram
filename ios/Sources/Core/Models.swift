@@ -422,3 +422,32 @@ enum DateText {
         return formatter.string(from: date)
     }
 }
+
+struct AccountSettings: Codable {
+    var showOnline: Bool?
+    var privateAccount: Bool?
+    var whoCanMessage: String?
+    var showBirthday: Bool?
+    var acceptGifts: Bool?
+    var acceptUsernames: Bool?
+    var showBalance: Bool?
+    var wallEnabled: Bool?
+    var wallAccess: String?
+    var commentAccess: String?
+    var whoCanAddToGroups: String?
+    var ghostStories: Bool?
+    var ghostRead: Bool?
+    var notifyLikes: Bool?
+    var notifyComments: Bool?
+    var notifyFollows: Bool?
+    var notifyGifts: Bool?
+    var notifyMessages: Bool?
+    var notifyStars: Bool?
+
+    // Only encode the property that was touched. Another device may have changed the rest.
+    static func change<T>(_ key: WritableKeyPath<AccountSettings, T?>, to value: T) -> AccountSettings {
+        var patch = AccountSettings()
+        patch[keyPath: key] = value
+        return patch
+    }
+}

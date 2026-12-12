@@ -2,25 +2,10 @@ import SwiftUI
 
 /// Settings pages wired to the website API, so a change here is the same change on imlarp.xyz.
 enum SettingsRoute: Hashable {
-    case account, appearance, privacy, notifications, devices, saved, gifts, stars, premium, shop, folders
+    case account, appearance, privacy, notifications, devices, saved, gifts, stars, premium, shop, folders, chatDesign
 }
 
 // MARK: Privacy
-
-struct AccountSettings: Codable {
-    var showOnline: Bool?
-    var privateAccount: Bool?
-    var whoCanMessage: String?
-    var showBirthday: Bool?
-    var acceptGifts: Bool?
-    var ghostRead: Bool?
-    var notifyLikes: Bool?
-    var notifyComments: Bool?
-    var notifyFollows: Bool?
-    var notifyGifts: Bool?
-    var notifyMessages: Bool?
-    var notifyStars: Bool?
-}
 
 struct PrivacyRule: Codable, Hashable {
     var rule: String
@@ -43,90 +28,156 @@ struct RuleName: Identifiable {
     var id: String { key }
 }
 
-struct PrivacyView: View {
-    @State private var settings = AccountSettings()
-    @State private var rules: [String: PrivacyRule] = [:]
-    @State private var problem: String?
+@MainActor
+private final class AccountPreferences: ObservableObject {
+    @Published var settings = AccountSettings()
+    @Published var rules: [String: PrivacyRule] = [:]
+    @Published var busy = false
+    @Published var loaded = false
+    @Published var problem: String?
 
+    func load(privacy: Bool) async {
+        guard !busy else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
+        do {
+            let profile = try await API.shared.get("/api/users/me/settings", as: AccountSettings.self)
+            if privacy {
+                let page = try await API.shared.get("/api/users/me/privacy", as: PrivacyRules.self)
+                rules = Dictionary(page.rules.map { ($0.rule, $0) }, uniquingKeysWith: { _, last in last })
+            }
+            settings = profile
+            synchronizeRules()
+            loaded = true
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+
+    private func synchronizeRules() {
+        rules["LAST_SEEN"]?.audience = settings.showOnline == false ? "nobody" : "everyone"
+        rules["BIRTHDAY"]?.audience = settings.showBirthday == false ? "nobody" : "everyone"
+        rules["MESSAGES"]?.audience = settings.whoCanMessage ?? "everyone"
+    }
+
+    func value<T>(_ key: WritableKeyPath<AccountSettings, T?>, fallback: T) -> Binding<T> {
+        Binding(get: { self.settings[keyPath: key] ?? fallback }, set: { value in
+            guard !self.busy && self.loaded else { return }
+            let previous = self.settings
+            self.settings[keyPath: key] = value
+            let patch = AccountSettings.change(key, to: value)
+            self.busy = true
+            self.problem = nil
+            Task {
+                defer { self.busy = false }
+                do {
+                    self.settings = try await API.shared.patch("/api/users/me/settings", patch, as: AccountSettings.self)
+                    self.synchronizeRules()
+                } catch {
+                    self.settings = previous
+                    self.problem = error.localizedDescription
+                }
+            }
+        })
+    }
+
+    func audience(_ key: String) -> Binding<String> {
+        Binding(get: { self.rules[key]?.audience ?? "everyone" }, set: { value in
+            guard !self.busy, let current = self.rules[key] else { return }
+            self.busy = true
+            self.problem = nil
+            self.rules[key]?.audience = value
+            Task {
+                defer { self.busy = false }
+                do {
+                    let list = try await API.shared.get("/api/users/me/privacy", as: PrivacyRules.self)
+                    guard let fresh = list.rules.first(where: { $0.rule == key }) else { throw URLError(.badServerResponse) }
+                    let change = PrivacyRuleUpdate(audience: value, allowIds: fresh.allow.map(\.id), denyIds: fresh.deny.map(\.id))
+                    self.rules[key] = try await API.shared.put("/api/users/me/privacy/\(key)", change, as: PrivacyRule.self)
+                } catch {
+                    self.rules[key] = current
+                    self.problem = error.localizedDescription
+                }
+            }
+        })
+    }
+}
+
+struct PrivacyView: View {
+    @StateObject private var prefs = AccountPreferences()
     private let audienceRules = [RuleName(key: "PROFILE_PHOTO", title: "Фото профиля"), RuleName(key: "BIO", title: "О себе"), RuleName(key: "GIFTS", title: "Витрина подарков")]
     private let exceptionRules = [RuleName(key: "LAST_SEEN", title: "Время в сети"), RuleName(key: "BIRTHDAY", title: "День рождения"), RuleName(key: "MESSAGES", title: "Сообщения")]
 
     var body: some View {
         Form {
-            Section {
-                toggle("Показывать, когда я в сети", \.showOnline)
-                toggle("Закрытый аккаунт", \.privateAccount)
-                toggle("Показывать день рождения", \.showBirthday)
-                toggle("Принимать подарки", \.acceptGifts)
-                Picker("Кто может писать", selection: Binding(get: { settings.whoCanMessage ?? "everyone" },
-                                                               set: { value in settings.whoCanMessage = value; Task { await save() } })) {
-                    Text("Все").tag("everyone")
-                    Text("На кого я подписан").tag("following")
-                    Text("Никто").tag("nobody")
-                }
-            }
-            Section {
-                ForEach(audienceRules) { item in
-                    Picker(item.title, selection: audience(for: item.key)) {
-                        Text("Все").tag("everyone")
-                        Text("На кого я подписан").tag("following")
-                        Text("Никто").tag("nobody")
+            if prefs.loaded {
+                Section("Профиль") {
+                    Toggle("Закрытый аккаунт", isOn: prefs.value(\.privateAccount, fallback: false))
+                    Toggle("Время в сети", isOn: prefs.value(\.showOnline, fallback: true))
+                    Toggle("День рождения", isOn: prefs.value(\.showBirthday, fallback: true))
+                    Toggle("Баланс звёзд", isOn: prefs.value(\.showBalance, fallback: true))
+                    ForEach(audienceRules) { item in
+                        access(item.title, selection: prefs.audience(item.key)).disabled(prefs.rules[item.key] == nil)
                     }
                 }
-            } header: {
-                Text("Кто что видит")
-            } footer: {
-                Text("Те же правила, что в настройках сайта и Android-приложения.")
-            }
-            Section("Исключения") {
-                ForEach(audienceRules + exceptionRules) { item in
-                    NavigationLink {
-                        ExceptionsView(key: item.key, title: item.title, rule: rules[item.key]) { updated in rules[item.key] = updated }
-                    } label: {
-                        HStack {
-                            Text(item.title)
-                            Spacer()
-                            let count = (rules[item.key]?.allow.count ?? 0) + (rules[item.key]?.deny.count ?? 0)
-                            if count > 0 { Text("\(count)").foregroundStyle(Theme.muted) }
+                Section("Публикации") {
+                    Toggle("Стена", isOn: prefs.value(\.wallEnabled, fallback: true))
+                    if prefs.settings.wallEnabled != false {
+                        access("Записи на стене", selection: prefs.value(\.wallAccess, fallback: "everyone"), followers: true)
+                    }
+                    access("Комментарии", selection: prefs.value(\.commentAccess, fallback: "everyone"), followers: true)
+                }
+                Section("Общение") {
+                    access("Кто может писать", selection: prefs.value(\.whoCanMessage, fallback: "everyone"))
+                    access("Приглашения в группы", selection: prefs.value(\.whoCanAddToGroups, fallback: "everyone"))
+                    Toggle("Принимать подарки", isOn: prefs.value(\.acceptGifts, fallback: true))
+                    Toggle("Принимать юзернеймы", isOn: prefs.value(\.acceptUsernames, fallback: true))
+                }
+                Section("Исключения") {
+                    ForEach(audienceRules + exceptionRules) { item in
+                        if let rule = prefs.rules[item.key] {
+                            NavigationLink {
+                                ExceptionsView(key: item.key, title: item.title, rule: rule) { saved in prefs.rules[item.key] = saved }
+                            } label: {
+                                HStack {
+                                    Text(item.title)
+                                    Spacer()
+                                    let count = rule.allow.count + rule.deny.count
+                                    if count > 0 { Text("\(count)").foregroundStyle(Theme.muted) }
+                                }
+                            }
                         }
                     }
                 }
-            }
-            if let problem { Section { Text(problem).foregroundStyle(Theme.unread) } }
+                Section {
+                    Toggle("Читать без отметки", isOn: prefs.value(\.ghostRead, fallback: false))
+                    Toggle("Смотреть истории незаметно", isOn: prefs.value(\.ghostStories, fallback: false))
+                } header: {
+                    Text("GRAM Premium")
+                } footer: {
+                    Text("Эти функции требуют Premium. После отключения скрытого чтения собеседники увидят отметки о прочтении.")
+                }
+            } else if prefs.busy { ProgressView() }
+            else { Button("Загрузить заново") { Task { await prefs.load(privacy: true) } } }
         }
+        .disabled(prefs.busy)
         .scrollContentBackground(.hidden)
         .background(Theme.canvas)
         .navigationTitle("Конфиденциальность")
-        .task { await load() }
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await prefs.load(privacy: true) }
+        .refreshable { await prefs.load(privacy: true) }
+        .alert("Настройки", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(prefs.problem ?? "") }
     }
 
-    private func toggle(_ title: String, _ key: WritableKeyPath<AccountSettings, Bool?>) -> some View {
-        Toggle(title, isOn: Binding(get: { settings[keyPath: key] ?? true },
-                                    set: { value in settings[keyPath: key] = value; Task { await save() } }))
-    }
-
-    private func audience(for key: String) -> Binding<String> {
-        Binding(get: { rules[key]?.audience ?? "everyone" }, set: { value in
-            Task {
-                let current = rules[key]
-                let update = PrivacyRuleUpdate(audience: value, allowIds: current?.allow.map(\.id) ?? [], denyIds: current?.deny.map(\.id) ?? [])
-                do { rules[key] = try await API.shared.put("/api/users/me/privacy/\(key)", update, as: PrivacyRule.self) }
-                catch { problem = error.localizedDescription }
-            }
-        })
-    }
-
-    private func load() async {
-        do {
-            settings = try await API.shared.get("/api/users/me/settings", as: AccountSettings.self)
-            let list = try await API.shared.get("/api/users/me/privacy", as: PrivacyRules.self)
-            rules = Dictionary(uniqueKeysWithValues: list.rules.map { ($0.rule, $0) })
-        } catch { problem = error.localizedDescription }
-    }
-
-    private func save() async {
-        do { settings = try await API.shared.patch("/api/users/me/settings", settings, as: AccountSettings.self) }
-        catch { problem = error.localizedDescription }
+    private func access(_ title: String, selection: Binding<String>, followers: Bool = false) -> some View {
+        Picker(title, selection: selection) {
+            Text("Все").tag("everyone")
+            if followers { Text("Подписчики").tag("followers") }
+            else { Text("Мои подписки").tag("following") }
+            Text("Никто").tag("nobody")
+        }
     }
 }
 
@@ -136,7 +187,9 @@ struct ExceptionsView: View {
     let title: String
     @State var rule: PrivacyRule?
     let changed: (PrivacyRule) -> Void
-    @State private var handle = ""
+    @State private var allowHandle = ""
+    @State private var denyHandle = ""
+    @State private var updating = false
     @State private var problem: String?
 
     var body: some View {
@@ -148,6 +201,8 @@ struct ExceptionsView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.canvas)
         .navigationTitle(title)
+        .disabled(updating)
+        .navigationBarBackButtonHidden(updating)
     }
 
     private func list(_ header: String, people: [User], always: Bool) -> some View {
@@ -157,14 +212,20 @@ struct ExceptionsView: View {
                     .swipeActions { Button("Убрать", role: .destructive) { Task { await remove(person, always: always) } } }
             }
             HStack {
-                TextField("@ник", text: $handle).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("Добавить") { Task { await add(always: always) } }.disabled(handle.isEmpty)
+                TextField("@ник", text: always ? $allowHandle : $denyHandle).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Добавить") { Task { await add(always: always) } }.disabled((always ? allowHandle : denyHandle).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
     }
 
     private func add(always: Bool) async {
-        let name = handle.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "@", with: "")
+        guard !updating else { return }
+        let input = (always ? allowHandle : denyHandle).trimmingCharacters(in: .whitespacesAndNewlines)
+        let username = input.hasPrefix("@") ? String(input.dropFirst()) : input
+        guard !username.isEmpty, let name = username.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return }
+        updating = true
+        problem = nil
+        defer { updating = false }
         do {
             let person = try await API.shared.get("/api/users/\(name)", as: User.self)
             var allow = rule?.allow ?? [], deny = rule?.deny ?? []
@@ -172,11 +233,15 @@ struct ExceptionsView: View {
             deny.removeAll { $0.id == person.id }
             if always { allow.append(person) } else { deny.append(person) }
             try await save(allow: allow, deny: deny)
-            handle = ""
+            if always { allowHandle = "" } else { denyHandle = "" }
         } catch { problem = error.localizedDescription }
     }
 
     private func remove(_ person: User, always: Bool) async {
+        guard !updating else { return }
+        updating = true
+        problem = nil
+        defer { updating = false }
         var allow = rule?.allow ?? [], deny = rule?.deny ?? []
         allow.removeAll { $0.id == person.id }
         deny.removeAll { $0.id == person.id }
@@ -184,7 +249,15 @@ struct ExceptionsView: View {
     }
 
     private func save(allow: [User], deny: [User]) async throws {
-        let update = PrivacyRuleUpdate(audience: rule?.audience ?? "everyone", allowIds: allow.map(\.id), denyIds: deny.map(\.id))
+        let latest = try await API.shared.get("/api/users/me/privacy", as: PrivacyRules.self)
+        guard let fresh = latest.rules.first(where: { $0.rule == key }) else { throw URLError(.badServerResponse) }
+        guard fresh.audience == rule?.audience, Set(fresh.allow.map(\.id)) == Set(rule?.allow.map(\.id) ?? []),
+              Set(fresh.deny.map(\.id)) == Set(rule?.deny.map(\.id) ?? []) else {
+            rule = fresh
+            changed(fresh)
+            throw NSError(domain: "GRAM.Privacy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Правило изменилось на другом устройстве. Проверьте обновлённый список и повторите действие."])
+        }
+        let update = PrivacyRuleUpdate(audience: fresh.audience, allowIds: allow.map(\.id), denyIds: deny.map(\.id))
         let saved = try await API.shared.put("/api/users/me/privacy/\(key)", update, as: PrivacyRule.self)
         rule = saved
         changed(saved)
@@ -194,38 +267,31 @@ struct ExceptionsView: View {
 // MARK: Notifications
 
 struct NotificationSettingsView: View {
-    @State private var settings = AccountSettings()
-    @State private var problem: String?
+    @StateObject private var prefs = AccountPreferences()
 
     var body: some View {
         Form {
-            Section("Что присылать") {
-                toggle("Сообщения", \.notifyMessages)
-                toggle("Лайки", \.notifyLikes)
-                toggle("Комментарии", \.notifyComments)
-                toggle("Подписчики", \.notifyFollows)
-                toggle("Подарки", \.notifyGifts)
-                toggle("Звёзды", \.notifyStars)
-            }
-            if let problem { Section { Text(problem).foregroundStyle(Theme.unread) } }
+            if prefs.loaded {
+                Section("Что присылать") {
+                    Toggle("Сообщения", isOn: prefs.value(\.notifyMessages, fallback: true))
+                    Toggle("Лайки", isOn: prefs.value(\.notifyLikes, fallback: true))
+                    Toggle("Комментарии", isOn: prefs.value(\.notifyComments, fallback: true))
+                    Toggle("Подписчики", isOn: prefs.value(\.notifyFollows, fallback: true))
+                    Toggle("Подарки", isOn: prefs.value(\.notifyGifts, fallback: true))
+                    Toggle("Звёзды", isOn: prefs.value(\.notifyStars, fallback: true))
+                }
+            } else if prefs.busy { ProgressView() }
+            else { Button("Загрузить заново") { Task { await prefs.load(privacy: false) } } }
         }
+        .disabled(prefs.busy)
         .scrollContentBackground(.hidden)
         .background(Theme.canvas)
-        .navigationTitle("Уведомления и звуки")
-        .task {
-            do { settings = try await API.shared.get("/api/users/me/settings", as: AccountSettings.self) }
-            catch { problem = error.localizedDescription }
-        }
-    }
-
-    private func toggle(_ title: String, _ key: WritableKeyPath<AccountSettings, Bool?>) -> some View {
-        Toggle(title, isOn: Binding(get: { settings[keyPath: key] ?? true }, set: { value in
-            settings[keyPath: key] = value
-            Task {
-                do { settings = try await API.shared.patch("/api/users/me/settings", settings, as: AccountSettings.self) }
-                catch { problem = error.localizedDescription }
-            }
-        }))
+        .navigationTitle("Уведомления")
+        .task { await prefs.load(privacy: false) }
+        .refreshable { await prefs.load(privacy: false) }
+        .alert("Настройки", isPresented: Binding(get: { prefs.problem != nil }, set: { if !$0 { prefs.problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(prefs.problem ?? "") }
     }
 }
 

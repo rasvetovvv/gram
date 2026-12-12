@@ -395,6 +395,8 @@ struct NewChatView: View {
 /// The visible conversation owns its history, draft, selection and sheet state.
 struct ChatView: View {
     @State var chat: Chat
+    @AppStorage(ChatDesign.key) private var savedDesign = Data()
+    private var design: ChatDesign { ChatDesign.read(savedDesign, premium: account.me?.isPremium == true) }
     @State private var messages: [Message] = []
     @State private var draft = ""
     @State private var problem: String?
@@ -442,7 +444,7 @@ struct ChatView: View {
             } else {
                 history
                     .safeAreaInset(edge: .bottom) { composer }
-                    .background { wallpaper.ignoresSafeArea() }
+                    .background { ChatWallpaperView(design: design).ignoresSafeArea() }
                     .task(id: phase) { if phase == .active { await poll() } }
             }
         }
@@ -511,6 +513,7 @@ struct ChatView: View {
 
     private var history: some View {
         let ids = found
+        let currentDesign = design
         let hit = ids.indices.contains(match) ? ids[match] : nil
         return ScrollViewReader { proxy in
             VStack(spacing: 0) {
@@ -535,7 +538,7 @@ struct ChatView: View {
                             }.disabled(loadingOlder).font(.gram(14, .semibold)).padding(10).glassCapsule()
                         }
                         ForEach(messages) { message in
-                            MessageView(message: message, peerName: chat.other?.name, isGroup: chat.isGroup == true,
+                            MessageView(message: message, peerName: chat.other?.name, design: currentDesign, isGroup: chat.isGroup == true,
                                 react: { emoji in Task { await react(message, emoji) } },
                                 claim: { Task { await claim(message) } },
                                 open: { opened = $0 },
@@ -608,15 +611,6 @@ struct ChatView: View {
         if chat.kind == "saved" { return "заметки для себя" }
         if chat.isGroup == true { return "\(chat.membersCount ?? 0) участн." }
         return chat.other?.isOnline == true ? "в сети" : "был(а) недавно"
-    }
-
-    private var wallpaper: some View {
-        ZStack {
-            Color(hex: 0x121222)
-            RadialGradient(colors: [Color(hex: 0xa984ff).opacity(0.5), .clear], center: UnitPoint(x: 0.15, y: 0.2), startRadius: 0, endRadius: 320)
-            RadialGradient(colors: [Theme.accent.opacity(0.45), .clear], center: UnitPoint(x: 0.85, y: 0.35), startRadius: 0, endRadius: 300)
-            RadialGradient(colors: [Color(hex: 0x5fd97a).opacity(0.3), .clear], center: UnitPoint(x: 0.4, y: 0.9), startRadius: 0, endRadius: 320)
-        }
     }
 
     @ViewBuilder private func menu(for message: Message) -> some View {
@@ -886,6 +880,7 @@ struct ChatView: View {
 struct MessageView: View {
     let message: Message
     let peerName: String?
+    var design = ChatDesign()
     var isGroup = false
     var react: (String) -> Void = { _ in }
     var claim: () -> Void = {}
@@ -984,7 +979,7 @@ struct MessageView: View {
                 Image(systemName: "die.face.\(min(max(dice, 1), 6)).fill").font(.gram(44))
             }
             HStack(alignment: .lastTextBaseline, spacing: 6) {
-                if message.poll == nil, let text = message.content, !text.isEmpty { Text(text).font(.gram(16)) }
+                if message.poll == nil, let text = message.content, !text.isEmpty { Text(text).font(design.textFont) }
                 Spacer(minLength: 0)
                 HStack(spacing: 2) {
                     if message.pinned == true { Image(systemName: "pin.fill") }
@@ -1000,8 +995,8 @@ struct MessageView: View {
             }
         }
         .padding(.horizontal, 11).padding(.vertical, 7)
-        .background(mine ? AnyShapeStyle(LinearGradient(colors: [Color(hex: 0x3f9bf2), Color(hex: 0x2b7fd6)], startPoint: .top, endPoint: .bottom)) : AnyShapeStyle(Color(hex: 0x26262e)),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(mine ? AnyShapeStyle(design.outgoing.fill) : AnyShapeStyle(Color(hex: 0x26262e)),
+                    in: RoundedRectangle(cornerRadius: design.radius, style: .continuous))
         .fixedSize(horizontal: false, vertical: true)
     }
 

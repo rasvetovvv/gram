@@ -119,6 +119,16 @@ import Foundation
         let replyBody = try encoder.encode(CommentInput(content: "Reply", parentId: "b"))
         let responseFields = try JSONSerialization.jsonObject(with: replyBody) as! [String: Any]
         precondition(responseFields["parent_id"] as? String == "b")
+        let privateChange = AccountSettings.change(\.showOnline, to: false)
+        let onlineFields = try JSONSerialization.jsonObject(with: encoder.encode(privateChange)) as! [String: Bool]
+        precondition(onlineFields == ["show_online": false])
+        let alertChange = AccountSettings.change(\.notifyFollows, to: true)
+        let notifyFields = try JSONSerialization.jsonObject(with: encoder.encode(alertChange)) as! [String: Bool]
+        precondition(notifyFields == ["notify_follows": true])
+        let commentChange = AccountSettings.change(\.commentAccess, to: "followers")
+        let accessFields = try JSONSerialization.jsonObject(with: encoder.encode(commentChange)) as! [String: String]
+        precondition(accessFields == ["comment_access": "followers"])
+        print("Preference checks passed: one-field settings patches, explicit false and audience")
         print("Discussion checks passed: nested replies, permissions, cursors, collapse, subtree deletion")
         print("Alert checks passed: entity, missing text, cursor and badge above page size")
         print("API sample passed: group info, folder, pin, edit, voice, 2 votes and post")

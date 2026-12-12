@@ -18,10 +18,10 @@ struct SettingsView: View {
 
     private let general: [SettingItem] = [
         SettingItem(title: "Аккаунт", subtitle: "Имя, ник и «О себе»", icon: "person.circle", value: nil, route: .account),
-        SettingItem(title: "Настройки чатов", subtitle: "Шрифт, размер и оформление диалогов", icon: "bubble.left", value: nil),
+        SettingItem(title: "Настройки чатов", subtitle: "Шрифт, размер и оформление диалогов", icon: "bubble.left", value: nil, route: .chatDesign),
         SettingItem(title: "Конфиденциальность", subtitle: "Кто видит профиль и активность", icon: "key", value: nil, route: .privacy),
         SettingItem(title: "Telegram", subtitle: "Привязка аккаунта — по желанию", icon: "paperplane", value: nil),
-        SettingItem(title: "Уведомления и звуки", subtitle: "Звуки, баннеры и события", icon: "speaker.wave.2", value: nil, route: .notifications),
+        SettingItem(title: "Уведомления", subtitle: "Сообщения, реакции и события", icon: "speaker.wave.2", value: nil, route: .notifications),
         SettingItem(title: "Данные и память", subtitle: "Кэш медиа и место на устройстве", icon: "chart.pie", value: nil),
         SettingItem(title: "История активности", subtitle: "Входы, действия и события", icon: "clock.arrow.circlepath", value: nil),
         SettingItem(title: "Сохранённое", subtitle: "Закладки и важные публикации", icon: "folder", value: nil, route: .saved),
@@ -75,6 +75,7 @@ struct SettingsView: View {
             case .premium: PremiumView()
             case .shop: GiftShopView()
             case .folders: ChatFoldersView()
+            case .chatDesign: ChatDesignView()
             }
         }
         .confirmationDialog("Выйти из аккаунта?", isPresented: $confirmSignOut) {
