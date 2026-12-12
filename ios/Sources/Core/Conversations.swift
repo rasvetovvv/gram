@@ -93,3 +93,11 @@ enum ConversationHistory {
         else if append { rows.append(item) }
     }
 }
+
+enum PhotoSize {
+    static func inline(_ size: CGSize, available: CGFloat) -> CGSize {
+        guard size.width > 0, size.height > 0, available > 0 else { return .zero }
+        let factor = min(1, min(254, available) / size.width, 306 / size.height)
+        return CGSize(width: size.width * factor, height: size.height * factor)
+    }
+}

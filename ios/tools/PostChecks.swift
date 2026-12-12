@@ -128,6 +128,16 @@ import Foundation
         let commentChange = AccountSettings.change(\.commentAccess, to: "followers")
         let accessFields = try JSONSerialization.jsonObject(with: encoder.encode(commentChange)) as! [String: String]
         precondition(accessFields == ["comment_access": "followers"])
+        for size in [CGSize(width: 12, height: 9), CGSize(width: 360, height: 720), CGSize(width: 900, height: 450),
+                     CGSize(width: 480, height: 480), CGSize(width: 100, height: 6000)] {
+            for available in [CGFloat(164), CGFloat(600)] {
+                let result = PhotoSize.inline(size, available: available)
+                precondition(result.width <= min(254, available, size.width) + 0.001)
+                precondition(result.height <= min(306, size.height) + 0.001)
+                precondition(abs(result.width / result.height - size.width / size.height) < 0.0001)
+            }
+        }
+        print("Photo checks passed: portrait, landscape, square, small image and tall screenshot")
         print("Preference checks passed: one-field settings patches, explicit false and audience")
         print("Discussion checks passed: nested replies, permissions, cursors, collapse, subtree deletion")
         print("Alert checks passed: entity, missing text, cursor and badge above page size")

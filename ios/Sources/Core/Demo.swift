@@ -37,7 +37,7 @@ enum Demo {
             if let first = try? decoder.decode([Post].self, from: Data(posts.utf8)).first {
                 return [.home: NavigationPath([first])]
             }
-        case "chat", "info", "group", "transfer", "voice":
+        case "chat", "info", "group", "transfer", "voice", "keyboard", "photos", "viewer":
             if let list = try? decoder.decode([Chat].self, from: Data(chats.utf8)),
                let item = list.first(where: { $0.id == (screen == "group" || screen == "info" ? "c3" : "c1") }) {
                 return [.chats: NavigationPath([item])]
@@ -88,6 +88,20 @@ enum Demo {
             {"chat":{"id":"c3","title":"GRAM · команда","is_group":true,"kind":"group","members_count":3,"is_owner":true,"can_invite":true},
              "members":[{"user":\(me),"is_owner":true},{"user":\(lena),"is_owner":false},{"user":\(mark),"is_owner":false}],
              "links":[],"files":[],"media":[],"gifts":[\(pepe)],"messages_count":48}
+            """
+        case "/api/chats/c1/messages" where screen == "keyboard":
+            body = """
+            [{"id":"k0","sender":\(lena),"is_mine":false,"content":"Мы уже выезжаем. Встретимся на набережной у маяка?","created_at":"2026-12-12T08:40:00Z"},
+             {"id":"k1","sender":\(me),"is_mine":true,"content":"Да","created_at":"2026-12-12T08:41:00Z","read":true},
+             {"id":"k2","sender":\(lena),"is_mine":false,"content":"Отлично","created_at":"2026-12-12T08:42:00Z"},
+             {"id":"k3","sender":\(me),"is_mine":true,"content":"Скоро?","created_at":"2026-12-12T08:43:00Z"},
+             {"id":"k4","sender":\(lena),"is_mine":false,"content":"Через 10 минут","created_at":"2026-12-12T08:44:00Z"}]
+            """
+        case "/api/chats/c1/messages" where screen == "photos" || screen == "viewer":
+            body = """
+            [{"id":"f1","sender":\(lena),"is_mine":false,"media_url":"/demo/image-square","media_kind":"image","created_at":"2026-12-12T08:00:00Z"},
+             {"id":"f2","sender":\(me),"is_mine":true,"media_url":"/demo/image-wide","media_kind":"image","content":"Панорама набережной. Смотри, как много места по краям.","created_at":"2026-12-12T08:01:00Z"},
+             {"id":"f3","sender":\(lena),"is_mine":false,"media_url":"/demo/image-tall","media_kind":"image","created_at":"2026-12-12T08:02:00Z"}]
             """
         case "/api/chats/c3/messages":
             body = """

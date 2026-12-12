@@ -49,6 +49,7 @@ final class Session: ObservableObject {
     func signOut() async {
         _ = try? await API.shared.post("/api/auth/logout", as: Ignored.self)
         API.shared.clearCookies()
+        await PhotoStore.shared.clear()
         me = nil
         state = .signedOut
     }

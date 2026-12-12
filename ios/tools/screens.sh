@@ -29,6 +29,8 @@ print(best[1] if best else "")
 ')
 [ -n "$UDID" ] || { xcrun simctl list devices available; exit 1; }
 xcrun simctl list devices available | grep "$UDID"
+# This is a disposable hosted simulator. Exercise the software keyboard in the chat.
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl boot "$UDID" || true
 xcrun simctl bootstatus "$UDID" -b
 xcrun simctl ui "$UDID" appearance dark || true

@@ -17,7 +17,7 @@ struct ChatDesign: Codable, Equatable {
         let stops: [Color]
         let premium: Bool
 
-        init(_ key: String, _ label: String, _ values: [UInt], premium: Bool = false) {
+        init(_ key: String, _ label: String, _ values: [UInt32], premium: Bool = false) {
             id = key
             name = label
             stops = values.map { Color(hex: $0) }

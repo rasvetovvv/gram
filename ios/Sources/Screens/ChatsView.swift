@@ -428,6 +428,7 @@ struct ChatView: View {
     @State private var changing = Set<String>()
     @EnvironmentObject private var account: Session
     @FocusState private var typing: Bool
+    @State private var keyboardTop = CGFloat.greatestFiniteMagnitude
     @Environment(\.scenePhase) private var phase
     static let quickReactions = ["❤️", "👍", "🔥", "😂", "😮", "😢", "🎉", "👎"]
     private var path: String { "/api/chats/\(chat.id)" }
@@ -442,10 +443,26 @@ struct ChatView: View {
                 ContentUnavailableView("Секретный чат", systemImage: "lock.fill",
                     description: Text("Сквозное шифрование для этого чата на iPhone ещё не подключено."))
             } else {
-                history
-                    .safeAreaInset(edge: .bottom) { composer }
-                    .background { ChatWallpaperView(design: design).ignoresSafeArea() }
-                    .task(id: phase) { if phase == .active { await poll() } }
+                GeometryReader { viewport in
+                    // The horizontal section pager can absorb the system keyboard inset.
+                    // Cover only the part still inside the chat after SwiftUI has resized it.
+                    let overlap = max(0, viewport.frame(in: .global).maxY - keyboardTop)
+                    VStack(spacing: 0) {
+                        history.frame(maxHeight: .infinity)
+                        composer.fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.bottom, overlap)
+                    .frame(width: viewport.size.width, height: viewport.size.height, alignment: .bottom)
+                }
+                .background { ChatWallpaperView(design: design).ignoresSafeArea() }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                    guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+                    keyboardTop = end.minY
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                    keyboardTop = .greatestFiniteMagnitude
+                }
+                .task(id: phase) { if phase == .active { await poll() } }
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -474,6 +491,12 @@ struct ChatView: View {
             guard Demo.enabled else { return }
             if Demo.screen == "info" { showingInfo = true }
             if Demo.screen == "voice" { makingVoice = true }
+            if Demo.screen == "keyboard" {
+                try? await Task.sleep(for: .milliseconds(1400))
+                guard !Task.isCancelled else { return }
+                draft = "Договорились!"
+                typing = true
+            }
             if Demo.screen == "transfer" {
                 await load()
                 forwarding = messages.first
@@ -557,6 +580,11 @@ struct ChatView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .defaultScrollAnchor(.bottom)
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    if typing && !searching && editing == nil && replyTo == nil {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                }
                 .onChange(of: messages.last?.id) { old, id in
                     guard id != nil && !searching else { return }
                     if tailVisible || old == nil || messages.last?.isMine == true { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -671,7 +699,16 @@ struct ChatView: View {
                 }.padding(.horizontal, 12).glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             if chat.writable { input } else { Text("Отправка сообщений недоступна").foregroundStyle(Theme.muted).padding(10) }
-        }.disabled(sending).padding(.horizontal, 10).padding(.bottom, 6)
+        }.padding(.horizontal, 10).padding(.top, 5).padding(.bottom, 6)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if typing {
+                    Spacer()
+                    Button { typing = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
+                        .accessibilityLabel("Скрыть клавиатуру")
+                }
+            }
+        }
     }
 
     private var input: some View {
@@ -685,7 +722,7 @@ struct ChatView: View {
                 } label: {
                     Image(systemName: "paperclip").font(.gram(17, .semibold)).foregroundStyle(.white)
                         .frame(width: 44, height: 44).glassCircle()
-                }.accessibilityLabel("Прикрепить")
+                }.disabled(sending).accessibilityLabel("Прикрепить")
             }
             TextField("Сообщение", text: $draft, axis: .vertical)
                 .focused($typing).lineLimit(1...5)
@@ -771,8 +808,8 @@ struct ChatView: View {
                 let payload = ReplyMessageInput(content: text, replyToId: replyTo?.id, clientMessageId: sendKey.uuidString)
                 let fresh = try await API.shared.post(path + "/messages", payload, as: Message.self)
                 retryText = nil
-                draft = ""
-                replyTo = nil
+                if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
+                if replyTo?.id == payload.replyToId { replyTo = nil }
                 upsert(fresh, append: true)
             }
             problem = nil
@@ -823,8 +860,8 @@ struct ChatView: View {
         var fields = ["caption": draft.trimmingCharacters(in: .whitespacesAndNewlines), "client_message_id": UUID().uuidString]
         if let reply = replyTo?.id { fields["reply_to_id"] = reply }
         let sent = try await API.shared.upload(path + "/messages/media", file: data, name: name, mime: mime, fields: fields, as: Message.self)
-        draft = ""
-        replyTo = nil
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines) == fields["caption"] { draft = "" }
+        if replyTo?.id == fields["reply_to_id"] { replyTo = nil }
         problem = nil
         upsert(sent, append: true)
     }
@@ -961,10 +998,8 @@ struct MessageView: View {
                         open(.init(kind: message.mediaKind ?? "image", url: media, messageId: message.id, name: nil, size: nil))
                     } label: {
                         if message.mediaKind == nil || message.mediaKind == "image" {
-                            AsyncImage(url: url) { phase in
-                                if let image = phase.image { image.resizable().scaledToFit() }
-                                else { Color.white.opacity(0.06).frame(height: 180).overlay(Image(systemName: "photo")) }
-                            }.frame(maxWidth: 240).clipShape(RoundedRectangle(cornerRadius: 14))
+                            ChatPhotoThumbnail(url: url)
+                                .clipShape(RoundedRectangle(cornerRadius: min(14, design.radius), style: .continuous))
                         } else { Label(mediaLabel, systemImage: "play.circle.fill").font(.gram(15, .semibold)) }
                     }.buttonStyle(.plain)
                 }
@@ -978,26 +1013,39 @@ struct MessageView: View {
             if let dice = message.diceValue {
                 Image(systemName: "die.face.\(min(max(dice, 1), 6)).fill").font(.gram(44))
             }
-            HStack(alignment: .lastTextBaseline, spacing: 6) {
-                if message.poll == nil, let text = message.content, !text.isEmpty { Text(text).font(design.textFont) }
-                Spacer(minLength: 0)
-                HStack(spacing: 2) {
-                    if message.pinned == true { Image(systemName: "pin.fill") }
-                    if message.editedAt != nil { Text("ред.") }
-                    Text(DateText.time(message.createdAt))
-                    if mine {
-                        Image(systemName: message.read == true ? "checkmark.circle.fill" : "checkmark")
-                            .font(.gram(10, .bold))
+            if message.poll == nil, let text = message.content, !text.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    if !text.contains(where: { $0.isNewline }) {
+                        HStack(alignment: .lastTextBaseline, spacing: 7) {
+                            Text(text).font(design.textFont).lineLimit(1).fixedSize()
+                            stamp(mine)
+                        }
+                    }
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(text).font(design.textFont).fixedSize(horizontal: false, vertical: true)
+                        stamp(mine)
                     }
                 }
-                .font(.gram(11)).foregroundStyle(.white.opacity(0.6))
-                .fixedSize()
+            } else {
+                stamp(mine)
             }
         }
         .padding(.horizontal, 11).padding(.vertical, 7)
         .background(mine ? AnyShapeStyle(design.outgoing.fill) : AnyShapeStyle(Color(hex: 0x26262e)),
                     in: RoundedRectangle(cornerRadius: design.radius, style: .continuous))
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func stamp(_ mine: Bool) -> some View {
+        HStack(spacing: 2) {
+            if message.pinned == true { Image(systemName: "pin.fill") }
+            if message.editedAt != nil { Text("ред.") }
+            Text(DateText.time(message.createdAt))
+            if mine {
+                Image(systemName: message.read == true ? "checkmark.circle.fill" : "checkmark").font(.gram(10, .bold))
+            }
+        }
+        .font(.gram(11)).foregroundStyle(.white.opacity(0.72)).fixedSize()
     }
 
     private var mediaLabel: String {
