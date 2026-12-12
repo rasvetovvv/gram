@@ -118,6 +118,12 @@ struct ReplyPull {
     private(set) var displacement: CGFloat = 0
     var ready: Bool { displacement >= Self.threshold }
 
+    mutating func finish(dx: CGFloat, dy: CGFloat) -> Bool {
+        defer { self = Self() }
+        track(dx: dx, dy: dy)
+        return ready
+    }
+
     mutating func track(dx: CGFloat, dy: CGFloat) {
         if !started {
             started = true

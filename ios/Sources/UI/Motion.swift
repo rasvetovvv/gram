@@ -59,7 +59,10 @@ struct ReplyDrag: ViewModifier {
     let reply: () -> Void
     @Environment(\.gramMotion) private var motion
     @Environment(\.layoutDirection) private var direction
-    @GestureState private var gesture = ReplyPull()
+    // GestureState can already be reset when onEnded runs. Keep the locked
+    // direction until the release is evaluated, including a late reversal.
+    @State private var gesture = ReplyPull()
+    @GestureState private var dragging = false
     private var sign: CGFloat { direction == .rightToLeft ? 1 : -1 }
 
     func body(content: Content) -> some View {
@@ -82,15 +85,22 @@ struct ReplyDrag: ViewModifier {
             .sensoryFeedback(.impact(weight: .light), trigger: gesture.ready) { before, now in !before && now }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 14, coordinateSpace: .global)
-                    .updating($gesture) { value, state, transaction in
+                    .updating($dragging) { _, active, transaction in
                         transaction.animation = nil
-                        state.track(dx: sign * value.translation.width, dy: value.translation.height)
+                        active = true
+                    }
+                    .onChanged { value in
+                        gesture.track(dx: sign * value.translation.width, dy: value.translation.height)
                     }
                     .onEnded { value in
-                        guard enabled, gesture.horizontal, sign * value.translation.width >= ReplyPull.threshold else { return }
-                        reply()
+                        let accepted = gesture.finish(dx: sign * value.translation.width, dy: value.translation.height)
+                        if enabled && accepted { reply() }
                     },
                 including: enabled ? .all : .subviews
             )
+            .onChange(of: dragging) { _, active in
+                // A cancelled drag does not send onEnded.
+                if !active && gesture.started { gesture = ReplyPull() }
+            }
     }
 }

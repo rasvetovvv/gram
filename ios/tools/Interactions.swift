@@ -63,7 +63,12 @@ final class Interactions: XCTestCase {
         XCTAssertLessThan(message.frame.maxY, send.frame.minY)
         let from = center(message, in: app)
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -140, dy: 1)))
-        XCTAssertTrue(app.staticTexts["chat.reply.preview"].firstMatch.waitForExistence(timeout: 6))
+        let preview = app.staticTexts["chat.reply.preview"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        XCTAssertEqual(preview.label, "Скоро?")
+        XCTAssertLessThanOrEqual(preview.frame.maxY, send.frame.minY)
+        XCTAssertEqual(send.frame.maxY, top - gap, accuracy: 1)
+        XCTAssertEqual(app.textFields["chat.composer"].firstMatch.value as? String, "Договорились!")
         shot("Reply")
     }
 
