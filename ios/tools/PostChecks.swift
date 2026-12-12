@@ -85,10 +85,10 @@ import Foundation
         precondition(sample.messages.contains { $0.voiceDurationMs == 4100 && $0.voicePeaks == [1,2,4,3] })
         precondition(sample.messages.contains { $0.poll?.options.filter(\.mine).count == 2 })
         precondition(sample.post.canEdit == true && sample.post.poll?.options.count == 2)
-        let page = #"{"items":[{"kind":"like","id":"n","entity_id":"post","is_read":false,"text":null}],"next_cursor":"2026-07-12T10:00:00+00:00|key"}"#
-        let alerts = try decoder.decode(AlertsPage.self, from: Data(page.utf8))
+        let alertJSON = #"{"items":[{"kind":"like","id":"n","entity_id":"post","is_read":false,"text":null}],"next_cursor":"2026-07-12T10:00:00+00:00|key"}"#
+        let alerts = try decoder.decode(AlertsPage.self, from: Data(alertJSON.utf8))
         precondition(alerts.items.first?.entityId == "post" && alerts.items.first?.isRead == false)
-        precondition(alerts.nextCursor?.addingPercentEncoding(withAllowedCharacters: .alphanumerics)?.contains("%2B") == true)
+        precondition(alerts.nextCursor?.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics)?.contains("%2B") == true)
         let total = try decoder.decode(AlertCount.self, from: Data(#"{"unread_count":128}"#.utf8))
         precondition(total.unreadCount == 128)
         print("Alert checks passed: entity, missing text, cursor and badge above page size")
