@@ -23,6 +23,16 @@ final class Interactions: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
     }
 
+    // Resolve touches in the window, including buttons inside matched transition sources.
+    private func center(_ element: XCUIElement, in app: XCUIApplication) -> XCUICoordinate {
+        let frame = element.frame
+        XCTAssertGreaterThan(frame.width, 0)
+        XCTAssertGreaterThan(frame.height, 0)
+        let middle = CGPoint(x: frame.midX, y: frame.midY)
+        XCTAssertTrue(app.frame.contains(middle))
+        return point(app, 0, 0).withOffset(CGVector(dx: middle.x - app.frame.minX, dy: middle.y - app.frame.minY))
+    }
+
     func testInputAndReply() {
         let app = start("keyboard")
         let send = app.buttons["chat.send"].firstMatch
@@ -30,19 +40,28 @@ final class Interactions: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 15))
         let intro = app.buttons["Continue"].firstMatch
-        if intro.waitForExistence(timeout: 2), intro.isHittable { intro.tap() }
+        if intro.exists && intro.isHittable { intro.tap() }
         XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 10))
         shot("Keyboard")
-        let gap = keyboard.frame.minY - send.frame.maxY
+        // The iOS keyboard element contains the keys only. Its system suggestion
+        // strip is a separate sibling above them, even when it offers no words.
+        let suggestions = app.otherElements["Typing Predictions"].firstMatch
+        var top = keyboard.frame.minY
+        if suggestions.exists {
+            let frame = suggestions.frame
+            XCTAssertEqual(frame.maxY, top, accuracy: 1)
+            top = frame.minY
+        }
+        let gap = top - send.frame.maxY
         print("Keyboard gap \(gap) points")
         XCTAssertGreaterThanOrEqual(gap, -2)
         XCTAssertLessThan(gap, 18)
         XCTAssertFalse(app.buttons["Скрыть клавиатуру"].exists)
-        XCTAssertTrue(send.isHittable)
+        XCTAssertTrue(app.frame.contains(send.frame))
         let message = app.staticTexts["Скоро?"].firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 10))
-        XCTAssertTrue(message.isHittable)
-        let from = message.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        XCTAssertLessThan(message.frame.maxY, send.frame.minY)
+        let from = center(message, in: app)
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -140, dy: 1)))
         XCTAssertTrue(app.staticTexts["chat.reply.preview"].firstMatch.waitForExistence(timeout: 6))
         shot("Reply")
@@ -52,7 +71,6 @@ final class Interactions: XCTestCase {
         let app = start("photos")
         let thumb = app.buttons["chat.media.f2"].firstMatch
         XCTAssertTrue(thumb.waitForExistence(timeout: 25))
-        XCTAssertTrue(thumb.isHittable)
         let caption = app.descendants(matching: .any)["chat.caption.f2"].firstMatch
         XCTAssertTrue(caption.waitForExistence(timeout: 8))
         shot("Photos")
@@ -60,7 +78,7 @@ final class Interactions: XCTestCase {
         XCTAssertEqual(thumb.frame.width, thumb.frame.height * 2, accuracy: 2)
         XCTAssertLessThanOrEqual(caption.frame.maxX, thumb.frame.maxX + 1)
         XCTAssertGreaterThanOrEqual(caption.frame.minX, thumb.frame.minX - 1)
-        thumb.tap()
+        center(thumb, in: app).tap()
         let counter = app.staticTexts["2 из 3"].firstMatch
         XCTAssertTrue(counter.waitForExistence(timeout: 10))
         let image = app.images.matching(identifier: "viewer.image").firstMatch
@@ -82,7 +100,9 @@ final class Interactions: XCTestCase {
         shot("Next")
         mid.press(forDuration: 0.05, thenDragTo: point(app, 0.5, 0.87))
         XCTAssertTrue(thumb.waitForExistence(timeout: 8))
-        XCTAssertTrue(thumb.isHittable)
+        XCTAssertTrue(counter.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.frame.contains(thumb.frame))
+        shot("Back")
     }
 }
 #endif

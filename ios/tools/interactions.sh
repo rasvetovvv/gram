@@ -20,7 +20,7 @@ status=0
 xcodebuild -project GRAM.xcodeproj -scheme GRAMInteractions -destination "id=$UDID" \
   -parallel-testing-enabled NO -resultBundlePath "$result" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test > interaction.log 2>&1 || status=$?
-grep -E 'error:|Keyboard gap|Test [Cc]ase|Executed [0-9]+|TEST (SUCCEEDED|FAILED)' interaction.log | tail -40 || true
+grep -E 'error:|Keyboard gap|Photo frame|Test [Cc]ase|Executed [0-9]+|TEST (SUCCEEDED|FAILED)' interaction.log | tail -40 || true
 if [ -d "$result" ]; then
   xcrun xcresulttool export attachments --path "$result" --output-path interaction-shots || true
 fi
