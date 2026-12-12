@@ -95,9 +95,17 @@ enum ConversationHistory {
 }
 
 enum PhotoSize {
+    static let maxWidth: CGFloat = 254
+
+    // A tall screenshot may be only a few points wide. Keep its text readable
+    // and centre the original in that exceptional case.
+    static func bubbleWidth(_ size: CGSize, hasText: Bool) -> CGFloat {
+        max(hasText ? 144 : 106, inline(size, available: maxWidth).width)
+    }
+
     static func inline(_ size: CGSize, available: CGFloat) -> CGSize {
         guard size.width > 0, size.height > 0, available > 0 else { return CGSize(width: 0, height: 0) }
-        let factor = min(1, min(254, available) / size.width, 306 / size.height)
+        let factor = min(1, min(maxWidth, available) / size.width, 306 / size.height)
         return CGSize(width: size.width * factor, height: size.height * factor)
     }
 }

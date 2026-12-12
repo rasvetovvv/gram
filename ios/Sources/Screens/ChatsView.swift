@@ -1044,29 +1044,80 @@ struct MessageView: View {
         }
     }
 
+    @ViewBuilder
     private func bubble(mine: Bool) -> some View {
-        let photo = message.mediaUrl != nil && (message.mediaKind == nil || message.mediaKind == "image")
-        let caption = !(message.content ?? "").isEmpty
-        return VStack(alignment: .leading, spacing: 4) {
-            if isGroup && !mine, let sender = message.sender {
-                Text(sender.name).font(.gram(13, .semibold)).foregroundStyle(Theme.palette(for: sender.name).1)
-            }
-            if let from = message.forwardedFrom {
-                Text("Переслано от \(from.name)").font(.gram(12, .semibold)).foregroundStyle(.white.opacity(0.75))
-            }
-            if let quote = message.replyTo {
-                HStack(spacing: 6) {
-                    Rectangle().fill(mine ? Color.white : Theme.accent).frame(width: 2.5)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(quote.senderName ?? "").font(.gram(13, .semibold))
-                            .foregroundStyle(mine ? Color.white : Theme.accent)
-                        Text(quote.content ?? "").font(.gram(13)).lineLimit(1).foregroundStyle(.white.opacity(0.75))
+        let shape = RoundedRectangle(cornerRadius: design.radius, style: .continuous)
+        let fill = mine ? AnyShapeStyle(design.outgoing.fill) : AnyShapeStyle(Color(hex: 0x26262e))
+        if let media = message.mediaUrl, let url = API.shared.media(media),
+           message.mediaKind == nil || message.mediaKind == "image" {
+            let caption = message.content ?? ""
+            let header = (isGroup && !mine && message.sender != nil) || message.forwardedFrom != nil || message.replyTo != nil
+            ChatPhotoBubble(url: url, hasText: header || !caption.isEmpty) { thumbnail in
+                VStack(alignment: .leading, spacing: 0) {
+                    if header {
+                        VStack(alignment: .leading, spacing: 4) { messageHeader(mine) }
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                    }
+                    Button {
+                        open(.init(kind: "image", url: media, messageId: message.id, name: nil, size: nil))
+                    } label: {
+                        thumbnail
+                            .gramPhotoSource(message.id, in: photoZoom)
+                            .overlay(alignment: .bottomTrailing) {
+                                if caption.isEmpty {
+                                    stamp(mine).padding(.horizontal, 7).padding(.vertical, 3)
+                                        .background(.black.opacity(0.52), in: Capsule()).padding(6)
+                                }
+                            }
+                    }.buttonStyle(.plain)
+                    .accessibilityIdentifier("chat.media." + message.id)
+                    if !caption.isEmpty {
+                        messageText(caption, mine: mine)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("chat.caption." + message.id)
                     }
                 }
-                .padding(.vertical, 3).padding(.trailing, 8)
-                .contentShape(Rectangle()).onTapGesture { self.quote(quote.id) }
-                .background((mine ? Color.white : Theme.accent).opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
             }
+            .background(fill).clipShape(shape)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .contain)
+        } else {
+            regularBubble(mine: mine)
+                .padding(.horizontal, 11).padding(.vertical, 7)
+                .background(fill, in: shape)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .contain)
+        }
+    }
+
+    @ViewBuilder
+    private func messageHeader(_ mine: Bool) -> some View {
+        if isGroup && !mine, let sender = message.sender {
+            Text(sender.name).font(.gram(13, .semibold)).foregroundStyle(Theme.palette(for: sender.name).1)
+        }
+        if let from = message.forwardedFrom {
+            Text("Переслано от \(from.name)").font(.gram(12, .semibold)).foregroundStyle(.white.opacity(0.75))
+        }
+        if let quote = message.replyTo {
+            HStack(spacing: 6) {
+                Rectangle().fill(mine ? Color.white : Theme.accent).frame(width: 2.5)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(quote.senderName ?? "").font(.gram(13, .semibold))
+                        .foregroundStyle(mine ? Color.white : Theme.accent)
+                    Text(quote.content ?? "").font(.gram(13)).lineLimit(1).foregroundStyle(.white.opacity(0.75))
+                }
+            }
+            .padding(.vertical, 3).padding(.trailing, 8)
+            .contentShape(Rectangle()).onTapGesture { self.quote(quote.id) }
+            .background((mine ? Color.white : Theme.accent).opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    private func regularBubble(mine: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            messageHeader(mine)
             if let poll = message.poll { ConversationBallot(poll: poll, vote: vote) }
             if let media = message.mediaUrl, let url = API.shared.media(media) {
                 if message.mediaKind == "voice" {
@@ -1074,19 +1125,8 @@ struct MessageView: View {
                 } else {
                     Button {
                         open(.init(kind: message.mediaKind ?? "image", url: media, messageId: message.id, name: nil, size: nil))
-                    } label: {
-                        if message.mediaKind == nil || message.mediaKind == "image" {
-                            ChatPhotoThumbnail(url: url)
-                                .clipShape(RoundedRectangle(cornerRadius: min(14, design.radius), style: .continuous))
-                                .gramPhotoSource(message.id, in: photoZoom)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if !caption {
-                                        stamp(mine).padding(.horizontal, 7).padding(.vertical, 3)
-                                            .background(.black.opacity(0.52), in: Capsule()).padding(6)
-                                    }
-                                }
-                        } else { Label(mediaLabel, systemImage: "play.circle.fill").font(.gram(15, .semibold)) }
-                    }.buttonStyle(.plain)
+                    } label: { Label(mediaLabel, systemImage: "play.circle.fill").font(.gram(15, .semibold)) }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("chat.media." + message.id)
                 }
             }
@@ -1100,30 +1140,26 @@ struct MessageView: View {
                 Image(systemName: "die.face.\(min(max(dice, 1), 6)).fill").font(.gram(44))
             }
             if message.poll == nil, let text = message.content, !text.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    if !text.contains(where: { $0.isNewline }) {
-                        HStack(alignment: .lastTextBaseline, spacing: 7) {
-                            Text(text).font(design.textFont).lineLimit(1).fixedSize()
-                            stamp(mine)
-                        }
-                    }
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(text).font(design.textFont).fixedSize(horizontal: false, vertical: true)
-                        stamp(mine)
-                    }
-                }
-                .frame(maxWidth: photo ? 240 : nil, alignment: .leading)
-                .padding(.horizontal, photo ? 6 : 0)
-                .padding(.bottom, photo ? 4 : 0)
-            } else if !photo {
+                messageText(text, mine: mine)
+            } else {
                 stamp(mine)
             }
         }
-        .padding(.horizontal, photo ? 3 : 11).padding(.vertical, photo ? 3 : 7)
-        .background(mine ? AnyShapeStyle(design.outgoing.fill) : AnyShapeStyle(Color(hex: 0x26262e)),
-                    in: RoundedRectangle(cornerRadius: design.radius, style: .continuous))
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .contain)
+    }
+
+    private func messageText(_ text: String, mine: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            if !text.contains(where: { $0.isNewline }) {
+                HStack(alignment: .lastTextBaseline, spacing: 7) {
+                    Text(text).font(design.textFont).lineLimit(1).fixedSize()
+                    stamp(mine)
+                }
+            }
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(text).font(design.textFont).fixedSize(horizontal: false, vertical: true)
+                stamp(mine)
+            }
+        }
     }
 
     private func stamp(_ mine: Bool) -> some View {

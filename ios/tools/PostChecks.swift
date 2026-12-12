@@ -137,6 +137,15 @@ import Foundation
                 precondition(abs(result.width / result.height - size.width / size.height) < 0.0001)
             }
         }
+        for hasText in [false, true] {
+            for size in [CGSize(width: 900, height: 450), CGSize(width: 360, height: 720), CGSize(width: 380, height: 380)] {
+                let width = PhotoSize.bubbleWidth(size, hasText: hasText)
+                for available in [CGFloat(142), CGFloat(320)] {
+                    precondition(abs(min(width, available) - PhotoSize.inline(size, available: available).width) < 0.001)
+                }
+            }
+        }
+        precondition(PhotoSize.bubbleWidth(CGSize(width: 100, height: 6000), hasText: true) >= 144)
         var vertical = ReplyPull()
         vertical.track(dx: 4, dy: 16)
         vertical.track(dx: 80, dy: 88)

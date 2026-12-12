@@ -53,6 +53,13 @@ final class Interactions: XCTestCase {
         let thumb = app.buttons["chat.media.f2"].firstMatch
         XCTAssertTrue(thumb.waitForExistence(timeout: 25))
         XCTAssertTrue(thumb.isHittable)
+        let caption = app.descendants(matching: .any)["chat.caption.f2"].firstMatch
+        XCTAssertTrue(caption.waitForExistence(timeout: 8))
+        shot("Photos")
+        print("Photo frame \(thumb.frame), caption \(caption.frame)")
+        XCTAssertEqual(thumb.frame.width, thumb.frame.height * 2, accuracy: 2)
+        XCTAssertLessThanOrEqual(caption.frame.maxX, thumb.frame.maxX + 1)
+        XCTAssertGreaterThanOrEqual(caption.frame.minX, thumb.frame.minX - 1)
         thumb.tap()
         let counter = app.staticTexts["2 из 3"].firstMatch
         XCTAssertTrue(counter.waitForExistence(timeout: 10))

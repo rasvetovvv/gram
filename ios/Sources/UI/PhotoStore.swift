@@ -61,7 +61,7 @@ actor PhotoStore {
 private struct InlinePhotoLayout: Layout {
     let naturalSize: CGSize
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        PhotoSize.inline(naturalSize, available: proposal.width ?? 254)
+        PhotoSize.inline(naturalSize, available: proposal.width ?? PhotoSize.maxWidth)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -69,10 +69,35 @@ private struct InlinePhotoLayout: Layout {
     }
 }
 
-struct ChatPhotoThumbnail: View {
+/// Keep media, headers and caption under a single width proposal. A long
+/// caption must wrap inside the picture, never widen the outgoing background.
+struct ChatPhotoBubble<Content: View>: View {
     let url: URL
+    let hasText: Bool
+    @ViewBuilder let content: (ChatPhotoThumbnail) -> Content
     @State private var picture: UIImage?
     @State private var failed = false
+
+    var body: some View {
+        let width = picture.map { PhotoSize.bubbleWidth($0.size, hasText: hasText) } ?? 148
+        content(ChatPhotoThumbnail(picture: picture, failed: failed))
+            .frame(maxWidth: width)
+            .task(id: url) {
+                failed = false
+                picture = nil
+                do {
+                    let decoded = try await PhotoStore.shared.image(url, maxPixel: 1080)
+                    try Task.checkCancellation()
+                    picture = decoded
+                } catch { if !Task.isCancelled { failed = true } }
+            }
+    }
+}
+
+struct ChatPhotoThumbnail: View {
+    let picture: UIImage?
+    let failed: Bool
+
     var body: some View {
         Group {
             if let picture {
@@ -81,7 +106,7 @@ struct ChatPhotoThumbnail: View {
                 }
             } else {
                 RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.1))
-                    .frame(width: 148, height: 125)
+                    .frame(maxWidth: 148).frame(height: 125)
                     .overlay {
                         if failed { Label("Открыть", systemImage: "photo") }
                         else { ProgressView() }
@@ -89,15 +114,8 @@ struct ChatPhotoThumbnail: View {
             }
         }
         .accessibilityLabel("Открыть фотографию")
-        .task(id: url) {
-            failed = false
-            picture = nil
-            do {
-                let decoded = try await PhotoStore.shared.image(url, maxPixel: 1080)
-                try Task.checkCancellation()
-                picture = decoded
-            } catch { if !Task.isCancelled { failed = true } }
-        }
+        .frame(maxWidth: .infinity)
+        .background(Color.black.opacity(0.75))
     }
 }
 
