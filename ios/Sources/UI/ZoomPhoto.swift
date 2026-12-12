@@ -42,6 +42,8 @@ final class PhotoScroll: UIScrollView, UIScrollViewDelegate {
         backgroundColor = .clear
         picture.contentMode = .scaleAspectFit
         picture.accessibilityLabel = "Фотография"
+        picture.accessibilityIdentifier = "viewer.image"
+        picture.accessibilityValue = "100%"
         picture.isAccessibilityElement = true
         addSubview(picture)
         panGestureRecognizer.isEnabled = false
@@ -88,6 +90,7 @@ final class PhotoScroll: UIScrollView, UIScrollViewDelegate {
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerImage()
+        picture.accessibilityValue = "\(Int((zoomScale * 100).rounded()))%"
         let magnified = zoomScale > 1.001
         if panGestureRecognizer.isEnabled != magnified { panGestureRecognizer.isEnabled = magnified }
     }
@@ -104,13 +107,13 @@ final class PhotoScroll: UIScrollView, UIScrollViewDelegate {
 
     @objc private func zoomHere(_ gesture: UITapGestureRecognizer) {
         if zoomScale > 1.001 {
-            setZoomScale(1, animated: true)
+            setZoomScale(1, animated: !UIAccessibility.isReduceMotionEnabled)
         } else {
             let pt = gesture.location(in: picture)
             let size = CGSize(width: bounds.width / 3, height: bounds.height / 3)
             let x = min(picture.bounds.width, max(0, pt.x)) - size.width / 2
             let y = min(picture.bounds.height, max(0, pt.y)) - size.height / 2
-            zoom(to: CGRect(origin: CGPoint(x: x, y: y), size: size), animated: true)
+            zoom(to: CGRect(origin: CGPoint(x: x, y: y), size: size), animated: !UIAccessibility.isReduceMotionEnabled)
         }
     }
 

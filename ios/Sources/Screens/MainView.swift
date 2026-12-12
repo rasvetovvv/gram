@@ -36,6 +36,7 @@ struct MainView: View {
     /// Each section keeps its own stack. A screen pushed inside one hides the tab bar and stops the
     /// pager, so the back swipe and horizontal gestures inside the screen are not stolen.
     @State private var paths: [AppSection: NavigationPath] = Demo.initialPaths
+    @Environment(\.gramMotion) private var motion
     @Namespace private var drop
 
     private var section: AppSection { page ?? .chats }
@@ -64,10 +65,10 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if !nested {
-                tabBar.transition(.move(edge: .bottom).combined(with: .opacity))
+                tabBar.transition(motion.inset)
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: nested)
+        .animation(motion.layout, value: nested)
         .onReceive(NotificationCenter.default.publisher(for: .gramOpenSection)) { note in
             if let target = note.object as? AppSection { select(target) }
         }
@@ -98,6 +99,9 @@ struct MainView: View {
                 .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
                 .background(Theme.unread, in: Capsule())
                 .offset(x: 10, y: -4)
+                .contentTransition(motion.reduced ? .opacity : .numericText(value: Double(count)))
+                .animation(motion.feedback, value: count)
+                .transition(motion.pop)
         }
     }
 
@@ -107,7 +111,7 @@ struct MainView: View {
             paths[item] = NavigationPath()
             return
         }
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { page = item }
+        withAnimation(motion.travel) { page = item }
     }
 
     private var tabBar: some View {
@@ -124,6 +128,7 @@ struct MainView: View {
                             Image(systemName: section == item ? item.icon + ".fill" : item.icon)
                                 .font(.gram(20, .medium))
                                 .frame(height: 26)
+                                .contentTransition(motion.reduced ? .opacity : .symbolEffect(.replace))
                                 .overlay(alignment: .topTrailing) { badge(for: item) }
                         }
                         Text(item.title).font(.gram(10, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
@@ -138,7 +143,7 @@ struct MainView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GramPress())
                 .accessibilityLabel(item.title)
                 .accessibilityAddTraits(section == item ? .isSelected : [])
             }
@@ -147,7 +152,7 @@ struct MainView: View {
         .glassCapsule()
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
-        .animation(.spring(response: 0.42, dampingFraction: 0.8), value: page)
+        .animation(motion.layout, value: page)
     }
 }
 

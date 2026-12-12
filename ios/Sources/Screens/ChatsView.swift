@@ -33,6 +33,8 @@ enum ChatsRoute: Hashable { case archive }
 /// «Чаты»: search at the top, folder chips, the archive row, then the conversations.
 /// Long press a chat for the Android menu: pin, read, mute, archive, delete.
 struct ChatsView: View {
+    @Environment(\.gramMotion) private var motion
+    @Namespace private var currentFilter
     @Binding var path: NavigationPath
     var archived = false
     @EnvironmentObject private var session: Session
@@ -156,12 +158,17 @@ struct ChatsView: View {
     }
 
     private func chip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button { withAnimation(.snappy) { action() } } label: {
+        Button { withAnimation(motion.layout) { action() } } label: {
             Text(title).font(.gram(14, .semibold)).lineLimit(1)
                 .padding(.horizontal, 14).frame(height: 34)
                 .foregroundStyle(active ? .white : Theme.muted)
-                .background(active ? Theme.accent : Theme.surface, in: Capsule())
-        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                .background {
+                    Capsule().fill(Theme.surface)
+                    if active {
+                        Capsule().fill(Theme.accent).matchedGeometryEffect(id: "filter", in: currentFilter)
+                    }
+                }
+        }.buttonStyle(GramPress()).accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func setFolders(_ items: [ChatFolder]) {
@@ -394,6 +401,8 @@ struct NewChatView: View {
 
 /// The visible conversation owns its history, draft, selection and sheet state.
 struct ChatView: View {
+    @Environment(\.gramMotion) private var motion
+    @Namespace private var photoZoom
     @State var chat: Chat
     @AppStorage(ChatDesign.key) private var savedDesign = Data()
     private var design: ChatDesign { ChatDesign.read(savedDesign, premium: account.me?.isPremium == true) }
@@ -460,7 +469,10 @@ struct ChatView: View {
                 .background { ChatWallpaperView(design: design).ignoresSafeArea() }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                     guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-                    keyboardTop = end.minY
+                    let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
+                    let curve: Animation? = duration > 0 && !motion.reduced
+                        ? .timingCurve(0.25, 0.1, 0.25, 1, duration: duration) : nil
+                    withAnimation(curve) { keyboardTop = end.minY }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
                     keyboardTop = .greatestFiniteMagnitude
@@ -474,7 +486,9 @@ struct ChatView: View {
                 Button { showingInfo = true } label: { title }.buttonStyle(.plain).disabled(chat.secret)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { searching.toggle(); query = ""; match = 0 } label: {
+                Button {
+                    withAnimation(motion.layout) { searching.toggle(); query = ""; match = 0 }
+                } label: {
                     Image(systemName: searching ? "xmark" : "magnifyingglass")
                 }.disabled(chat.secret).accessibilityLabel(searching ? "Закрыть поиск" : "Поиск по чату")
             }
@@ -515,6 +529,7 @@ struct ChatView: View {
         .sheet(item: $opened) { file in SharedMedia(file: file) }
         .fullScreenCover(item: $photos, onDismiss: finishGallery) { album in
             PhotoViewer(album: album) { galleryCommand = $0 }
+                .gramPhotoDestination(album.items[album.start].id, in: photoZoom, reduced: motion.reduced)
         }
         .sheet(isPresented: $makingVoice) {
             VoiceComposer(chatID: chat.id, replyID: replyTo?.id) { sent in
@@ -550,9 +565,9 @@ struct ChatView: View {
         let hit = ids.indices.contains(match) ? ids[match] : nil
         return ScrollViewReader { proxy in
             VStack(spacing: 0) {
-                if searching { searchBar(proxy) }
+                if searching { searchBar(proxy).transition(motion.inset) }
                 if let pin = messages.last(where: { $0.pinned == true }), !searching {
-                    Button { withAnimation { proxy.scrollTo(pin.id, anchor: .center) } } label: {
+                    Button { withAnimation(motion.travel) { proxy.scrollTo(pin.id, anchor: .center) } } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "pin.fill")
                             VStack(alignment: .leading, spacing: 3) {
@@ -571,16 +586,17 @@ struct ChatView: View {
                             }.disabled(loadingOlder).font(.gram(14, .semibold)).padding(10).glassCapsule()
                         }
                         ForEach(messages) { message in
-                            MessageView(message: message, peerName: chat.other?.name, design: currentDesign, isGroup: chat.isGroup == true,
+                            MessageView(message: message, peerName: chat.other?.name, design: currentDesign, photoZoom: photoZoom, isGroup: chat.isGroup == true,
                                 react: { emoji in Task { await react(message, emoji) } },
                                 claim: { Task { await claim(message) } },
                                 open: openAttachment,
                                 vote: { index in Task { await vote(message, index) } },
                                 quote: { id in
-                                    if messages.contains(where: { $0.id == id }) { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                                    if messages.contains(where: { $0.id == id }) { withAnimation(motion.travel) { proxy.scrollTo(id, anchor: .center) } }
                                     else { receipt = "Исходного сообщения нет среди загруженных" }
                                 })
                                 .background((hit == message.id) ? Color.yellow.opacity(0.24) : Color.clear, in: RoundedRectangle(cornerRadius: 18))
+                                .transition(motion.message(outgoing: message.isMine == true))
                                 .id(message.id).contextMenu { menu(for: message) }
                         }
                         Color.clear.frame(height: 8).id("bottom")
@@ -597,18 +613,20 @@ struct ChatView: View {
                 }
                 .onChange(of: jumpTo) { _, id in
                     guard let id else { return }
-                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    withAnimation(motion.travel) { proxy.scrollTo(id, anchor: .center) }
                     jumpTo = nil
                 }
                 .onChange(of: messages.last?.id) { old, id in
                     guard id != nil && !searching else { return }
-                    if tailVisible || old == nil || messages.last?.isMine == true { proxy.scrollTo("bottom", anchor: .bottom) }
+                    if tailVisible || old == nil || messages.last?.isMine == true {
+                        withAnimation(old == nil ? nil : motion.travel) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
                     else { pending = true }
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if pending && !searching {
                         GlassIconButton(systemName: "arrow.down", label: "К новым сообщениям") {
-                            withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                            withAnimation(motion.travel) { proxy.scrollTo("bottom", anchor: .bottom) }
                         }.padding(12)
                     }
                 }
@@ -734,18 +752,14 @@ struct ChatView: View {
                     Button { cancelEdit(); replyTo = nil } label: { Image(systemName: "xmark").font(.gram(13, .bold)).frame(width: 34, height: 40) }
                         .buttonStyle(.plain).accessibilityLabel("Отменить")
                 }.padding(.horizontal, 12).glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .transition(motion.inset)
             }
             if chat.writable { input } else { Text("Отправка сообщений недоступна").foregroundStyle(Theme.muted).padding(10) }
-        }.padding(.horizontal, 10).padding(.top, 5).padding(.bottom, 6)
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                if typing {
-                    Spacer()
-                    Button { typing = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
-                        .accessibilityLabel("Скрыть клавиатуру")
-                }
-            }
         }
+        .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, typing ? 4 : 6)
+        .animation(motion.layout, value: replyTo?.id)
+        .animation(motion.layout, value: editing?.id)
+        .animation(motion.feedback, value: receipt)
     }
 
     private var input: some View {
@@ -763,6 +777,7 @@ struct ChatView: View {
             }
             TextField("Сообщение", text: $draft, axis: .vertical)
                 .focused($typing).lineLimit(1...5)
+                .accessibilityIdentifier("chat.composer")
                 .padding(.horizontal, 16).padding(.vertical, 11)
                 .glass(RoundedRectangle(cornerRadius: 22, style: .continuous))
             let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -773,12 +788,18 @@ struct ChatView: View {
             } label: {
                 Group {
                     if sending { ProgressView().tint(.white) }
-                    else { Image(systemName: voice ? "mic" : editing != nil ? "checkmark" : "arrow.up").font(.gram(18, .bold)) }
+                    else {
+                        Image(systemName: voice ? "mic" : editing != nil ? "checkmark" : "arrow.up").font(.gram(18, .bold))
+                            .contentTransition(motion.reduced ? .opacity : .symbolEffect(.replace))
+                    }
                 }
                 .frame(width: 44, height: 44)
                 .background(empty ? Color.clear : Theme.accent, in: Circle()).glassCircle()
+                .animation(motion.feedback, value: empty)
+                .animation(motion.feedback, value: sending)
             }
-            .buttonStyle(.plain).disabled(sending || (empty && editing != nil))
+            .accessibilityIdentifier("chat.send")
+            .buttonStyle(GramPress()).disabled(sending || (empty && editing != nil))
             .accessibilityLabel(voice ? "Записать голосовое" : editing == nil ? "Отправить" : "Сохранить изменения")
         }
     }
@@ -792,7 +813,9 @@ struct ChatView: View {
 
     private func upsert(_ item: Message, append: Bool = false) {
         revision += 1
-        ConversationHistory.update(item, in: &messages, append: append)
+        withAnimation(append ? motion.layout : motion.feedback) {
+            ConversationHistory.update(item, in: &messages, append: append)
+        }
     }
 
     private func poll() async {
@@ -809,7 +832,10 @@ struct ChatView: View {
             guard !Task.isCancelled, version == revision else { return }
             if messages.count <= ConversationHistory.pageSize { olderAvailable = fresh.count == ConversationHistory.pageSize }
             let merged = ConversationHistory.merge(messages, tail: fresh)
-            if merged != messages { messages = merged }
+            if merged != messages {
+                let freshTail = !messages.isEmpty && merged.last?.id != messages.last?.id && tailVisible && !searching
+                withAnimation(freshTail ? motion.layout : nil) { messages = merged }
+            }
         } catch { if !Task.isCancelled && messages.isEmpty { problem = error.localizedDescription } }
     }
 
@@ -952,9 +978,11 @@ struct ChatView: View {
 }
 
 struct MessageView: View {
+    @Environment(\.gramMotion) private var motion
     let message: Message
     let peerName: String?
     var design = ChatDesign()
+    var photoZoom: Namespace.ID?
     var isGroup = false
     var react: (String) -> Void = { _ in }
     var claim: () -> Void = {}
@@ -1006,7 +1034,9 @@ struct MessageView: View {
     }
 
     private func bubble(mine: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let photo = message.mediaUrl != nil && (message.mediaKind == nil || message.mediaKind == "image")
+        let caption = !(message.content ?? "").isEmpty
+        return VStack(alignment: .leading, spacing: 4) {
             if isGroup && !mine, let sender = message.sender {
                 Text(sender.name).font(.gram(13, .semibold)).foregroundStyle(Theme.palette(for: sender.name).1)
             }
@@ -1037,8 +1067,16 @@ struct MessageView: View {
                         if message.mediaKind == nil || message.mediaKind == "image" {
                             ChatPhotoThumbnail(url: url)
                                 .clipShape(RoundedRectangle(cornerRadius: min(14, design.radius), style: .continuous))
+                                .gramPhotoSource(message.id, in: photoZoom)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if !caption {
+                                        stamp(mine).padding(.horizontal, 7).padding(.vertical, 3)
+                                            .background(.black.opacity(0.52), in: Capsule()).padding(6)
+                                    }
+                                }
                         } else { Label(mediaLabel, systemImage: "play.circle.fill").font(.gram(15, .semibold)) }
                     }.buttonStyle(.plain)
+                    .accessibilityIdentifier("chat.media." + message.id)
                 }
             }
             if let url = message.fileUrl {
@@ -1063,14 +1101,18 @@ struct MessageView: View {
                         stamp(mine)
                     }
                 }
-            } else {
+                .frame(maxWidth: photo ? 240 : nil, alignment: .leading)
+                .padding(.horizontal, photo ? 6 : 0)
+                .padding(.bottom, photo ? 4 : 0)
+            } else if !photo {
                 stamp(mine)
             }
         }
-        .padding(.horizontal, 11).padding(.vertical, 7)
+        .padding(.horizontal, photo ? 3 : 11).padding(.vertical, photo ? 3 : 7)
         .background(mine ? AnyShapeStyle(design.outgoing.fill) : AnyShapeStyle(Color(hex: 0x26262e)),
                     in: RoundedRectangle(cornerRadius: design.radius, style: .continuous))
         .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
     }
 
     private func stamp(_ mine: Bool) -> some View {
@@ -1099,13 +1141,17 @@ struct MessageView: View {
             HStack(spacing: 4) {
                 ForEach(reactions, id: \.emoji) { reaction in
                     Button { react(reaction.emoji) } label: {
-                        Text("\(reaction.emoji) \(reaction.count)").font(.gram(13, .semibold))
+                        HStack(spacing: 4) {
+                            Text(reaction.emoji)
+                            Text(String(reaction.count)).monospacedDigit()
+                                .contentTransition(motion.reduced ? .opacity : .numericText(value: Double(reaction.count)))
+                        }.font(.gram(13, .semibold))
                             .padding(.horizontal, 8).frame(height: 26)
                             .background(reaction.mine == true ? Theme.accent : Color.white.opacity(0.14), in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GramPress()).transition(motion.pop)
                 }
-            }
+            }.transition(motion.pop)
         }
     }
 }

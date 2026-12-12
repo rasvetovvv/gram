@@ -39,6 +39,7 @@ struct PhotoViewer: View {
     let album: PhotoAlbum
     let command: ((GalleryCommand) -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.gramMotion) private var motion
     @State private var selection: Int
     @State private var controls = true
     @State private var offset: CGFloat = 0
@@ -62,6 +63,7 @@ struct PhotoViewer: View {
                 ForEach(album.items.indices, id: \.self) { index in
                     let photo = album.items[index]
                     PhotoPage(item: photo, active: index == selection, tap: toggle, drag: { offset = $0 }, release: finishSwipe)
+                        .scaleEffect(index == selection && !motion.reduced ? 1 - min(0.14, offset / 2100) : 1)
                         .offset(y: index == selection ? offset : 0)
                         .tag(index)
                 }
@@ -71,9 +73,9 @@ struct PhotoViewer: View {
             .onChange(of: selection) { _, _ in expanded = false; offset = 0 }
             if controls {
                 VStack(spacing: 0) {
-                    header
+                    header.transition(motion.reduced ? .opacity : .offset(y: -14).combined(with: .opacity))
                     Spacer(minLength: 10)
-                    footer
+                    footer.transition(motion.inset)
                 }.opacity(max(0, 1 - Double(offset) / 120))
                     .transition(.opacity)
             }
@@ -101,7 +103,7 @@ struct PhotoViewer: View {
 
     private func finishSwipe(_ distance: CGFloat, _ speed: CGFloat) {
         if distance > 105 || (speed > 850 && distance > 24) { dismiss() }
-        else { withAnimation(.spring(duration: 0.24)) { offset = 0 } }
+        else { withAnimation(motion.layout) { offset = 0 } }
     }
 
     private var header: some View {
@@ -147,9 +149,9 @@ struct PhotoViewer: View {
                         Text(caption).font(.gram(16)).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 210)
-                    Button("Свернуть") { withAnimation { expanded = false } }.font(.gram(13, .semibold))
+                    Button("Свернуть") { withAnimation(motion.layout) { expanded = false } }.font(.gram(13, .semibold))
                 } else {
-                    Button { withAnimation { expanded = true } } label: {
+                    Button { withAnimation(motion.layout) { expanded = true } } label: {
                         Text(caption).font(.gram(16)).lineLimit(3)
                             .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain)
@@ -163,6 +165,8 @@ struct PhotoViewer: View {
                 GlassIconButton(systemName: "square.and.arrow.up", label: "Поделиться") { export(.share) }
                 Spacer(minLength: 0)
                 Text("\(selection + 1) из \(album.items.count)").font(.gram(13, .medium)).monospacedDigit()
+                    .contentTransition(motion.reduced ? .opacity : .numericText(value: Double(selection)))
+                    .animation(motion.feedback, value: selection)
                     .foregroundStyle(.white.opacity(0.82))
                 Spacer(minLength: 0)
                 GlassIconButton(systemName: "arrow.down.to.line", label: "Сохранить в Фото") { export(.save) }
@@ -183,7 +187,7 @@ struct PhotoViewer: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 4) {
                     ForEach(album.items.indices, id: \.self) { index in
-                        Button { selection = index } label: {
+                        Button { withAnimation(motion.travel) { selection = index } } label: {
                             GalleryThumbnail(item: album.items[index], active: index == selection)
                         }.buttonStyle(.plain).id(index)
                             .accessibilityLabel("Фото \(index + 1)")
@@ -195,7 +199,7 @@ struct PhotoViewer: View {
             .scrollIndicators(.hidden)
             .frame(height: 45)
             .onAppear { proxy.scrollTo(selection, anchor: .center) }
-            .onChange(of: selection) { _, index in withAnimation { proxy.scrollTo(index, anchor: .center) } }
+            .onChange(of: selection) { _, index in withAnimation(motion.travel) { proxy.scrollTo(index, anchor: .center) } }
         }
     }
 

@@ -15,6 +15,8 @@ struct PostView: View {
     @State private var revealed = false
     @State private var pictureIndex = 0
     @State private var photoAlbum: PhotoAlbum?
+    @Environment(\.gramMotion) private var motion
+    @Namespace private var postZoom
 
     private var path: String { "/api/feed/\(post.id)" }
     private var link: URL { API.shared.url("/post/\(post.id)") }
@@ -75,7 +77,10 @@ struct PostView: View {
                 if Demo.screen == "viewers" { panel = .viewers }
             }
         }
-        .fullScreenCover(item: $photoAlbum) { PhotoViewer(album: $0) }
+        .fullScreenCover(item: $photoAlbum) { album in
+            PhotoViewer(album: album)
+                .gramPhotoDestination(album.items[album.start].id, in: postZoom, reduced: motion.reduced)
+        }
         .sheet(item: $panel) { action in
             Group {
                 switch action {
@@ -194,6 +199,7 @@ struct PostView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
+                    .gramPhotoSource(String(index), in: postZoom)
                     .onTapGesture { showPicture(index) }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityLabel("Открыть фото \(index + 1)")
@@ -242,15 +248,25 @@ struct PostView: View {
                 Image(systemName: post.isBookmarked == true ? "bookmark.fill" : "bookmark")
                     .font(.gram(15, .semibold)).foregroundStyle(post.isBookmarked == true ? Theme.accent : .white)
                     .frame(width: 38, height: 38).glassCircle()
+                    .contentTransition(motion.reduced ? .opacity : .symbolEffect(.replace))
+                    .animation(motion.feedback, value: post.isBookmarked)
             }.accessibilityLabel(post.isBookmarked == true ? "Убрать из сохранённого" : "Сохранить")
         }
-        .lineLimit(1).minimumScaleFactor(0.74).buttonStyle(.plain)
+        .lineLimit(1).minimumScaleFactor(0.74).buttonStyle(GramPress())
     }
 
     private func chip(_ value: Int, _ icon: String, tint: Color = .white) -> some View {
-        Label(value.formatted(.number.notation(.compactName)), systemImage: icon)
-            .font(.gram(14, .semibold)).foregroundStyle(tint)
-            .padding(.horizontal, 10).frame(height: 36).glassCapsule(interactive: true)
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .contentTransition(motion.reduced ? .opacity : .symbolEffect(.replace))
+            Text(value.formatted(.number.notation(.compactName)))
+                .monospacedDigit()
+                .contentTransition(motion.reduced ? .opacity : .numericText(value: Double(value)))
+        }
+        .font(.gram(14, .semibold)).foregroundStyle(tint)
+        .padding(.horizontal, 10).frame(height: 36).glassCapsule(interactive: true)
+        .animation(motion.feedback, value: value)
+        .animation(motion.feedback, value: icon)
     }
 
     enum Action { case delete, like, pin, mute, repost, bookmark, vote(Int), hide(String) }

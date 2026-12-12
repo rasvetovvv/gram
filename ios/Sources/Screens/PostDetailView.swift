@@ -13,6 +13,7 @@ struct PostDetailView: View {
     @State private var draft = ""
     @State private var revision = ""
     @FocusState private var typing: Bool
+    @Environment(\.gramMotion) private var motion
 
     init(post: Post) {
         _post = State(initialValue: post)
@@ -41,7 +42,7 @@ struct PostDetailView: View {
                                     .frame(height: 44)
                             }.disabled(busy)
                         } else if let item = thread.byID[row.key] {
-                            commentRow(item, depth: row.depth)
+                            commentRow(item, depth: row.depth).transition(motion.inset)
                         }
                     }
                     Color.clear.frame(height: 10)
@@ -53,7 +54,7 @@ struct PostDetailView: View {
                     Task {
                         if let id = await send() {
                             await Task.yield()
-                            withAnimation { proxy.scrollTo(id, anchor: .center) }
+                            withAnimation(motion.travel) { proxy.scrollTo(id, anchor: .center) }
                         }
                     }
                 }
@@ -152,7 +153,7 @@ struct PostDetailView: View {
                 if count > 0 || !group.ids.isEmpty {
                     Button {
                         if !group.started && group.ids.isEmpty { Task { await more(item.id) } }
-                        else { withAnimation { thread.toggle(item.id) } }
+                        else { withAnimation(motion.layout) { thread.toggle(item.id) } }
                     } label: {
                         Label(group.expanded ? "Свернуть ответы" : "Ответы · \(count)",
                               systemImage: group.expanded ? "chevron.up" : "chevron.down")
@@ -258,7 +259,7 @@ struct PostDetailView: View {
         defer { busy = false }
         do {
             let page = try await API.shared.get(thread.path(parent), as: CommentPage.self)
-            thread.receive(page, under: parent)
+            withAnimation(motion.layout) { thread.receive(page, under: parent) }
             if !parent.isEmpty && thread.branch(parent).ids.isEmpty {
                 failure = "Нет доступных ответов"
             }
@@ -274,7 +275,7 @@ struct PostDetailView: View {
         do {
             if let editing {
                 let fresh = try await API.shared.patch("/api/comments/\(editing.id)", CommentInput(content: text), as: Comment.self)
-                thread.update(fresh)
+                withAnimation(motion.feedback) { thread.update(fresh) }
                 self.editing = nil
                 revision = ""
                 typing = false
@@ -285,7 +286,7 @@ struct PostDetailView: View {
             draft = ""
             replyTo = nil
             typing = false
-            thread.insert(fresh)
+            withAnimation(motion.layout) { thread.insert(fresh) }
             await refreshPost()
             return fresh.id
         } catch { failure = error.localizedDescription; return nil }
@@ -312,7 +313,7 @@ struct PostDetailView: View {
         defer { busy = false }
         do {
             let fresh = try await API.shared.post("/api/comments/\(item.id)/like", as: Comment.self)
-            thread.update(fresh)
+            withAnimation(motion.feedback) { thread.update(fresh) }
         } catch { failure = error.localizedDescription }
     }
 

@@ -54,6 +54,8 @@ struct ProfileView: View {
     @State private var playing = false
     @State private var authorMuted: Bool?
     @State private var changingMute = false
+    @Environment(\.gramMotion) private var motion
+    @Namespace private var profileSelection
 
     private var isMe: Bool { user?.isMe == true || (user != nil && user?.id == session.me?.id) }
     private var theme: ProfileTheme { Looks.theme(user?.profileColor) }
@@ -479,7 +481,7 @@ struct ProfileView: View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
                 ForEach(tabs) { item in
-                    Button { withAnimation(.snappy) { picked = item } } label: {
+                    Button { withAnimation(motion.layout) { picked = item } } label: {
                         HStack(spacing: 4) {
                             Text(item.title)
                             if item == .gifts, !gifts.isEmpty { Text("\(gifts.count)").foregroundStyle(tab == item ? .black.opacity(0.55) : Theme.muted) }
@@ -488,9 +490,15 @@ struct ProfileView: View {
                         .font(.gram(14, .bold))
                         .padding(.horizontal, 14).frame(height: 34)
                         .foregroundStyle(tab == item ? Color.black : Color.white)
-                        .background(tab == item ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.tile), in: Capsule())
+                        .background {
+                            Capsule().fill(Theme.tile)
+                            if tab == item {
+                                Capsule().fill(.white).matchedGeometryEffect(id: "selection", in: profileSelection)
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GramPress())
+                    .accessibilityAddTraits(tab == item ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
