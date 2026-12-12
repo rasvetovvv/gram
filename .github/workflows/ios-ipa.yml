@@ -114,3 +114,24 @@ jobs:
             ios/screens
             ios/build-sim.log
           if-no-files-found: ignore
+
+  interactions:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run iPhone interaction tests
+        working-directory: ios
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          brew install xcodegen
+          bash tools/interactions.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: interactions
+          path: |
+            ios/interaction-shots
+            ios/interaction.log
+          if-no-files-found: ignore

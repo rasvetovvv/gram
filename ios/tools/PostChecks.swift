@@ -137,6 +137,18 @@ import Foundation
                 precondition(abs(result.width / result.height - size.width / size.height) < 0.0001)
             }
         }
+        var vertical = ReplyPull()
+        vertical.track(dx: 4, dy: 16)
+        vertical.track(dx: 80, dy: 88)
+        precondition(!vertical.ready && vertical.displacement == 0)
+        var pull = ReplyPull()
+        pull.track(dx: 18, dy: 2)
+        precondition(pull.horizontal && !pull.ready)
+        pull.track(dx: 140, dy: 9)
+        precondition(pull.ready && pull.displacement < 80)
+        pull.track(dx: 12, dy: 5)
+        precondition(!pull.ready)
+        print("Reply gesture checks passed: direction, threshold, spring limit, cancellation")
         print("Photo checks passed: portrait, landscape, square, small image and tall screenshot")
         print("Preference checks passed: one-field settings patches, explicit false and audience")
         print("Discussion checks passed: nested replies, permissions, cursors, collapse, subtree deletion")

@@ -101,3 +101,23 @@ enum PhotoSize {
         return CGSize(width: size.width * factor, height: size.height * factor)
     }
 }
+
+/// Positive dx means moving towards the start of the line, in either writing direction.
+struct ReplyPull {
+    static let threshold: CGFloat = 58
+    private(set) var started = false
+    private(set) var horizontal = false
+    private(set) var displacement: CGFloat = 0
+    var ready: Bool { displacement >= Self.threshold }
+
+    mutating func track(dx: CGFloat, dy: CGFloat) {
+        if !started {
+            started = true
+            horizontal = dx > abs(dy) * 1.5
+        }
+        guard horizontal else { return }
+        let linear = min(Self.threshold, max(0, dx))
+        let over = max(0, dx - Self.threshold)
+        displacement = linear + 22 * over / (over + 44)
+    }
+}

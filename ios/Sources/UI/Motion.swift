@@ -51,3 +51,46 @@ extension View {
         } else { self }
     }
 }
+
+/// A reply gesture shares the touch stream with the vertical message list. Lock the
+/// direction from the initial movement so a diagonal scroll never becomes a reply.
+struct ReplyDrag: ViewModifier {
+    let enabled: Bool
+    let reply: () -> Void
+    @Environment(\.gramMotion) private var motion
+    @Environment(\.layoutDirection) private var direction
+    @GestureState private var gesture = ReplyPull()
+    private var sign: CGFloat { direction == .rightToLeft ? 1 : -1 }
+
+    func body(content: Content) -> some View {
+        let amount = gesture.displacement
+        let ratio = min(1, amount / ReplyPull.threshold)
+        content
+            .contentShape(Rectangle())
+            .offset(x: sign * (motion.reduced ? 0 : amount))
+            .overlay(alignment: .trailing) {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .font(.gram(16, .semibold)).foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(gesture.ready ? Theme.accent : Color.black.opacity(0.35), in: Circle())
+                    .scaleEffect(motion.reduced ? 1 : 0.6 + 0.4 * ratio)
+                    .opacity(Double(ratio)).padding(.trailing, 10)
+                    .animation(motion.feedback, value: gesture.ready)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .animation(gesture.started ? nil : motion.layout, value: gesture.started)
+            .sensoryFeedback(.impact(weight: .light), trigger: gesture.ready) { before, now in !before && now }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 14, coordinateSpace: .global)
+                    .updating($gesture) { value, state, transaction in
+                        transaction.animation = nil
+                        state.track(dx: sign * value.translation.width, dy: value.translation.height)
+                    }
+                    .onEnded { value in
+                        guard enabled, gesture.horizontal, sign * value.translation.width >= ReplyPull.threshold else { return }
+                        reply()
+                    },
+                including: enabled ? .all : .subviews
+            )
+    }
+}

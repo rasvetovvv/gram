@@ -1,0 +1,26 @@
+include:
+  - project.yml
+name: GRAM
+targets:
+  GRAMInteractions:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: tools/Interactions.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.imlarp.gram.ios.interactions
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: GRAM
+        TARGETED_DEVICE_FAMILY: "1"
+    dependencies:
+      - target: GRAM
+schemes:
+  GRAMInteractions:
+    build:
+      targets:
+        GRAM: all
+        GRAMInteractions: [test]
+    test:
+      targets:
+        - GRAMInteractions

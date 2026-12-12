@@ -596,6 +596,9 @@ struct ChatView: View {
                                     else { receipt = "Исходного сообщения нет среди загруженных" }
                                 })
                                 .background((hit == message.id) ? Color.yellow.opacity(0.24) : Color.clear, in: RoundedRectangle(cornerRadius: 18))
+                                .modifier(ReplyDrag(enabled: chat.writable && message.service != true && !sending && !searching) {
+                                    startReply(message)
+                                })
                                 .transition(motion.message(outgoing: message.isMine == true))
                                 .id(message.id).contextMenu { menu(for: message) }
                         }
@@ -696,6 +699,13 @@ struct ChatView: View {
         return chat.other?.isOnline == true ? "в сети" : "был(а) недавно"
     }
 
+    private func startReply(_ message: Message) {
+        guard !sending && chat.writable && message.service != true else { return }
+        cancelEdit()
+        replyTo = message
+        typing = true
+    }
+
     @ViewBuilder private func menu(for message: Message) -> some View {
         if chat.writable && message.service != true {
             Menu {
@@ -703,7 +713,7 @@ struct ChatView: View {
                     Button(emoji) { Task { await react(message, emoji) } }
                 }
             } label: { Label("Реакция", systemImage: "face.smiling") }
-            Button { cancelEdit(); replyTo = message; typing = true } label: { Label("Ответить", systemImage: "arrowshape.turn.up.left") }
+            Button { startReply(message) } label: { Label("Ответить", systemImage: "arrowshape.turn.up.left") }
             if message.editable {
                 Button {
                     if editing == nil { originalDraft = draft }
@@ -747,6 +757,7 @@ struct ChatView: View {
                         Text(editing == nil ? context.sender?.name ?? "Ответ" : "Изменение сообщения")
                             .font(.gram(13, .semibold)).foregroundStyle(Theme.accent)
                         Text(context.summary).font(.gram(13)).lineLimit(1).foregroundStyle(Theme.muted)
+                            .accessibilityIdentifier("chat.reply.preview")
                     }
                     Spacer()
                     Button { cancelEdit(); replyTo = nil } label: { Image(systemName: "xmark").font(.gram(13, .bold)).frame(width: 34, height: 40) }
