@@ -25,6 +25,8 @@ struct FeedView: View {
     @State private var posts: [Post] = []
     @State private var problem: String?
     @State private var composing = false
+    @State private var hidden: FeedFilter?
+    @State private var restoring = false
 
     var body: some View {
         ScrollView {
@@ -47,7 +49,7 @@ struct FeedView: View {
                         .foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(32)
                 } else {
                     ForEach(posts) { post in
-                        PostView(post: post) { removed in posts.removeAll { $0.id == removed.id } }
+                        PostView(post: post, inFeed: true)
                     }
                 }
                 TabBarClearance()
@@ -63,6 +65,42 @@ struct FeedView: View {
         }
         .refreshable { await load() }
         .task(id: mode) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: PostChange.notification)) { event in
+            guard let change = event.object as? PostChange else { return }
+            change.apply(to: &posts, in: .feed)
+            switch change {
+            case .hidden(let rule):
+                refreshID = UUID()
+                hidden = rule
+            case .restored:
+                Task { await load() }
+            default: break
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let hidden {
+                HStack(spacing: 12) {
+                    Text(hidden.scope == "post" ? "Публикация скрыта" : "Посты автора скрыты")
+                    Spacer(minLength: 0)
+                    Button("Отменить") { Task { await restore(hidden) } }.disabled(restoring)
+                    Button { self.hidden = nil } label: { Image(systemName: "xmark").frame(width: 28, height: 44) }
+                        .accessibilityLabel("Закрыть")
+                }
+                .font(.gram(14, .semibold)).padding(.horizontal, 14).padding(.vertical, 3)
+                .background(Theme.tile, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 12)
+                .padding(.bottom, 84)
+            }
+        }
+    }
+
+    private func restore(_ rule: FeedFilter) async {
+        restoring = true
+        defer { restoring = false }
+        do {
+            try await API.shared.delete("/api/feed/suppressions/\(rule.scope)/\(rule.id)")
+            if hidden == rule { hidden = nil }
+            PostChange.restored.publish()
+        } catch { problem = error.localizedDescription }
     }
 
     private func load() async {
@@ -131,13 +169,16 @@ struct PostListView: View {
             LazyVStack(spacing: 0) {
                 if loaded && posts.isEmpty { Text("Публикаций нет.").foregroundStyle(Theme.muted).padding(32) }
                 ForEach(posts) { post in
-                    PostView(post: post) { removed in posts.removeAll { $0.id == removed.id } }
+                    PostView(post: post)
                 }
             }
         }
         .background(Theme.canvas)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .onReceive(NotificationCenter.default.publisher(for: PostChange.notification)) { event in
+            (event.object as? PostChange)?.apply(to: &posts, in: source == "/api/feed/bookmarks" ? .saved : .other)
+        }
         .refreshable { await load() }
         .task { await load() }
     }
@@ -145,157 +186,6 @@ struct PostListView: View {
     private func load() async {
         posts = (try? await API.shared.get(source, as: [Post].self)) ?? posts
         loaded = true
-    }
-}
-
-/// One post card: author, text with tappable hashtags, pictures, and the action row
-/// (like, comments, repost, bookmark, share) the website and Android show.
-struct PostView: View {
-    let post: Post
-    var linked = true
-    var removed: (Post) -> Void = { _ in }
-    @EnvironmentObject private var session: Session
-    @State private var liked: Bool?
-    @State private var likes: Int?
-    @State private var reposted: Bool?
-    @State private var reposts: Int?
-    @State private var bookmarked: Bool?
-    @State private var confirmDelete = false
-
-    init(post: Post, linked: Bool = true, removed: @escaping (Post) -> Void = { _ in }) {
-        self.post = post
-        self.linked = linked
-        self.removed = removed
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                NavigationLink(value: post.author?.username ?? "") {
-                    HStack(spacing: 10) {
-                        AvatarView(url: post.author?.avatarUrl, name: post.author?.name ?? "?", size: 38)
-                        VStack(alignment: .leading, spacing: 1) {
-                            NameLine(user: post.author, size: 15, weight: .semibold)
-                            Text("@\(post.author?.username ?? "") · \(DateText.short(post.createdAt))").font(.gram(13)).foregroundStyle(Theme.muted)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled(post.author == nil)
-                Spacer()
-                Menu {
-                    ShareLink(item: API.shared.url("/post/\(post.id)")) { Label("Поделиться", systemImage: "square.and.arrow.up") }
-                    if let text = post.content, !text.isEmpty {
-                        Button { UIPasteboard.general.string = text } label: { Label("Копировать текст", systemImage: "doc.on.doc") }
-                    }
-                    if post.author?.id == session.me?.id {
-                        Button(role: .destructive) { confirmDelete = true } label: { Label("Удалить", systemImage: "trash") }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").font(.gram(17, .semibold)).foregroundStyle(Theme.muted)
-                        .frame(width: 36, height: 36).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Ещё")
-            }
-            .padding(.horizontal, 16)
-            main(for: post)
-        }
-        .padding(.vertical, 12)
-        .overlay(alignment: .bottom) { Theme.line.frame(height: 0.5) }
-        .confirmationDialog("Удалить публикацию?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Удалить", role: .destructive) {
-                Task {
-                    if (try? await API.shared.delete("/api/feed/\(post.id)")) != nil { removed(post) }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func main(for post: Post) -> some View {
-        let content = VStack(alignment: .leading, spacing: 10) {
-            if let text = post.content, !text.isEmpty {
-                RichText(text: text).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let image = API.shared.media(post.picture) {
-                AsyncImage(url: image) { phase in
-                    if let picture = phase.image { picture.resizable().scaledToFill() } else { Theme.surface }
-                }
-                .frame(height: 300).frame(maxWidth: .infinity).clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(alignment: .topTrailing) {
-                    if (post.imageUrls?.count ?? 0) > 1 {
-                        Text("1/\(post.imageUrls?.count ?? 1)").font(.gram(12, .semibold))
-                            .padding(.horizontal, 8).padding(.vertical, 3).glassCapsule().padding(10)
-                    }
-                }
-                .padding(.horizontal, 12)
-            }
-        }
-        if linked {
-            NavigationLink(value: post) { content }.buttonStyle(.plain)
-        } else {
-            content
-        }
-        actions.padding(.horizontal, 12)
-    }
-
-    private var actions: some View {
-        let isLiked = liked ?? (post.isLiked == true || post.likedByMe == true)
-        let isReposted = reposted ?? (post.isReposted == true)
-        let isSaved = bookmarked ?? (post.isBookmarked == true)
-        return HStack(spacing: 6) {
-            Button {
-                let next = !isLiked
-                liked = next
-                likes = (likes ?? post.likesCount ?? 0) + (next ? 1 : -1)
-                // The website's like is a toggle on the same endpoint (lib/api.ts likePost).
-                Task { _ = try? await API.shared.post("/api/feed/\(post.id)/like", as: Ignored.self) }
-            } label: {
-                chip("\(likes ?? post.likesCount ?? 0)", isLiked ? "heart.fill" : "heart", tint: isLiked ? Theme.unread : .white)
-            }
-            if linked {
-                NavigationLink(value: post) { chip("\(post.commentsCount ?? 0)", "bubble.left", tint: .white) }
-            } else {
-                chip("\(post.commentsCount ?? 0)", "bubble.left", tint: .white)
-            }
-            Button {
-                Task {
-                    if let state = try? await API.shared.post("/api/feed/\(post.id)/repost", as: ToggleState.self) {
-                        reposted = state.active
-                        reposts = state.count
-                    }
-                }
-            } label: {
-                chip("\(reposts ?? post.repostsCount ?? 0)", "arrow.2.squarepath", tint: isReposted ? Theme.online : .white)
-            }
-            Spacer()
-            if let views = post.viewsCount, views > 0 {
-                Label("\(views)", systemImage: "eye").font(.gram(13)).foregroundStyle(Theme.muted)
-            }
-            Button {
-                Task {
-                    if let state = try? await API.shared.post("/api/feed/\(post.id)/bookmark", as: ToggleState.self) { bookmarked = state.active }
-                }
-            } label: {
-                Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
-                    .font(.gram(15, .semibold))
-                    .foregroundStyle(isSaved ? Theme.accent : .white)
-                    .frame(width: 38, height: 38)
-                    .glassCircle()
-            }
-            .accessibilityLabel(isSaved ? "Убрать из сохранённого" : "Сохранить")
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func chip(_ text: String, _ icon: String, tint: Color) -> some View {
-        Label(text, systemImage: icon)
-            .font(.gram(14, .semibold))
-            .foregroundStyle(tint)
-            .labelStyle(.titleAndIcon)
-            .padding(.horizontal, 12).frame(height: 36)
-            .glassCapsule(interactive: true)
     }
 }
 
@@ -333,7 +223,8 @@ struct RichText: View {
 
 /// A post with its comments and the reply field, as the website's /post page.
 struct PostDetailView: View {
-    let post: Post
+    @State var post: Post
+    @Environment(\.dismiss) private var dismiss
     @State private var comments: [Comment] = []
     @State private var draft = ""
     @State private var replyTo: Comment?
@@ -370,6 +261,19 @@ struct PostDetailView: View {
         .navigationTitle("Публикация")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) { composer }
+        .onReceive(NotificationCenter.default.publisher(for: PostChange.notification)) { event in
+            guard let change = event.object as? PostChange else { return }
+            var snapshot = [post]
+            change.apply(to: &snapshot, in: .other)
+            if let current = snapshot.first { post = current } else { dismiss() }
+        }
+        .task(id: post.id) {
+            try? await Task.sleep(for: .milliseconds(750))
+            guard !Task.isCancelled, !Demo.enabled else { return }
+            if let read = try? await API.shared.post("/api/feed/\(post.id)/view", as: PostRead.self) {
+                PostChange.viewed(post.id, read.viewsCount).publish()
+            }
+        }
         .refreshable { await load() }
         .task { await load() }
     }
@@ -409,8 +313,15 @@ struct PostDetailView: View {
     }
 
     private func load() async {
-        do { comments = try await API.shared.get("/api/feed/\(post.id)/comments", as: [Comment].self) }
-        catch { if !(error is CancellationError) { problem = error.localizedDescription } }
+        do {
+            let path = "/api/feed/\(post.id)"
+            if !Demo.enabled {
+                let fresh = try await API.shared.get(path, as: Post.self)
+                PostChange.updated(fresh).publish()
+            }
+            comments = try await API.shared.get(path + "/comments", as: [Comment].self)
+            problem = nil
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 
     private func send() async {
@@ -483,6 +394,14 @@ struct ComposeView: View {
     @State private var text = ""
     @State private var items: [PhotosPickerItem] = []
     @State private var previews: [UIImage] = []
+    @State private var uploaded: [String] = []
+    @State private var preparing = false
+    @State private var options: [String] = []
+    @State private var duration = 1
+    @State private var sensitive = false
+    @State private var publicationKey = UUID().uuidString
+    @State private var previousPayload: PostInput?
+    @EnvironmentObject private var session: Session
     @State private var problem: String?
     @State private var sending = false
 
@@ -505,53 +424,125 @@ struct ComposeView: View {
                             }
                         }
                     }
-                    PhotosPicker(selection: $items, maxSelectionCount: 4, matching: .images) {
+                    PhotosPicker(selection: $items, maxSelectionCount: session.me?.isPremium == true ? 10 : 4, matching: .images) {
                         Label(previews.isEmpty ? "Добавить фото" : "Изменить фото", systemImage: "photo.on.rectangle")
                             .font(.gram(15, .semibold))
                             .padding(.horizontal, 16).frame(height: 40)
                             .glassCapsule(interactive: true)
                     }
                     .buttonStyle(.plain)
+                    if preparing { ProgressView("Подготовка фотографий") }
+                    if !previews.isEmpty {
+                        Toggle("Скрывать фото под отметкой 18+", isOn: $sensitive)
+                        Button("Убрать фото", role: .destructive) { items = [] }
+                    }
+                    pollBuilder
                     if let problem { Text(problem).foregroundStyle(Theme.unread) }
                 }
                 .padding(16)
             }
+            .disabled(sending).interactiveDismissDisabled(sending)
             .background(Theme.canvas)
             .navigationTitle(wallUsername == nil ? "Новая публикация" : "Запись на стене")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Отмена") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) { Button("Отмена") { dismiss() }.disabled(sending) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { Task { await publish() } } label: {
                         if sending { ProgressView() } else { Text("Опубликовать").bold() }
                     }
-                    .disabled(sending || (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && previews.isEmpty))
+                    .disabled(!ready)
                 }
             }
-            .onChange(of: items) { _, picked in
-                Task {
-                    var images: [UIImage] = []
-                    for item in picked {
-                        if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) { images.append(image) }
+            .task(id: items) {
+                let selection = items
+                previews = []
+                uploaded = []
+                preparing = !selection.isEmpty
+                var images: [UIImage] = []
+                for item in selection {
+                    let data = try? await item.loadTransferable(type: Data.self)
+                    guard !Task.isCancelled else { return }
+                    guard let data, let image = UIImage(data: data) else {
+                        problem = "Не удалось открыть фотографию. Выберите фото заново."
+                        items = []
+                        return
                     }
-                    previews = images
+                    images.append(image)
                 }
+                guard !Task.isCancelled else { return }
+                previews = images
+                preparing = false
+                if !images.isEmpty { problem = nil }
             }
         }
         .preferredColorScheme(.dark)
     }
 
+    private var answers: [String] { options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } }
+    private var ready: Bool {
+        guard !sending && !preparing && items.count == previews.count else { return false }
+        let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if options.isEmpty { return !blank || !previews.isEmpty }
+        return !blank && answers.allSatisfy { !$0.isEmpty && $0.unicodeScalars.count <= 60 } &&
+            Set(answers.map { $0.lowercased() }).count == answers.count
+    }
+
+    @ViewBuilder private var pollBuilder: some View {
+        if options.isEmpty {
+            Button { options = ["", ""] } label: { Label("Добавить опрос", systemImage: "chart.bar") }
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Варианты ответа").font(.gram(16, .semibold))
+                    Spacer()
+                    Button("Убрать", role: .destructive) { options = [] }
+                }
+                ForEach(options.indices, id: \.self) { i in
+                    HStack {
+                        TextField("Вариант \(i+1)", text: Binding(
+                            get: { options.indices.contains(i) ? options[i] : "" },
+                            set: { if options.indices.contains(i) { options[i] = $0 } }
+                        )).padding(12).background(Theme.tile, in: RoundedRectangle(cornerRadius: 12))
+                        if options.count > 2 {
+                            Button { options.remove(at: i) } label: { Image(systemName: "minus.circle") }
+                                .accessibilityLabel("Убрать вариант \(i+1)")
+                        }
+                    }
+                }
+                if options.count < 4 { Button("Ещё вариант") { options.append("") } }
+                Text("Вопрос напишите в тексте поста. Нужно от 2 до 4 разных ответов, до 60 символов каждый.")
+                    .font(.gram(13)).foregroundStyle(Theme.muted)
+                Picker("Срок опроса", selection: $duration) {
+                    Text("1 день").tag(1)
+                    Text("3 дня").tag(3)
+                    Text("7 дней").tag(7)
+                }.pickerStyle(.segmented)
+            }.padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
+        }
+    }
+
     private func publish() async {
+        guard ready else { return }
         sending = true
         defer { sending = false }
         do {
-            var urls: [String] = []
-            for image in previews {
-                guard let data = image.jpegData(compressionQuality: 0.86) else { continue }
-                let uploaded = try await API.shared.upload("/api/feed/media", file: data, name: "photo.jpg", mime: "image/jpeg", as: Uploaded.self)
-                urls.append(uploaded.url)
+            for image in previews.dropFirst(uploaded.count) {
+                guard let data = image.jpegData(compressionQuality: 0.86) else {
+                    throw API.Failure(status: 0, message: "Не удалось подготовить фотографию.")
+                }
+                let result = try await API.shared.upload("/api/feed/media", file: data, name: "photo.jpg", mime: "image/jpeg", as: Uploaded.self)
+                uploaded.append(result.url)
             }
-            let post = try await API.shared.post("/api/feed", PostInput(content: text.trimmingCharacters(in: .whitespacesAndNewlines), imageUrls: urls.isEmpty ? nil : urls, wallUsername: wallUsername), as: Post.self)
+            var payload = PostInput(content: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    imageUrls: uploaded.isEmpty ? nil : uploaded, wallUsername: wallUsername,
+                                    pollOptions: options.isEmpty ? nil : answers, pollDurationDays: options.isEmpty ? nil : duration,
+                                    sensitive: sensitive && !uploaded.isEmpty)
+            // Same content after a lost response must use the same client_post_id.
+            if let previousPayload, previousPayload != payload { publicationKey = UUID().uuidString }
+            previousPayload = payload
+            payload.clientPostId = publicationKey
+            let post = try await API.shared.post("/api/feed", payload, as: Post.self)
             posted(post)
             dismiss()
         } catch { problem = error.localizedDescription }

@@ -70,6 +70,7 @@ struct ProfileEditView: View {
     private var bioLimit: Int { session.me?.isPremium == true ? 140 : 70 }
 
     var body: some View {
+        let account = session.me
         Form {
             Section {
                 VStack(spacing: 12) {
@@ -94,7 +95,7 @@ struct ProfileEditView: View {
                     }
                     PhotosPicker(selection: $avatarItem, matching: .images) {
                         ZStack(alignment: .bottomTrailing) {
-                            AvatarView(url: session.me?.avatarUrl, name: session.me?.name ?? "G", size: 92)
+                            AvatarView(url: account?.avatarUrl, name: account?.name ?? "G", size: 92)
                             Image(systemName: "camera.fill").font(.gram(14, .bold)).foregroundStyle(.white)
                                 .frame(width: 32, height: 32).background(Theme.accent, in: Circle())
                         }

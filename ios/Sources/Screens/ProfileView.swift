@@ -118,6 +118,15 @@ struct ProfileView: View {
         .refreshable { await load() }
         .task { await load() }
         .onDisappear { player?.pause(); playing = false }
+        .onReceive(NotificationCenter.default.publisher(for: PostChange.notification)) { event in
+            guard let change = event.object as? PostChange else { return }
+            let pinned = posts.first(where: { $0.isPinned == true && $0.repostedBy == nil })?.id
+            change.apply(to: &posts, in: .profile)
+            change.apply(to: &wall, in: .other)
+            if case let .updated(item) = change, pinned == item.id && item.isPinned == false {
+                Task { await load() }
+            }
+        }
     }
 
     private var background: some View {
@@ -516,15 +525,22 @@ struct ProfileView: View {
                 .padding(12)
             }
         case .media:
-            let media = posts.filter { $0.picture != nil }
+            let media = posts.filter { $0.picture != nil || $0.videoUrl != nil }
             if media.isEmpty { empty("Фото и видео пока нет.") } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
                     ForEach(media) { post in
                         NavigationLink(value: post) {
                             Color.clear.aspectRatio(1, contentMode: .fit)
                                 .overlay {
-                                    AsyncImage(url: API.shared.media(post.picture)) { phase in
-                                        if let image = phase.image { image.resizable().scaledToFill() } else { Theme.surface }
+                                    if post.sensitive == true || post.videoUrl != nil {
+                                        Theme.surface.overlay {
+                                            Image(systemName: post.sensitive == true ? "eye.slash" : "play.circle.fill")
+                                                .font(.title2).accessibilityLabel(post.sensitive == true ? "Материал 18+" : "Видео")
+                                        }
+                                    } else {
+                                        AsyncImage(url: API.shared.media(post.picture)) { phase in
+                                            if let image = phase.image { image.resizable().scaledToFill() } else { Theme.surface }
+                                        }
                                     }
                                 }
                                 .clipped()
@@ -551,10 +567,7 @@ struct ProfileView: View {
         if list.isEmpty { empty(text) } else {
             LazyVStack(spacing: 0) {
                 ForEach(list) { post in
-                    PostView(post: post) { removed in
-                        posts.removeAll { $0.id == removed.id }
-                        wall.removeAll { $0.id == removed.id }
-                    }
+                    PostView(post: post)
                 }
             }
         }

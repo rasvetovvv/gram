@@ -40,6 +40,12 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
+      - name: Verify iOS post models and actions
+        working-directory: ios
+        run: |
+          swiftc -parse-as-library Sources/Core/Models.swift Sources/Core/Posts.swift tools/PostChecks.swift -o "$RUNNER_TEMP/post-checks"
+          "$RUNNER_TEMP/post-checks"
+
       - name: Build for iPhone without signing
         working-directory: ios
         run: |
@@ -98,7 +104,7 @@ jobs:
 
       - name: Screenshots
         working-directory: ios
-        run: bash tools/screens.sh screens profile centered settings home peer appearance chat chats gifts shop edit premium explore alerts contacts
+        run: bash tools/screens.sh screens home forward viewers profile centered settings peer appearance chat chats gifts shop edit premium explore alerts contacts
 
       - uses: actions/upload-artifact@v4
         if: always()

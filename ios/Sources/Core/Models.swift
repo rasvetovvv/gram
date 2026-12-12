@@ -233,10 +233,14 @@ struct CommentInput: Encodable {
     var parentId: String? = nil
 }
 
-struct PostInput: Encodable {
+struct PostInput: Encodable, Equatable {
     let content: String
     var imageUrls: [String]? = nil
     var wallUsername: String? = nil
+    var clientPostId: String?
+    var pollOptions: [String]?
+    var pollDurationDays: Int?
+    var sensitive: Bool?
 }
 
 struct Uploaded: Codable { let url: String }
@@ -258,8 +262,40 @@ struct Post: Codable, Identifiable, Hashable {
     var likedByMe: Bool?
     var isBookmarked: Bool?
     var isReposted: Bool?
+    var canEdit: Bool?
+    var canDelete: Bool?
+    var isMuted: Bool?
+    var isPinned: Bool?
+    var sensitive: Bool?
+    var videoUrl: String?
+    var fileUrl: String?
+    var fileName: String?
+    var linkUrl: String?
+    var linkTitle: String?
+    var editedAt: String?
+    var communitySlug: String?
+    var communityTitle: String?
+    var communityAvatarUrl: String?
+    var communityVerified: Bool?
+    var repostedBy: User?
+    var poll: PostPoll?
 
-    var picture: String? { imageUrls?.first ?? imageUrl ?? mediaUrl }
+    func owned(by viewer: String?) -> Bool {
+        guard let viewer, !viewer.isEmpty else { return false }
+        return canEdit ?? (viewer == author?.id)
+    }
+
+    func canFlag(by viewer: String?) -> Bool {
+        guard let viewer, let author, !viewer.isEmpty, !author.id.isEmpty else { return false }
+        return !owned(by: viewer) && viewer != author.id
+    }
+
+    var pictures: [String] {
+        if let imageUrls, !imageUrls.isEmpty { return imageUrls }
+        return [imageUrl ?? mediaUrl].compactMap { $0 }
+    }
+
+    var picture: String? { pictures.first }
 }
 
 struct NotificationItem: Codable, Identifiable, Hashable {

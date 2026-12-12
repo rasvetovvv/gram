@@ -21,7 +21,7 @@ enum Demo {
     static var initialSection: AppSection {
         guard enabled else { return .chats }
         switch screen {
-        case "home": return .home
+        case "home", "forward", "viewers": return .home
         case "explore": return .explore
         case "alerts": return .alerts
         case "contacts": return .contacts
@@ -73,6 +73,13 @@ enum Demo {
         case "/api/users/lena": body = lena
         case "/api/chats": body = chats
         case "/api/feed": body = posts
+        case "/api/feed/p1/viewers": body = "[\(lena),\(mark)]"
+        case "/api/feed/share-targets":
+            body = #"""
+            {"conversations":[{"kind":"conversation","id":"c0","is_self":true},{"kind":"conversation","id":"c1","title":"Лена","username":"lena"}],
+             "people":[{"kind":"user","id":"u-mark","username":"mark","title":"Марк"}],
+             "channels":[{"kind":"channel","id":"n1","title":"Новости GRAM","username":"gramnews"}]}
+            """#
         case "/api/notifications": body = notifications
         case "/api/trends": body = #"[{"tag":"gram","posts_count":1240},{"tag":"подарки","posts_count":812},{"tag":"зима","posts_count":433},{"tag":"swift","posts_count":97}]"#
         case "/api/stories/feed": body = stories
@@ -135,8 +142,8 @@ enum Demo {
     """
 
     static let posts = """
-    [{"id":"p1","author":\(me),"content":"Новая версия GRAM для iPhone: свайпы между разделами, истории и магазин подарков #gram","created_at":"2026-12-09T08:00:00Z","likes_count":128,"comments_count":14,"reposts_count":6,"views_count":2400,"is_liked":true},
-     {"id":"p2","author":\(lena),"content":"Зимний Москва-сити ❄️ #зима","created_at":"2026-12-08T17:30:00Z","likes_count":56,"comments_count":4,"views_count":800},
+    [{"id":"p1","author":\(me),"content":"Новая версия GRAM для iPhone: свайпы между разделами, истории и магазин подарков #gram","created_at":"2026-12-09T08:00:00Z","likes_count":128,"comments_count":14,"reposts_count":6,"views_count":2400,"is_liked":true,"can_edit":true,"can_delete":true,"is_pinned":true},
+     {"id":"p2","author":\(lena),"content":"Какой раздел открыть первым?","can_edit":false,"poll":{"options":[{"index":0,"text":"Лента","votes":27},{"index":1,"text":"Чаты","votes":73}],"total_votes":100,"my_choice":1,"is_expired":false},"created_at":"2026-12-08T17:30:00Z","likes_count":56,"comments_count":4,"views_count":800},
      {"id":"p3","author":\(mark),"content":"Кто тоже собирает коллекцию Plush Pepe? Покажите свои модели 👇 #подарки","created_at":"2026-12-08T12:10:00Z","likes_count":31,"comments_count":22,"views_count":640}]
     """
 
