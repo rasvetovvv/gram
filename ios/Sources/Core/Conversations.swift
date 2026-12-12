@@ -1,0 +1,95 @@
+import Foundation
+
+struct ConversationPoll: Codable, Hashable {
+    struct Choice: Codable, Hashable {
+        let text: String
+        var votes: Int
+        var mine: Bool
+        var doneBy: User?
+    }
+    let kind: String
+    let question: String
+    let options: [Choice]
+    let multiple: Bool
+    let voters: Int
+
+    // The API replaces my entire poll vote. For a checklist it toggles only the supplied rows.
+    func selection(toggling index: Int) -> [Int] {
+        if kind == "checklist" { return [index] }
+        if !multiple { return options[index].mine ? [] : [index] }
+        return options.indices.filter { options[$0].mine != ($0 == index) }
+    }
+}
+
+struct PremiumMessage: Codable, Hashable { let days: Int; let priceStars: Int }
+struct MessageCorrection: Encodable { let content: String }
+struct ForwardMessages: Encodable { let messageIds: [String]; let chatIds: [String] }
+struct ChatResult: Decodable { let detail: String }
+struct GroupRequest: Encodable { let title: String; let members: [String]; let isPublic: Bool }
+struct MemberRequest: Encodable { let members: [String] }
+struct GroupName: Encodable { let title: String }
+struct TimerRequest: Encodable { let seconds: Int }
+struct ChatVote: Encodable { let options: [Int] }
+struct CreateChatPoll: Encodable {
+    let kind: String
+    let question: String
+    let options: [String]
+    let multiple: Bool
+    let replyToId: String?
+}
+struct ChatFolder: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let chatIds: [String]
+    let unreadCount: Int
+}
+struct ChatDetails: Decodable {
+    struct Member: Decodable, Identifiable {
+        let user: User
+        let isOwner: Bool
+        var id: String { user.id }
+    }
+    struct SharedLink: Decodable { let url: String; let messageId: String }
+    struct Attachment: Decodable {
+        let kind: String
+        let url: String
+        let messageId: String
+        let name: String?
+        let size: Int?
+    }
+    let chat: Chat
+    let members: [Member]
+    let links: [SharedLink]
+    let media: [Attachment]
+    let files: [Attachment]
+    let gifts: [GiftSummary]
+    let messagesCount: Int
+}
+
+/// The tail is refreshed from the server. Older pages remain in memory while reading upwards.
+enum ConversationHistory {
+    static let pageSize = 100
+
+    static func merge(_ existing: [Message], tail: [Message]) -> [Message] {
+        guard tail.count >= pageSize, let start = tail.first else { return tail }
+        let boundary = existing.firstIndex(where: { $0.id == start.id })
+        let older = boundary.map { Array(existing.prefix($0)) } ?? existing.filter {
+            guard let date = DateText.date($0.createdAt), let first = DateText.date(start.createdAt) else { return false }
+            return date < first
+        }
+        return prepend(older, to: tail)
+    }
+
+    static func prepend(_ earlier: [Message], to current: [Message]) -> [Message] {
+        var seen = Set(current.map(\.id))
+        return earlier.filter { seen.insert($0.id).inserted } + current
+    }
+
+    static func update(_ item: Message, in rows: inout [Message], append: Bool = false) {
+        if item.pinned == true {
+            for i in rows.indices where rows[i].pinned == true { rows[i].pinned = false }
+        }
+        if let i = rows.firstIndex(where: { $0.id == item.id }) { rows[i] = item }
+        else if append { rows.append(item) }
+    }
+}

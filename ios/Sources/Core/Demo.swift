@@ -33,8 +33,11 @@ enum Demo {
     static var initialPaths: [AppSection: NavigationPath] {
         guard enabled else { return [:] }
         switch screen {
-        case "chat":
-            if let chat = try? decoder.decode([Chat].self, from: Data(chats.utf8)).first { return [.chats: NavigationPath([chat])] }
+        case "chat", "info", "group", "transfer", "voice":
+            if let list = try? decoder.decode([Chat].self, from: Data(chats.utf8)),
+               let item = list.first(where: { $0.id == (screen == "group" || screen == "info" ? "c3" : "c1") }) {
+                return [.chats: NavigationPath([item])]
+            }
         case "profile", "centered": return [.settings: NavigationPath(["gram"])]
         case "peer": return [.settings: NavigationPath(["lena"])]
         case "appearance": return [.settings: NavigationPath([SettingsRoute.appearance])]
@@ -72,6 +75,20 @@ enum Demo {
                 .replacingOccurrences(of: #""avatar_ring":"laurel""#, with: #""avatar_ring":"double""#) : me
         case "/api/users/lena": body = lena
         case "/api/chats": body = chats
+        case "/api/chats/c3/info":
+            body = """
+            {"chat":{"id":"c3","title":"GRAM · команда","is_group":true,"kind":"group","members_count":3,"is_owner":true,"can_invite":true},
+             "members":[{"user":\(me),"is_owner":true},{"user":\(lena),"is_owner":false},{"user":\(mark),"is_owner":false}],
+             "links":[],"files":[],"media":[],"gifts":[\(pepe)],"messages_count":48}
+            """
+        case "/api/chats/c3/messages":
+            body = """
+            [{"id":"g1","sender":\(lena),"is_mine":false,"pinned":true,"content":"Макеты готовы","created_at":"2026-12-09T08:12:00Z"},
+             {"id":"g2","sender":\(mark),"is_mine":false,"created_at":"2026-12-09T09:10:00Z","poll":{"kind":"poll","question":"Когда проведём встречу?","multiple":false,
+              "voters":3,"options":[{"text":"В четверг","votes":2,"mine":true},{"text":"В пятницу","votes":1,"mine":false}]}},
+             {"id":"g3","sender":\(me),"is_mine":true,"created_at":"2026-12-09T09:20:00Z","poll":{"kind":"checklist","question":"К релизу","multiple":false,
+              "voters":1,"options":[{"text":"Сверить макеты","votes":1,"mine":false,"done_by":\(lena)},{"text":"Собрать приложение","votes":0,"mine":false}]}}]
+            """
         case "/api/feed": body = posts
         case "/api/feed/p1/viewers": body = "[\(lena),\(mark)]"
         case "/api/feed/share-targets":

@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 import UIKit
 
 enum ChatFilter: String, CaseIterable, Identifiable {
@@ -97,6 +98,7 @@ struct ChatsView: View {
         .navigationTitle(archived ? "Архив" : "Чаты")
         .toolbar(archived ? .automatic : .hidden, for: .navigationBar)
         .modifier(ChatDestinations(enabled: !archived, path: $path))
+        .task { if Demo.enabled && Demo.screen == "newgroup" { composing = true } }
         .sheet(isPresented: $composing) {
             NewChatView { chat in
                 composing = false
@@ -271,6 +273,13 @@ struct NewChatView: View {
                 SearchField(text: $query, prompt: "Кому написать").plainRow()
                 if let problem { Text(problem).foregroundStyle(Theme.unread).listRowBackground(Color.clear) }
                 if query.isEmpty {
+                    NavigationLink { GroupEditor(complete: open) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "person.2.fill").font(.gram(18))
+                                .frame(width: 46, height: 46).background(Theme.tile, in: Circle())
+                            Text("Новая группа").font(.gram(16, .semibold))
+                        }
+                    }.listRowBackground(Theme.canvas)
                     Button { Task { await start("/api/chats/saved") } } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "bookmark.fill").font(.gram(20)).foregroundStyle(.white)
@@ -316,73 +325,210 @@ struct NewChatView: View {
     }
 }
 
-/// A conversation: messages over the chat background, the glass title and message field.
-/// Long press a message to react, reply, copy or delete it, as in Android.
+/// The visible conversation owns its history, draft, selection and sheet state.
 struct ChatView: View {
-    let chat: Chat
+    @State var chat: Chat
     @State private var messages: [Message] = []
     @State private var draft = ""
     @State private var problem: String?
+    @State private var receipt: String?
     @State private var sending = false
     @State private var replyTo: Message?
+    @State private var editing: Message?
+    @State private var originalDraft = ""
+    @State private var forwarding: Message?
+    @State private var deleting: Message?
     @State private var photo: PhotosPickerItem?
+    @State private var addingPhoto = false
+    @State private var addingDocument = false
+    @State private var makingPoll = false
+    @State private var makingVoice = false
+    @State private var showingInfo = false
+    @State private var opened: ChatDetails.Attachment?
+    @State private var searching = false
+    @State private var query = ""
+    @State private var match = 0
+    @State private var olderAvailable = false
+    @State private var loadingOlder = false
+    @State private var tailVisible = true
+    @State private var pending = false
+    @State private var revision = 0
+    @State private var sendKey = UUID()
+    @State private var retryText: String?
+    @State private var retryReply: String?
+    @State private var changing = Set<String>()
     @FocusState private var typing: Bool
-
+    @Environment(\.scenePhase) private var phase
     static let quickReactions = ["❤️", "👍", "🔥", "😂", "😮", "😢", "🎉", "👎"]
+    private var path: String { "/api/chats/\(chat.id)" }
+    private var found: [String] {
+        guard searching, !query.isEmpty else { return [] }
+        return messages.reversed().filter { $0.summary.localizedCaseInsensitiveContains(query) }.map(\.id)
+    }
 
     var body: some View {
-        ZStack {
-            wallpaper.ignoresSafeArea()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(messages) { message in
-                            MessageView(message: message, peerName: chat.other?.name, isGroup: chat.isGroup == true,
-                                        react: { emoji in Task { await react(message, emoji) } },
-                                        claim: { Task { await claim(message) } })
-                                .id(message.id)
-                                .contextMenu { menu(for: message) }
-                        }
-                        Color.clear.frame(height: 8).id("bottom")
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .defaultScrollAnchor(.bottom)
-                .onChange(of: messages.last?.id) { _, _ in withAnimation { proxy.scrollTo("bottom") } }
+        Group {
+            if chat.secret {
+                ContentUnavailableView("Секретный чат", systemImage: "lock.fill",
+                    description: Text("Сквозное шифрование для этого чата на iPhone ещё не подключено."))
+            } else {
+                history
+                    .safeAreaInset(edge: .bottom) { composer }
+                    .background { wallpaper.ignoresSafeArea() }
+                    .task(id: phase) { if phase == .active { await poll() } }
             }
         }
-        .safeAreaInset(edge: .bottom) { composer }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                if let username = chat.other?.username, chat.isGroup != true {
-                    NavigationLink(value: username) { title }.buttonStyle(.plain)
-                } else {
-                    title
-                }
+                Button { showingInfo = true } label: { title }.buttonStyle(.plain).disabled(chat.secret)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                AvatarView(url: chat.avatar, name: chat.displayTitle, size: 36)
+                Button { searching.toggle(); query = ""; match = 0 } label: {
+                    Image(systemName: searching ? "xmark" : "magnifyingglass")
+                }.disabled(chat.secret).accessibilityLabel(searching ? "Закрыть поиск" : "Поиск по чату")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showingInfo = true } label: {
+                    AvatarView(url: chat.avatar, name: chat.displayTitle, size: 36)
+                }.accessibilityLabel("О чате").disabled(chat.secret)
             }
         }
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            Task { await sendPhoto(item) }
+        .navigationDestination(isPresented: $showingInfo) {
+            ConversationInfo(initial: chat) { chat = $0 }
         }
-        .task { await poll() }
+        .task {
+            guard Demo.enabled else { return }
+            if Demo.screen == "info" { showingInfo = true }
+            if Demo.screen == "voice" { makingVoice = true }
+            if Demo.screen == "transfer" {
+                await load()
+                forwarding = messages.first
+            }
+        }
+        .sheet(item: $forwarding) { message in
+            MessageForwardSheet(chatID: chat.id, message: message) { receipt = $0 }
+        }
+        .sheet(item: $opened) { file in SharedMedia(file: file) }
+        .sheet(isPresented: $makingVoice) {
+            VoiceComposer(chatID: chat.id, replyID: replyTo?.id) { sent in
+                replyTo = nil
+                upsert(sent, append: true)
+            }
+        }
+        .sheet(isPresented: $makingPoll) {
+            ChatPollEditor(chatID: chat.id, replyID: replyTo?.id) { sent in
+                replyTo = nil
+                upsert(sent, append: true)
+            }
+        }
+        .photosPicker(isPresented: $addingPhoto, selection: $photo, matching: .images)
+        .onChange(of: photo) { _, value in if let value { Task { await sendPhoto(value) } } }
+        .fileImporter(isPresented: $addingDocument, allowedContentTypes: [.data]) { result in
+            switch result {
+            case .success(let url): Task { await sendDocument(url) }
+            case .failure(let error): problem = error.localizedDescription
+            }
+        }
+        .confirmationDialog("Удалить сообщение?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { item in
+            Button("Удалить у меня", role: .destructive) { Task { await remove(item, scope: "me") } }
+            if item.isMine == true && item.service != true {
+                Button("Удалить у всех", role: .destructive) { Task { await remove(item, scope: "all") } }
+            }
+        }
+    }
+
+    private var history: some View {
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                if searching { searchBar(proxy) }
+                if let pin = messages.last(where: { $0.pinned == true }), !searching {
+                    Button { withAnimation { proxy.scrollTo(pin.id, anchor: .center) } } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "pin.fill")
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Закреплённое сообщение").font(.gram(12, .bold))
+                                Text(pin.summary).font(.gram(14)).lineLimit(1)
+                            }
+                            Spacer()
+                        }.padding(.horizontal, 16).padding(.vertical, 8).background(.ultraThinMaterial)
+                    }.buttonStyle(.plain)
+                }
+                ScrollView {
+                    LazyVStack(spacing: 5) {
+                        if olderAvailable {
+                            Button { Task { await more(proxy) } } label: {
+                                if loadingOlder { ProgressView() } else { Text("Предыдущие сообщения") }
+                            }.disabled(loadingOlder).font(.gram(14, .semibold)).padding(10).glassCapsule()
+                        }
+                        ForEach(messages) { message in
+                            MessageView(message: message, peerName: chat.other?.name, isGroup: chat.isGroup == true,
+                                react: { emoji in Task { await react(message, emoji) } },
+                                claim: { Task { await claim(message) } },
+                                open: { opened = $0 },
+                                vote: { index in Task { await vote(message, index) } },
+                                quote: { id in
+                                    if messages.contains(where: { $0.id == id }) { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                                    else { receipt = "Исходного сообщения нет среди загруженных" }
+                                })
+                                .background((found.indices.contains(match) && found[match] == message.id) ? Color.yellow.opacity(0.24) : Color.clear, in: RoundedRectangle(cornerRadius: 18))
+                                .id(message.id).contextMenu { menu(for: message) }
+                        }
+                        Color.clear.frame(height: 8).id("bottom")
+                            .onAppear { tailVisible = true; pending = false }
+                            .onDisappear { tailVisible = false }
+                    }.padding(.horizontal, 10).padding(.top, 8)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .defaultScrollAnchor(.bottom)
+                .onChange(of: messages.last?.id) { old, id in
+                    guard id != nil && !searching else { return }
+                    if tailVisible || old == nil || messages.last?.isMine == true { proxy.scrollTo("bottom", anchor: .bottom) }
+                    else { pending = true }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if pending && !searching {
+                        GlassIconButton(systemName: "arrow.down", label: "К новым сообщениям") {
+                            withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                        }.padding(12)
+                    }
+                }
+            }
+        }
+    }
+
+    private func searchBar(_ proxy: ScrollViewProxy) -> some View {
+        let ids = found
+        return VStack(spacing: 6) {
+            HStack {
+                SearchField(text: $query, prompt: "Поиск в переписке")
+                if !query.isEmpty {
+                    Text(ids.isEmpty ? "0" : "\(match+1)/\(ids.count)").font(.gram(12)).fixedSize()
+                    Button { match = (match+1) % max(1, ids.count) } label: { Image(systemName: "chevron.up") }.disabled(ids.isEmpty)
+                    Button { match = (match+ids.count-1) % max(1, ids.count) } label: { Image(systemName: "chevron.down") }.disabled(ids.isEmpty)
+                }
+            }
+            if olderAvailable {
+                Button("Искать в более ранних сообщениях") { Task { await more(proxy) } }
+                    .font(.gram(13, .semibold)).disabled(loadingOlder)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8).background(.ultraThinMaterial)
+        .onChange(of: query) { _, _ in match = 0 }
+        .onChange(of: ids.indices.contains(match) ? ids[match] : nil) { _, id in
+            if let id { proxy.scrollTo(id, anchor: .center) }
+        }
     }
 
     private var title: some View {
         VStack(spacing: 0) {
-            NameLine(user: chat.other.map { user in var copy = user; copy.displayName = chat.displayTitle; return copy },
-                     size: 15, weight: .semibold)
-            Text(subtitle)
-                .font(.gram(12)).foregroundStyle(chat.other?.isOnline == true && chat.isGroup != true ? Theme.online : Theme.muted)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 5)
-        .glassCapsule()
+            if let peer = chat.other, chat.isGroup != true, chat.kind != "saved" {
+                NameLine(user: peer, size: 15, weight: .semibold)
+            } else {
+                Text(chat.displayTitle).font(.gram(15, .semibold)).lineLimit(1)
+            }
+            Text(subtitle).font(.gram(12)).foregroundStyle(chat.other?.isOnline == true && chat.isGroup != true ? Theme.online : Theme.muted)
+        }.padding(.horizontal, 14).padding(.vertical, 5).glassCapsule()
     }
 
     private var subtitle: String {
@@ -400,27 +546,34 @@ struct ChatView: View {
         }
     }
 
-    @ViewBuilder
-    private func menu(for message: Message) -> some View {
-        Menu {
-            ForEach(Self.quickReactions, id: \.self) { emoji in
-                Button(emoji) { Task { await react(message, emoji) } }
+    @ViewBuilder private func menu(for message: Message) -> some View {
+        if chat.writable && message.service != true {
+            Menu {
+                ForEach(Self.quickReactions, id: \.self) { emoji in
+                    Button(emoji) { Task { await react(message, emoji) } }
+                }
+            } label: { Label("Реакция", systemImage: "face.smiling") }
+            Button { cancelEdit(); replyTo = message; typing = true } label: { Label("Ответить", systemImage: "arrowshape.turn.up.left") }
+            if message.editable {
+                Button {
+                    if editing == nil { originalDraft = draft }
+                    replyTo = nil
+                    editing = message
+                    draft = message.content ?? ""
+                    typing = true
+                } label: { Label("Изменить", systemImage: "pencil") }
             }
-        } label: {
-            Label("Реакция", systemImage: "face.smiling")
+            Button { Task { await pin(message) } } label: {
+                Label(message.pinned == true ? "Открепить" : "Закрепить", systemImage: message.pinned == true ? "pin.slash" : "pin")
+            }
         }
-        Button { replyTo = message; typing = true } label: { Label("Ответить", systemImage: "arrowshape.turn.up.left") }
+        if message.isTransferable {
+            Button { forwarding = message } label: { Label("Переслать", systemImage: "arrowshape.turn.up.right") }
+        }
         if let text = message.content, !text.isEmpty {
             Button { UIPasteboard.general.string = text } label: { Label("Копировать", systemImage: "doc.on.doc") }
         }
-        Button(role: .destructive) { Task { await remove(message, scope: "me") } } label: {
-            Label("Удалить у меня", systemImage: "trash")
-        }
-        if message.isMine == true {
-            Button(role: .destructive) { Task { await remove(message, scope: "all") } } label: {
-                Label("Удалить у всех", systemImage: "trash.fill")
-            }
-        }
+        Button(role: .destructive) { deleting = message } label: { Label("Удалить", systemImage: "trash") }
     }
 
     private var composer: some View {
@@ -430,120 +583,217 @@ struct ChatView: View {
                     .padding(.horizontal, 12).padding(.vertical, 6).glassCapsule()
                     .onTapGesture { self.problem = nil }
             }
-            if let replyTo {
+            if let receipt {
+                Text(receipt).font(.gram(13, .semibold)).padding(8).glassCapsule()
+                    .task(id: receipt) {
+                        try? await Task.sleep(for: .seconds(3))
+                        if !Task.isCancelled { self.receipt = nil }
+                    }
+            }
+            if let context = editing ?? replyTo {
                 HStack(spacing: 10) {
-                    Rectangle().fill(Theme.accent).frame(width: 3)
+                    Image(systemName: editing == nil ? "arrowshape.turn.up.left" : "pencil")
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(replyTo.sender?.name ?? "Ответ").font(.gram(13, .semibold)).foregroundStyle(Theme.accent)
-                        Text(replyTo.content ?? "Вложение").font(.gram(13)).lineLimit(1).foregroundStyle(Theme.muted)
+                        Text(editing == nil ? context.sender?.name ?? "Ответ" : "Изменение сообщения")
+                            .font(.gram(13, .semibold)).foregroundStyle(Theme.accent)
+                        Text(context.summary).font(.gram(13)).lineLimit(1).foregroundStyle(Theme.muted)
                     }
                     Spacer()
-                    Button { self.replyTo = nil } label: { Image(systemName: "xmark").font(.gram(13, .bold)) }
-                        .buttonStyle(.plain).accessibilityLabel("Отменить ответ")
-                }
-                .frame(height: 40)
-                .padding(.horizontal, 12)
-                .glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Button { cancelEdit(); replyTo = nil } label: { Image(systemName: "xmark").font(.gram(13, .bold)).frame(width: 34, height: 40) }
+                        .buttonStyle(.plain).accessibilityLabel("Отменить")
+                }.padding(.horizontal, 12).glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                PhotosPicker(selection: $photo, matching: .images) {
-                    Image(systemName: "paperclip")
-                        .font(.gram(17, .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .glassCircle()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Прикрепить фото")
-                TextField("Сообщение", text: $draft, axis: .vertical)
-                    .focused($typing)
-                    .lineLimit(1...5)
-                    .padding(.horizontal, 16).padding(.vertical, 11)
-                    .glass(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Button { Task { await send() } } label: {
-                    Group {
-                        if sending { ProgressView().tint(.white) }
-                        else { Image(systemName: empty ? "mic" : "arrow.up").font(.gram(18, .bold)) }
-                    }
-                    .frame(width: 44, height: 44)
-                    .background(empty ? Color.clear : Theme.accent, in: Circle())
-                    .glassCircle()
-                }
-                .buttonStyle(.plain)
-                .disabled(sending || empty)
-                .accessibilityLabel("Отправить")
+            if chat.writable { input } else { Text("Отправка сообщений недоступна").foregroundStyle(Theme.muted).padding(10) }
+        }.disabled(sending).padding(.horizontal, 10).padding(.bottom, 6)
+    }
+
+    private var input: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            if editing == nil {
+                Menu {
+                    Button { addingPhoto = true } label: { Label("Фото", systemImage: "photo") }
+                    Button { addingDocument = true } label: { Label("Файл", systemImage: "doc") }
+                    Button { makingPoll = true } label: { Label("Опрос или список", systemImage: "chart.bar") }
+                    Button { makingVoice = true } label: { Label("Голосовое сообщение", systemImage: "mic.fill") }
+                } label: {
+                    Image(systemName: "paperclip").font(.gram(17, .semibold)).foregroundStyle(.white)
+                        .frame(width: 44, height: 44).glassCircle()
+                }.accessibilityLabel("Прикрепить")
             }
+            TextField("Сообщение", text: $draft, axis: .vertical)
+                .focused($typing).lineLimit(1...5)
+                .padding(.horizontal, 16).padding(.vertical, 11)
+                .glass(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let voice = empty && editing == nil
+            Button {
+                if voice { makingVoice = true }
+                else { Task { await send() } }
+            } label: {
+                Group {
+                    if sending { ProgressView().tint(.white) }
+                    else { Image(systemName: voice ? "mic" : editing != nil ? "checkmark" : "arrow.up").font(.gram(18, .bold)) }
+                }
+                .frame(width: 44, height: 44)
+                .background(empty ? Color.clear : Theme.accent, in: Circle()).glassCircle()
+            }
+            .buttonStyle(.plain).disabled(sending || (empty && editing != nil))
+            .accessibilityLabel(voice ? "Записать голосовое" : editing == nil ? "Отправить" : "Сохранить изменения")
         }
-        .padding(.horizontal, 10).padding(.bottom, 6)
+    }
+
+    private func cancelEdit() {
+        guard editing != nil else { return }
+        editing = nil
+        draft = originalDraft
+        originalDraft = ""
+    }
+
+    private func upsert(_ item: Message, append: Bool = false) {
+        revision += 1
+        ConversationHistory.update(item, in: &messages, append: append)
     }
 
     private func poll() async {
         while !Task.isCancelled {
-            await load()
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !showingInfo && phase == .active { await load() }
+            try? await Task.sleep(for: .seconds(3))
         }
     }
 
     private func load() async {
+        let version = revision
         do {
-            let fresh = try await API.shared.get("/api/chats/\(chat.id)/messages", as: [Message].self)
-            if fresh != messages { messages = fresh }
-        } catch {
-            if !(error is CancellationError) { problem = error.localizedDescription }
-        }
+            let fresh = try await API.shared.get(path + "/messages", as: [Message].self)
+            guard !Task.isCancelled, version == revision else { return }
+            if messages.count <= ConversationHistory.pageSize { olderAvailable = fresh.count == ConversationHistory.pageSize }
+            let merged = ConversationHistory.merge(messages, tail: fresh)
+            if merged != messages { messages = merged }
+        } catch { if !Task.isCancelled && messages.isEmpty { problem = error.localizedDescription } }
+    }
+
+    private func more(_ proxy: ScrollViewProxy) async {
+        guard !loadingOlder, let id = messages.first?.id else { return }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        do {
+            let older = try await API.shared.get(path + "/messages?before=\(id)&mark_read=false", as: [Message].self)
+            olderAvailable = older.count == ConversationHistory.pageSize && older.first?.id != id
+            revision += 1
+            messages = ConversationHistory.prepend(older, to: messages)
+            if !searching { proxy.scrollTo(id, anchor: .top) }
+        } catch { problem = error.localizedDescription }
     }
 
     private func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty && !sending && chat.writable else { return }
         sending = true
         defer { sending = false }
         do {
-            let sent = try await API.shared.post("/api/chats/\(chat.id)/messages", ReplyMessageInput(content: text, replyToId: replyTo?.id), as: Message.self)
-            draft = ""
-            replyTo = nil
-            messages.append(sent)
-        } catch {
-            problem = error.localizedDescription
-        }
+            if let editing {
+                let fresh = try await API.shared.patch(path + "/messages/\(editing.id)", MessageCorrection(content: text), as: Message.self)
+                upsert(fresh)
+                cancelEdit()
+            } else {
+                if retryText != text || retryReply != replyTo?.id {
+                    sendKey = UUID()
+                    retryText = text
+                    retryReply = replyTo?.id
+                }
+                let payload = ReplyMessageInput(content: text, replyToId: replyTo?.id, clientMessageId: sendKey.uuidString)
+                let fresh = try await API.shared.post(path + "/messages", payload, as: Message.self)
+                retryText = nil
+                draft = ""
+                replyTo = nil
+                upsert(fresh, append: true)
+            }
+            problem = nil
+        } catch { problem = error.localizedDescription }
     }
 
     private func sendPhoto(_ item: PhotosPickerItem) async {
+        guard !sending && chat.writable else { return }
         sending = true
         defer { sending = false; photo = nil }
         do {
-            guard let raw = try await item.loadTransferable(type: Data.self) else { return }
-            // The library hands HEIC; the server stores JPEG, PNG and WebP pictures.
-            let data = UIImage(data: raw)?.jpegData(compressionQuality: 0.86) ?? raw
-            var fields = ["caption": draft.trimmingCharacters(in: .whitespacesAndNewlines)]
-            if let reply = replyTo?.id { fields["reply_to_id"] = reply }
-            let sent = try await API.shared.upload("/api/chats/\(chat.id)/messages/media", file: data, name: "photo.jpg", mime: "image/jpeg", fields: fields, as: Message.self)
-            draft = ""
-            replyTo = nil
-            messages.append(sent)
-        } catch {
-            problem = error.localizedDescription
-        }
+            guard let raw = try await item.loadTransferable(type: Data.self),
+                  let data = UIImage(data: raw)?.jpegData(compressionQuality: 0.86) else {
+                throw API.Failure(status: 0, message: "Не удалось открыть фото")
+            }
+            try await upload(data, name: "photo.jpg", mime: "image/jpeg")
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func sendDocument(_ url: URL) async {
+        guard !sending && chat.writable else { return }
+        sending = true
+        defer { sending = false }
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try await Task.detached {
+                try Data(contentsOf: url, options: .mappedIfSafe)
+            }.value
+            let name = url.lastPathComponent.components(separatedBy: .newlines).joined().replacingOccurrences(of: "\"", with: "_")
+            let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            try await upload(data, name: name, mime: mime)
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func upload(_ data: Data, name: String, mime: String) async throws {
+        var fields = ["caption": draft.trimmingCharacters(in: .whitespacesAndNewlines), "client_message_id": UUID().uuidString]
+        if let reply = replyTo?.id { fields["reply_to_id"] = reply }
+        let sent = try await API.shared.upload(path + "/messages/media", file: data, name: name, mime: mime, fields: fields, as: Message.self)
+        draft = ""
+        replyTo = nil
+        problem = nil
+        upsert(sent, append: true)
+    }
+
+    private func vote(_ item: Message, _ index: Int) async {
+        guard let poll = item.poll, changing.insert(item.id).inserted else { return }
+        defer { changing.remove(item.id) }
+        do {
+            let input = ChatVote(options: poll.selection(toggling: index))
+            let result = try await API.shared.post(path + "/messages/\(item.id)/vote", input, as: ConversationPoll.self)
+            if var current = messages.first(where: { $0.id == item.id }) {
+                current.poll = result
+                upsert(current)
+            }
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func pin(_ item: Message) async {
+        guard changing.insert(item.id).inserted else { return }
+        defer { changing.remove(item.id) }
+        do {
+            let result = try await API.shared.post(path + "/messages/\(item.id)/pin", as: Message.self)
+            upsert(result)
+            receipt = result.pinned == true ? "Сообщение закреплено" : "Сообщение откреплено"
+        } catch { problem = error.localizedDescription }
     }
 
     private func react(_ message: Message, _ emoji: String) async {
         do {
             let fresh = try await API.shared.post("/api/chats/\(chat.id)/messages/\(message.id)/reactions", ReactionInput(emoji: emoji), as: Message.self)
-            if let index = messages.firstIndex(where: { $0.id == message.id }) { messages[index] = fresh }
+            upsert(fresh)
         } catch { problem = error.localizedDescription }
     }
 
     private func claim(_ message: Message) async {
         do {
             let fresh = try await API.shared.post("/api/chats/\(chat.id)/messages/\(message.id)/claim-gift", as: Message.self)
-            if let index = messages.firstIndex(where: { $0.id == message.id }) { messages[index] = fresh }
+            upsert(fresh)
         } catch { problem = error.localizedDescription }
     }
 
     private func remove(_ message: Message, scope: String) async {
         do {
             try await API.shared.delete("/api/chats/\(chat.id)/messages/\(message.id)?scope=\(scope)")
+            revision += 1
+            if replyTo?.id == message.id { replyTo = nil }
+            if editing?.id == message.id { cancelEdit() }
             messages.removeAll { $0.id == message.id }
         } catch { problem = error.localizedDescription }
     }
@@ -555,6 +805,9 @@ struct MessageView: View {
     var isGroup = false
     var react: (String) -> Void = { _ in }
     var claim: () -> Void = {}
+    var open: (ChatDetails.Attachment) -> Void = { _ in }
+    var vote: (Int) -> Void = { _ in }
+    var quote: (String) -> Void = { _ in }
 
     var body: some View {
         let mine = message.isMine == true
@@ -577,6 +830,9 @@ struct MessageView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
+            } else if let premium = message.premiumGift {
+                Label("GRAM Premium · \(premium.days) дн.", systemImage: "star.fill")
+                    .font(.gram(16, .bold)).padding(16).glassCapsule().frame(maxWidth: .infinity)
             } else if message.service == true {
                 Text(message.content ?? "")
                     .font(.gram(13, .semibold))
@@ -614,28 +870,40 @@ struct MessageView: View {
                     }
                 }
                 .padding(.vertical, 3).padding(.trailing, 8)
+                .contentShape(Rectangle()).onTapGesture { self.quote(quote.id) }
                 .background((mine ? Color.white : Theme.accent).opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
             }
-            if message.mediaKind == nil || message.mediaKind == "image", let link = API.shared.media(message.mediaUrl) {
-                AsyncImage(url: link) { phase in
-                    if let image = phase.image { image.resizable().scaledToFit() } else { Color.white.opacity(0.06).frame(height: 180) }
+            if let poll = message.poll { ConversationBallot(poll: poll, vote: vote) }
+            if let media = message.mediaUrl, let url = API.shared.media(media) {
+                if message.mediaKind == "voice" {
+                    VoicePlayback(url: url, milliseconds: message.voiceDurationMs ?? 0, peaks: message.voicePeaks ?? [])
+                } else {
+                    Button {
+                        open(.init(kind: message.mediaKind ?? "image", url: media, messageId: message.id, name: nil, size: nil))
+                    } label: {
+                        if message.mediaKind == nil || message.mediaKind == "image" {
+                            AsyncImage(url: url) { phase in
+                                if let image = phase.image { image.resizable().scaledToFit() }
+                                else { Color.white.opacity(0.06).frame(height: 180).overlay(Image(systemName: "photo")) }
+                            }.frame(maxWidth: 240).clipShape(RoundedRectangle(cornerRadius: 14))
+                        } else { Label(mediaLabel, systemImage: "play.circle.fill").font(.gram(15, .semibold)) }
+                    }.buttonStyle(.plain)
                 }
-                .frame(maxWidth: 240)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            } else if message.mediaUrl != nil {
-                Label(mediaLabel, systemImage: message.mediaKind == "voice" ? "waveform" : "play.rectangle.fill")
-                    .font(.gram(15, .semibold))
             }
-            if let name = message.fileName {
-                Label(name, systemImage: "doc.fill").font(.gram(15, .semibold)).lineLimit(1)
+            if let url = message.fileUrl {
+                Button {
+                    open(.init(kind: "file", url: url, messageId: message.id, name: message.fileName, size: message.fileSize))
+                } label: { Label(message.fileName ?? "Документ", systemImage: "doc.fill").font(.gram(15, .semibold)).lineLimit(2) }
+                .buttonStyle(.plain)
             }
             if let dice = message.diceValue {
                 Image(systemName: "die.face.\(min(max(dice, 1), 6)).fill").font(.gram(44))
             }
             HStack(alignment: .lastTextBaseline, spacing: 6) {
-                if let text = message.content, !text.isEmpty { Text(text).font(.gram(16)) }
+                if message.poll == nil, let text = message.content, !text.isEmpty { Text(text).font(.gram(16)) }
                 Spacer(minLength: 0)
                 HStack(spacing: 2) {
+                    if message.pinned == true { Image(systemName: "pin.fill") }
                     if message.editedAt != nil { Text("ред.") }
                     Text(DateText.time(message.createdAt))
                     if mine {

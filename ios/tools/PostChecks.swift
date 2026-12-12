@@ -47,6 +47,30 @@ import Foundation
         let result = try decoder.decode(PostAudience.self, from: Data(dst.utf8))
         precondition(result.conversations[0].name == "Избранное")
         precondition(result.channels[0].destination != result.conversations[0].destination)
+        let messages = try decoder.decode([Message].self, from: Data(#"""
+        [{"id":"m1","is_mine":true,"content":"ok","pinned":true},
+         {"id":"m2","is_mine":false,"content":"hi"},
+         {"id":"m3","is_mine":true,"gift":{"id":"g"},"content":"gift"},
+         {"id":"m4","poll":{"kind":"poll","multiple":true,"voters":2,"question":"Q","options":[{"text":"A","mine":true,"votes":1},{"text":"B","mine":false,"votes":1}]}}]
+        """#.utf8))
+        precondition(messages[0].editable && !messages[1].editable && !messages[2].isTransferable)
+        precondition(messages[3].poll?.selection(toggling: 1) == [0,1])
+        precondition(messages[3].poll?.selection(toggling: 0) == [])
+        let list = try decoder.decode(ConversationPoll.self, from: Data(#"{"kind":"checklist","multiple":false,"voters":1,"question":"Q","options":[{"text":"A","mine":true,"votes":1}]}"#.utf8))
+        precondition(list.selection(toggling: 0) == [0])
+        var history = messages
+        var item = messages[1]
+        item.pinned = true
+        ConversationHistory.update(item, in: &history, append: true)
+        precondition(history.count == 4 && history[0].pinned == false && history[1].pinned == true)
+        precondition(ConversationHistory.prepend(messages, to: history).count == 4)
+        let page = (0...100).map { Message(id: String($0)) }
+        precondition(ConversationHistory.merge(page, tail: Array(page.dropFirst())) == page)
+        precondition(ConversationHistory.merge(page, tail: messages) == messages)
+        let retry = ReplyMessageInput(content: "T", replyToId: "m", clientMessageId: "id")
+        let outgoing = try JSONSerialization.jsonObject(with: encoder.encode(retry)) as! [String: Any]
+        precondition(outgoing["client_message_id"] as? String == "id" && outgoing["reply_to_id"] as? String == "m")
+        print("Chat checks passed: vote, checklist, permissions, history, pin, client message id")
         print("Post checks passed: ownership, feed, pin, delete, poll expiry, edit, publication, targets")
     }
 }

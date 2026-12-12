@@ -310,7 +310,7 @@ private struct PostPollView: View {
                 ForEach(poll.options, id: \.index) { item in
                     let fraction = Double(item.votes) / Double(max(poll.totalVotes, 1))
                     let chosen = poll.myChoice == item.index
-                    Button { vote(item.index) } label: {
+                    Button { if !results { vote(item.index) } } label: {
                         HStack(spacing: 10) {
                             if chosen { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
                             Text(item.text).multilineTextAlignment(.leading)
@@ -330,7 +330,7 @@ private struct PostPollView: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                     }
-                    .buttonStyle(.plain).disabled(results)
+                    .buttonStyle(.plain).allowsHitTesting(!results).accessibilityRespondsToUserInteraction(!results)
                 }
                 HStack {
                     Text("Голосов: \(poll.totalVotes)")

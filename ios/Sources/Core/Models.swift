@@ -156,6 +156,16 @@ struct Chat: Codable, Identifiable, Hashable {
     var markedUnread: Bool?
     var isSecret: Bool?
     var membersCount: Int?
+    var peerBlocked: Bool?
+    var blockedByPeer: Bool?
+    var autodeleteSeconds: Int?
+    var isOwner: Bool?
+    var isPublic: Bool?
+    var canInvite: Bool?
+    var inviteCode: String?
+
+    var secret: Bool { isSecret == true || kind == "secret" }
+    var writable: Bool { !secret && peerBlocked != true && blockedByPeer != true }
 
     var other: User? { peer ?? participant }
     var displayTitle: String { (title?.isEmpty == false ? title : nil) ?? other?.name ?? "Чат" }
@@ -188,6 +198,24 @@ struct Message: Codable, Identifiable, Hashable {
     var reactions: [Reaction]?
     var forwardedFrom: User?
     var diceValue: Int?
+    var poll: ConversationPoll?
+    var premiumGift: PremiumMessage?
+    var voiceDurationMs: Int?
+    var voicePeaks: [Int]?
+
+    var isTransferable: Bool {
+        service != true && gift == nil && premiumGift == nil && poll == nil && sticker == nil && diceValue == nil
+    }
+    var editable: Bool { isMine == true && isTransferable && !(content ?? "").isEmpty }
+    var summary: String {
+        if let gift { return gift.name ?? "Подарок" }
+        if let poll { return poll.question }
+        if let content, !content.isEmpty { return content }
+        if let fileName { return fileName }
+        if mediaKind == "voice" { return "Голосовое сообщение" }
+        if mediaKind == "image" { return "Фотография" }
+        return "Вложение"
+    }
 }
 
 struct MessageQuote: Codable, Hashable {
@@ -212,6 +240,7 @@ struct ChatStateInput: Encodable {
 struct ReplyMessageInput: Encodable {
     let content: String
     let replyToId: String?
+    var clientMessageId: String?
 }
 
 struct ReactionInput: Encodable { let emoji: String }
