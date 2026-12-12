@@ -91,6 +91,35 @@ import Foundation
         precondition(alerts.nextCursor?.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics)?.contains("%2B") == true)
         let total = try decoder.decode(AlertCount.self, from: Data(#"{"unread_count":128}"#.utf8))
         precondition(total.unreadCount == 128)
+        let roots = try decoder.decode(CommentPage.self, from: Data(#"""
+        {"has_more":true,"next_cursor":"a+b/=","comments":[
+          {"id":"a","post_id":"p","content":"A","replies_count":2,"can_edit":false,"can_delete":true},
+          {"id":"b","post_id":"p","content":"B","can_edit":true,"can_delete":true}]}
+        """#.utf8))
+        var discussion = Discussion(postID: "p", order: .top)
+        discussion.receive(roots)
+        precondition(discussion.path().contains("sort=top&limit=30&cursor=a%2Bb%2F%3D"))
+        precondition(discussion.byID["a"]?.canEdit == false && discussion.byID["a"]?.canDelete == true)
+        let child = Comment(id: "c", postId: "p", content: "C", parentId: "a", replyToDisplayName: "Original")
+        let nested = Comment(id: "d", postId: "p", content: "D", parentId: "c")
+        discussion.receive(CommentPage(comments: [child, child], hasMore: true, nextCursor: "two"), under: "a")
+        discussion.insert(nested)
+        precondition(discussion.rows.map(\.id) == ["a", "c", "d", "more-a", "b", "more-"])
+        precondition(discussion.path("a") == "/api/comments/a/replies?limit=20&cursor=two")
+        discussion.toggle("a")
+        precondition(discussion.rows.map(\.id) == ["a", "b", "more-"])
+        discussion.toggle("a")
+        var changed = child
+        changed.likedByMe = true
+        changed.replyToDisplayName = nil
+        discussion.update(changed)
+        precondition(discussion.byID["c"]?.replyToDisplayName == "Original")
+        precondition(discussion.remove("a") == Set(["a", "c", "d"]))
+        precondition(discussion.rows.map(\.id) == ["b", "more-"] && discussion.byID.count == 1)
+        let replyBody = try encoder.encode(CommentInput(content: "Reply", parentId: "b"))
+        let responseFields = try JSONSerialization.jsonObject(with: replyBody) as! [String: Any]
+        precondition(responseFields["parent_id"] as? String == "b")
+        print("Discussion checks passed: nested replies, permissions, cursors, collapse, subtree deletion")
         print("Alert checks passed: entity, missing text, cursor and badge above page size")
         print("API sample passed: group info, folder, pin, edit, voice, 2 votes and post")
         print("Chat checks passed: vote, checklist, permissions, history, pin, client message id")

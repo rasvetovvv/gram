@@ -255,6 +255,11 @@ struct Comment: Codable, Identifiable, Hashable {
     var likesCount: Int?
     var likedByMe: Bool?
     var canDelete: Bool?
+    var canEdit: Bool?
+    var repliesCount: Int?
+    var editedAt: String?
+    var postAuthorId: String?
+    var replyToDisplayName: String?
 }
 
 struct CommentInput: Encodable {

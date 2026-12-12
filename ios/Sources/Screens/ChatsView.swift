@@ -323,6 +323,7 @@ struct ChatRow: View {
 /// «Новый чат»: Saved Messages, then people — search results or the ones you follow.
 struct NewChatView: View {
     let open: (Chat) -> Void
+    @State private var creatingGroup = Demo.enabled && Demo.screen == "newgroup"
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -336,13 +337,15 @@ struct NewChatView: View {
                 SearchField(text: $query, prompt: "Кому написать").plainRow()
                 if let problem { Text(problem).foregroundStyle(Theme.unread).listRowBackground(Color.clear) }
                 if query.isEmpty {
-                    NavigationLink { GroupEditor(complete: open) } label: {
+                    Button { creatingGroup = true } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "person.2.fill").font(.gram(18))
                                 .frame(width: 46, height: 46).background(Theme.tile, in: Circle())
                             Text("Новая группа").font(.gram(16, .semibold))
-                        }
-                    }.listRowBackground(Theme.canvas)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.gram(13, .semibold)).foregroundStyle(Theme.muted)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).listRowBackground(Theme.canvas)
                     Button { Task { await start("/api/chats/saved") } } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "bookmark.fill").font(.gram(20)).foregroundStyle(.white)
@@ -362,6 +365,7 @@ struct NewChatView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(Theme.canvas)
+            .navigationDestination(isPresented: $creatingGroup) { GroupEditor(complete: open) }
             .navigationTitle("Новый чат")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

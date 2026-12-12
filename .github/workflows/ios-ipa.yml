@@ -43,7 +43,7 @@ jobs:
       - name: Verify iOS post models and actions
         working-directory: ios
         run: |
-          swiftc -parse-as-library Sources/Core/Models.swift Sources/Core/Posts.swift Sources/Core/Conversations.swift tools/PostChecks.swift -o "$RUNNER_TEMP/post-checks"
+          swiftc -parse-as-library Sources/Core/Models.swift Sources/Core/Posts.swift Sources/Core/Conversations.swift Sources/Core/Discussion.swift tools/PostChecks.swift -o "$RUNNER_TEMP/post-checks"
           "$RUNNER_TEMP/post-checks"
 
       - name: Build for iPhone without signing
@@ -104,7 +104,7 @@ jobs:
 
       - name: Screenshots
         working-directory: ios
-        run: bash tools/screens.sh screens folders alerts chats chat group info transfer newgroup voice home forward viewers profile centered settings peer appearance gifts shop edit premium explore contacts
+        run: bash tools/screens.sh screens discussion folders alerts chats chat group info transfer newgroup voice home forward viewers profile centered settings peer appearance gifts shop edit premium explore contacts
 
       - uses: actions/upload-artifact@v4
         if: always()

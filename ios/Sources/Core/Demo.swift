@@ -21,7 +21,7 @@ enum Demo {
     static var initialSection: AppSection {
         guard enabled else { return .chats }
         switch screen {
-        case "home", "forward", "viewers": return .home
+        case "home", "forward", "viewers", "discussion": return .home
         case "explore": return .explore
         case "alerts": return .alerts
         case "contacts": return .contacts
@@ -33,6 +33,10 @@ enum Demo {
     static var initialPaths: [AppSection: NavigationPath] {
         guard enabled else { return [:] }
         switch screen {
+        case "discussion":
+            if let first = try? decoder.decode([Post].self, from: Data(posts.utf8)).first {
+                return [.home: NavigationPath([first])]
+            }
         case "chat", "info", "group", "transfer", "voice":
             if let list = try? decoder.decode([Chat].self, from: Data(chats.utf8)),
                let item = list.first(where: { $0.id == (screen == "group" || screen == "info" ? "c3" : "c1") }) {
@@ -93,6 +97,18 @@ enum Demo {
               "voters":1,"options":[{"text":"Сверить макеты","votes":1,"mine":false,"done_by":\(lena)},{"text":"Собрать приложение","votes":0,"mine":false}]}}]
             """
         case "/api/feed": body = posts
+        case "/api/feed/p1/comments/page":
+            body = """
+            {"has_more":false,"comments":[
+             {"id":"a","post_id":"p1","author":\(lena),"content":"А в группах уже можно проводить опросы?","created_at":"2026-12-09T08:01:00Z","replies_count":2,"likes_count":8,"liked_by_me":true,"can_delete":true},
+             {"id":"b","post_id":"p1","author":\(mark),"content":"Хочу попробовать новые папки для чатов.","created_at":"2026-12-09T08:03:00Z","likes_count":2,"can_delete":true}]}
+            """
+        case "/api/comments/a/replies":
+            body = """
+            {"has_more":false,"comments":[
+             {"id":"r1","post_id":"p1","parent_id":"a","author":\(me),"content":"Да, нажми на скрепку и выбери опрос.","created_at":"2026-12-09T08:04:00Z","likes_count":3,"can_edit":true,"can_delete":true},
+             {"id":"r2","post_id":"p1","parent_id":"a","author":\(mark),"content":"И чек-листы тоже есть.","created_at":"2026-12-09T08:05:00Z","can_delete":true}]}
+            """
         case "/api/feed/p1/viewers": body = "[\(lena),\(mark)]"
         case "/api/feed/share-targets":
             body = #"""
