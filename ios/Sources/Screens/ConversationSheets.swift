@@ -341,6 +341,7 @@ struct ConversationInfo: View {
                         .contextMenu { jumpAction(file.messageId) }
                     }
                 }
+                .accessibilityElement(children: .contain)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
             }
         case 2:

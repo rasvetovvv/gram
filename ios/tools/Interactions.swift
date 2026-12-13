@@ -77,10 +77,15 @@ final class Interactions: XCTestCase {
         let tile = app.buttons["info.media.old-photo"].firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 25))
         shot("Shelf")
-        center(tile, in: app).tap()
+        // A List may report the whole three-column row as the accessible
+        // frame for its only button. This fixture places the photo first.
+        let box = tile.frame
+        let photoCenter = CGPoint(x: box.minX + min(box.width, box.height) * 0.5, y: box.midY)
+        XCTAssertTrue(app.frame.contains(photoCenter))
+        point(app, 0, 0).withOffset(CGVector(dx: photoCenter.x, dy: photoCenter.y)).tap()
         let menu = app.buttons["Действия с фото"].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 12))
-        menu.tap()
+        center(menu, in: app).tap()
         let jump = app.buttons["Перейти к сообщению"].firstMatch
         XCTAssertTrue(jump.waitForExistence(timeout: 8))
         jump.tap()
