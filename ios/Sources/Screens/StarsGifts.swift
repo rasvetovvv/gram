@@ -54,14 +54,6 @@ struct GiftModelItem: Codable, Identifiable, Hashable {
 
 struct GiftCategory: Codable, Hashable { var key: String; var label: String; var count: Int? }
 
-struct GiftPurchaseInput: Encodable {
-    var slug: String
-    var toUsername: String?
-    var message: String?
-    var hideMyName: Bool
-    var quantity: Int
-}
-
 struct GiftPurchaseResult: Codable { var spentStars: Int? }
 
 struct PremiumBenefit: Codable, Hashable { var slug: String; var title: String; var description: String?; var soon: Bool? }
@@ -383,6 +375,7 @@ struct StarsView: View {
 /// «Подарки» shop: the catalogue by category, a design's sheet, and «Подарить» to someone or yourself.
 struct GiftShopView: View {
     var recipient: String?
+    var community: CommunityInfo?
     @EnvironmentObject private var session: Session
     @State private var categories: [GiftCategory] = []
     @State private var category: String?
@@ -435,10 +428,10 @@ struct GiftShopView: View {
             .padding(16)
         }
         .background(Theme.canvas)
-        .navigationTitle(recipient.map { "Подарок для @\($0)" } ?? "Магазин подарков")
+        .navigationTitle(community.map { "Подарок для «\($0.title)»" } ?? recipient.map { "Подарок для @\($0)" } ?? "Магазин подарков")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $opened) { model in
-            GiftBuySheet(model: model, recipient: recipient ?? "") { Task { await loadBalance() } }
+            GiftBuySheet(model: model, recipient: recipient ?? "", community: community) { Task { await loadBalance() } }
                 .environmentObject(session)
                 .presentationDetents([.large]).preferredColorScheme(.dark)
         }
@@ -469,6 +462,7 @@ struct GiftShopView: View {
 struct GiftBuySheet: View {
     let model: GiftModelItem
     @State var recipient: String
+    var community: CommunityInfo?
     var bought: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var message = ""
@@ -496,7 +490,13 @@ struct GiftBuySheet: View {
                     .listRowBackground(Color.clear)
                 }
                 Section {
-                    TextField("Ник получателя (пусто — себе)", text: $recipient).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if let community {
+                        Label(community.title, systemImage: "person.3.fill")
+                        Text("Подарок получит владелец сообщества @\(community.slug). Он появится на вкладке «Подарки» сообщества.")
+                            .font(.footnote).foregroundStyle(Theme.muted)
+                    } else {
+                        TextField("Ник получателя (пусто — себе)", text: $recipient).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
                     TextField("Сообщение", text: $message, axis: .vertical).lineLimit(1...4)
                     Toggle("Скрыть моё имя", isOn: $hideName)
                 } footer: {
@@ -531,17 +531,19 @@ struct GiftBuySheet: View {
     }
 
     private var recipientLabel: String {
+        if let community { return "сообществу @\(community.slug)" }
         let name = recipient.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "@", with: "")
         return name.isEmpty ? "себе" : "@\(name)"
     }
 
     private func buy() async {
+        guard !sending, !done else { return }
         sending = true
         defer { sending = false }
         let name = recipient.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "@", with: "").lowercased()
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            _ = try await API.shared.post("/api/gifts/purchase", GiftPurchaseInput(slug: model.slug, toUsername: name.isEmpty ? nil : name, message: text.isEmpty ? nil : text, hideMyName: hideName, quantity: 1), as: GiftPurchaseResult.self)
+            _ = try await API.shared.post("/api/gifts/purchase", GiftPurchaseInput(slug: model.slug, toUsername: community == nil && !name.isEmpty ? name : nil, toCommunity: community?.slug, message: text.isEmpty ? nil : text, hideMyName: hideName, quantity: 1), as: GiftPurchaseResult.self)
             done = true
             problem = nil
             bought()

@@ -22,7 +22,7 @@ enum Demo {
         guard enabled else { return .chats }
         switch screen {
         case "home", "forward", "viewers", "discussion": return .home
-        case "explore", "community": return .explore
+        case "explore", "community", "directory", "newcommunity", "communitygifts", "communityowner": return .explore
         case "alerts": return .alerts
         case "contacts": return .contacts
         case "settings", "profile", "centered", "peer", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy", "folders", "design": return .settings
@@ -33,7 +33,9 @@ enum Demo {
     static var initialPaths: [AppSection: NavigationPath] {
         guard enabled else { return [:] }
         switch screen {
-        case "community":
+        case "directory", "newcommunity":
+            if let link = GramLink(API.shared.url("/communities")) { return [.explore: NavigationPath([link])] }
+        case "community", "communitygifts", "communityowner":
             if let link = GramLink(API.shared.url("/c/studio")) { return [.explore: NavigationPath([link])] }
         case "channel", "channelinfo", "reader":
             if let item = try? decoder.decode(Chat.self, from: Data(channel.utf8)) {
@@ -77,11 +79,15 @@ enum Demo {
         """
     }
 
+    static let studio = #"{"id":"demo-studio","slug":"studio","title":"Дизайн GRAM","is_member":true,"is_owner":false,"is_private":false,"is_paid":false,"is_verified":true,"members_count":62,"posts_count":3,"description":"Коллекция идей для интерфейса."}"#
+    static let club = #"{"id":"demo-club","slug":"gram_club","title":"GRAM Club","is_member":true,"is_owner":true,"can_manage":true,"is_private":false,"is_paid":false,"is_verified":false,"members_count":3,"posts_count":3,"description":"Встречи команды GRAM","category":"Технологии","location":"Киев","website_url":"https://imlarp.xyz"}"#
+
     /// The fixture for a request, or nil for a 404.
     static func response(_ path: String, method: String) -> Data? {
         let route = path.components(separatedBy: "?")[0]
         if method != "GET" {
             if route == "/api/chats/channels" { return Data(channel.utf8) }
+            if route == "/api/communities" { return Data(club.utf8) }
             if route.hasSuffix("/messages") { return Data(#"{"id":"m-new","content":"…","created_at":"2026-12-09T10:00:00Z","is_mine":true}"#.utf8) }
             return Data("{}".utf8)
         }
@@ -131,11 +137,16 @@ enum Demo {
         case "/api/chats/channels/public/gram_studio/posts":
             body = #"[{"id":"a","content":"Публичная запись","created_at":"2026-12-13T09:00:00Z"}]"#
         case "/api/gifts/11111111-2222-3333-4444-555555555555": body = pepe
-        case "/api/communities":
-            body = #"[{"id":"demo-studio","slug":"studio","title":"Дизайн GRAM","is_member":true,"is_owner":false,"is_private":false,"is_paid":false,"is_verified":true,"members_count":62,"posts_count":3,"description":"Коллекция идей для интерфейса."}]"#
-        case "/api/communities/studio":
-            body = #"{"id":"demo-studio","slug":"studio","title":"Дизайн GRAM","is_member":true,"is_owner":false,"is_private":false,"is_paid":false,"is_verified":true,"members_count":62,"posts_count":3,"description":"Коллекция идей для интерфейса."}"#
-        case "/api/communities/studio/posts": body = posts
+        case "/api/communities": body = path.contains("mine=true") ? "[\(club)]" : "[\(studio),\(club)]"
+        case "/api/communities/slug-available": body = #"{"slug":"gram_club","available":true}"#
+        case "/api/communities/studio": body = screen == "communityowner" ? club : studio
+        case "/api/communities/gram_club": body = club
+        case "/api/communities/studio/posts", "/api/communities/gram_club/posts": body = posts
+        case "/api/communities/studio/gifts", "/api/communities/gram_club/gifts": body = gifts
+        case "/api/communities/gram_club/members", "/api/communities/studio/members":
+            body = """
+            [{"user":\(me),"role":"owner"},{"user":\(lena),"role":"admin"},{"user":\(mark),"role":"member"}]
+            """
         case "/api/feed/p1":
             body = """
             {"id":"p1","author":\(me),"content":"Новая версия GRAM для iPhone","image_url":"/demo/image-wide","likes_count":128,"comments_count":14}
@@ -243,7 +254,7 @@ enum Demo {
      "profile_color":"violet","name_font":"unbounded","name_effect":"shimmer","avatar_ring":"laurel","card_frame":"gold","card_pattern":"aurora",
      "name_plate":"none","profile_effect":"snow","level_color":"gold","rating_level":12,"streak_days":37,"name_marks":["crown","flame","code"],
      "followers_count":1280,"following_count":312,"posts_count":48,"bio":"Делаю GRAM. Подарки, звёзды и красивые профили.","location":"Москва",
-     "website_url":"https://imlarp.xyz","telegram_url":"https://t.me/gram","joined_at":"2025-03-14T10:00:00Z","registration_number":7,
+     "featured_community_slugs":["gram_club"],"website_url":"https://imlarp.xyz","telegram_url":"https://t.me/gram","joined_at":"2025-03-14T10:00:00Z","registration_number":7,
      "status_emoji":"🚀","status_text":"запускаем iOS","stars_balance":4200,"profile_views":356,"wall_enabled":true,"wall_count":3,"can_post_on_wall":true,
      "name_gift":\(pepe),"cover_gifts":[\(cap),\(ring),\(potion)],"badges":[],
      "profile_links":[{"url":"https://github.com/gram","title":"GitHub"},{"url":"https://imlarp.xyz/u/gram","title":"GRAM"}]}

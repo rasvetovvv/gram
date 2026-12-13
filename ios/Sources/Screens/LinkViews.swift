@@ -23,22 +23,6 @@ extension GramText {
     }
 }
 
-struct CommunityInfo: Decodable, Identifiable {
-    let id: String
-    let slug: String
-    let title: String
-    let description: String
-    let avatarUrl: String?
-    let isVerified: Bool
-    let isMember: Bool
-    let isOwner: Bool
-    let isPrivate: Bool
-    let role: String?
-    let isPaid: Bool
-    let membersCount: Int
-    let postsCount: Int
-}
-
 private struct CardDetails {
     var title: String
     var detail: String
@@ -274,6 +258,10 @@ struct CommunityPage: View {
     @State private var community: CommunityInfo?
     @State private var posts: [Post] = []
     @State private var composing = false
+    @State private var editing = false
+    @State private var generation = 0
+    @State private var loadingPosts = true
+    @State private var showingGifts = Demo.enabled && Demo.screen == "communitygifts"
     @State private var busy = false
     @State private var leaving = false
     @State private var problem: String?
@@ -283,34 +271,12 @@ struct CommunityPage: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 if let info = community {
-                    VStack(spacing: 10) {
-                        AvatarView(url: info.avatarUrl, name: info.title, size: 96)
-                        HStack(spacing: 5) {
-                            Text(info.title).font(.gram(24, .bold))
-                            if info.isVerified { VerifiedMark(size: 18) }
-                        }
-                        Text("@\(info.slug) · \(info.membersCount) участн. · \(info.postsCount) публ.")
-                            .font(.subheadline).foregroundStyle(Theme.muted)
-                        if !info.description.isEmpty { RichText(text: info.description) }
-                        HStack {
-                            if info.isOwner || info.role == "admin" {
-                                Button("Написать пост") { composing = true }.buttonStyle(.borderedProminent)
-                            }
-                            if !info.isOwner {
-                                if info.isMember {
-                                    Button("Выйти") { leaving = true }.buttonStyle(.bordered)
-                                } else if info.isPaid || info.isPrivate {
-                                    Button("Условия вступления") { UIApplication.shared.open(API.shared.url("/c/" + slug)) }
-                                } else {
-                                    Button("Вступить") { Task { await changeMembership(false) } }.buttonStyle(.borderedProminent)
-                                }
-                            }
-                            ShareLink(item: API.shared.url("/c/" + info.slug)) { Image(systemName: "square.and.arrow.up").padding(8) }
-                        }.disabled(busy)
-                    }.padding().multilineTextAlignment(.center)
+                    header(info)
                     Divider()
                     if info.isPrivate && !info.isMember {
                         Label("Закрытое сообщество", systemImage: "lock").padding()
+                    } else if posts.isEmpty && loadingPosts {
+                        ProgressView().padding()
                     } else if posts.isEmpty && problem == nil {
                         Text("Пока нет публикаций").foregroundStyle(Theme.muted).padding()
                     }
@@ -324,6 +290,24 @@ struct CommunityPage: View {
         }
         .background(Theme.canvas)
         .navigationTitle("Сообщество").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if community?.editable == true {
+                Button { editing = true } label: { Image(systemName: "pencil") }
+                    .accessibilityLabel("Настройки сообщества").accessibilityIdentifier("community.edit")
+            }
+        }
+        .sheet(isPresented: $editing) {
+            if let community {
+                CommunityEditor(item: community) { updated in
+                    generation += 1
+                    self.community = updated
+                    loadingPosts = false
+                }
+            }
+        }
+        .navigationDestination(isPresented: Binding(get: { showingGifts && community != nil }, set: { showingGifts = $0 })) {
+            if let community { CommunityGifts(info: community) }
+        }
         .task(id: slug) { await load() }
         .refreshable { await load() }
         .onReceive(NotificationCenter.default.publisher(for: PostChange.notification)) { event in
@@ -333,7 +317,7 @@ struct CommunityPage: View {
             Button("Выйти", role: .destructive) { Task { await changeMembership(true) } }
         }
         .sheet(isPresented: $composing) {
-            ComposeView(communitySlug: slug) { post in
+            ComposeView(communitySlug: community?.slug ?? slug) { post in
                 posts.removeAll { $0.id == post.id }
                 posts.insert(post, at: 0)
                 Task { await load() }
@@ -341,14 +325,81 @@ struct CommunityPage: View {
         }
     }
 
+    private func header(_ info: CommunityInfo) -> some View {
+        VStack(spacing: 10) {
+            if let image = API.shared.media(info.coverUrl) {
+                Rectangle().fill(Theme.tile).frame(height: 155)
+                    .overlay {
+                        AsyncImage(url: image) { phase in
+                            if let photo = phase.image { photo.resizable().scaledToFill() }
+                        }
+                    }.clipped().padding(.horizontal, -16).padding(.bottom, -48)
+            }
+            AvatarView(url: info.avatarUrl, name: info.title, size: 94)
+                .overlay(Circle().stroke(Theme.canvas, lineWidth: 3))
+            HStack(spacing: 5) {
+                Text(info.title).font(.gram(24, .bold))
+                if info.isVerified { VerifiedMark(size: 18) }
+            }
+            Text("@\(info.slug) · \(info.postsCount) публ.").font(.subheadline).foregroundStyle(Theme.muted)
+            if !info.description.isEmpty { RichText(text: info.description) }
+            let meta = [info.category,info.location].compactMap { $0 }.filter { !$0.isEmpty }
+            if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.muted) }
+            if let value = info.websiteUrl, let url = URL(string: value), GramLink(url) != nil {
+                Link(url.host ?? value, destination: url).lineLimit(1)
+            }
+            HStack(spacing: 16) {
+                NavigationLink { CommunityMembers(info: info) } label: {
+                    Label("\(info.membersCount) участн.", systemImage: "person.2")
+                }.accessibilityIdentifier("community.members")
+                Button { showingGifts = true } label: { Label("Подарки", systemImage: "gift") }
+                    .accessibilityIdentifier("community.gifts")
+                ShareLink(item: API.shared.url("/c/" + info.slug)) {
+                    Image(systemName: "square.and.arrow.up").frame(width: 32, height: 36)
+                }.accessibilityLabel("Поделиться сообществом")
+            }
+            .font(.subheadline).lineLimit(1).minimumScaleFactor(0.82)
+            HStack {
+                if info.editable {
+                    Button("Написать пост") { composing = true }.buttonStyle(.borderedProminent)
+                }
+                if !info.isOwner {
+                    if info.isMember {
+                        Button("Выйти") { leaving = true }.buttonStyle(.bordered)
+                    } else if info.isPaid || info.isPrivate {
+                        Button("Условия вступления") { UIApplication.shared.open(API.shared.url("/c/" + info.slug)) }
+                    } else {
+                        Button("Вступить") { Task { await changeMembership(false) } }.buttonStyle(.borderedProminent)
+                    }
+                }
+            }.disabled(busy).buttonBorderShape(.capsule)
+        }.padding(.horizontal, 16).padding(.vertical, 16).multilineTextAlignment(.center)
+    }
+
     private func load() async {
+        generation += 1
+        let request = generation
+        loadingPosts = true
+        defer { if generation == request { loadingPosts = false } }
         do {
             let item: CommunityInfo = try await API.shared.get(path)
-            if item.isPrivate && !item.isMember { posts = [] }
-            else { posts = try await API.shared.get(path + "/posts") }
+            guard !Task.isCancelled, request == generation else { return }
             community = item
+            if item.isPrivate && !item.isMember { posts = [] }
+            else {
+                let latest: [Post] = try await API.shared.get("/api/communities/" + item.slug + "/posts")
+                guard !Task.isCancelled, request == generation else { return }
+                posts = latest
+            }
             problem = nil
-        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        } catch {
+            guard !Task.isCancelled, request == generation else { return }
+            if let failure = error as? API.Failure, [403,404].contains(failure.status) {
+                posts = []
+                community = nil
+            }
+            problem = error.localizedDescription
+        }
     }
 
     private func changeMembership(_ leave: Bool) async {
@@ -356,7 +407,10 @@ struct CommunityPage: View {
         busy = true
         defer { busy = false }
         do {
-            if leave { community = try await API.shared.delete(path + "/leave", as: CommunityInfo.self) }
+            if leave {
+                community = try await API.shared.delete(path + "/leave", as: CommunityInfo.self)
+                if community?.isPrivate == true { posts = [] }
+            }
             else { community = try await API.shared.post(path + "/join", as: CommunityInfo.self) }
             await load()
         } catch { problem = error.localizedDescription }
@@ -387,7 +441,8 @@ struct CommunityRow: View {
 struct CommunityDirectory: View {
     @State private var communities: [CommunityInfo] = []
     @State private var query = ""
-    @State private var creating = false
+    @State private var creating = Demo.enabled && Demo.screen == "newcommunity"
+    @State private var newAddress: URL?
     @State private var loaded = false
     @State private var problem: String?
     @State private var mine = false
@@ -425,14 +480,16 @@ struct CommunityDirectory: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button { creating = true } label: { Image(systemName: "plus") }
-                .accessibilityLabel("Создать сообщество")
+                .accessibilityLabel("Создать сообщество").accessibilityIdentifier("community.new")
         }
-        .sheet(isPresented: $creating) {
+        .sheet(isPresented: $creating, onDismiss: {
+            if let newAddress { openURL(newAddress); self.newAddress = nil }
+        }) {
             CommunityCreator { item in
                 creating = false
                 communities.removeAll { $0.id == item.id }
                 communities.insert(item, at: 0)
-                openURL(API.shared.url("/c/" + item.slug))
+                newAddress = API.shared.url("/c/" + item.slug)
             }
         }
         .task { await load() }
@@ -477,7 +534,7 @@ private struct CommunityCreator: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Название", text: $title)
+                    TextField("Название", text: $title).accessibilityIdentifier("community.title")
                     TextField("Описание", text: $about, axis: .vertical).lineLimit(2...5)
                 } footer: {
                     if name.unicodeScalars.count > 100 || about.unicodeScalars.count > 500 {
@@ -487,7 +544,7 @@ private struct CommunityCreator: View {
                 Section {
                     HStack(spacing: 0) {
                         Text("imlarp.xyz/c/").foregroundStyle(Theme.muted)
-                        TextField("адрес", text: $address).keyboardType(.asciiCapable)
+                        TextField("адрес", text: $address).keyboardType(.asciiCapable).accessibilityIdentifier("community.address")
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .onChange(of: address) { _, value in address = value.lowercased() }
                     }
@@ -505,7 +562,7 @@ private struct CommunityCreator: View {
             .navigationTitle("Новое сообщество").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() }.disabled(saving) }
-                ToolbarItem(placement: .confirmationAction) { Button("Создать") { Task { await save() } }.disabled(!ready) }
+                ToolbarItem(placement: .confirmationAction) { Button("Создать") { Task { await save() } }.disabled(!ready).accessibilityIdentifier("community.save") }
             }
             .task(id: address) {
                 let key = address

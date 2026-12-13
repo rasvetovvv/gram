@@ -382,6 +382,9 @@ struct ProfileView: View {
                 FlowLinks(links: links, accent: accent)
             }
             if user.profileSongUrl != nil { song(user) }
+            if contentOpen && !user.displayedCommunities.isEmpty {
+                FeaturedCommunities(slugs: user.displayedCommunities)
+            }
             if user.verified {
                 Label("Команда GRAM подтвердила, что это официальный профиль.", systemImage: "checkmark.shield.fill")
                     .font(.gram(13)).foregroundStyle(.white.opacity(0.85))

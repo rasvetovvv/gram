@@ -21,6 +21,13 @@ struct User: Codable, Identifiable, Hashable {
     var postsCount: Int?
     var websiteUrl: String?
     var birthday: String?
+    var featuredCommunitySlugs: [String]?
+    var featuredCommunitySlug: String?
+    var displayedCommunities: [String] {
+        let items = featuredCommunitySlugs ?? featuredCommunitySlug.map { [$0] } ?? []
+        var seen = Set<String>()
+        return Array(items.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(6))
+    }
     var featuredGift: GiftSummary?
     var nameGift: GiftSummary?
     var coverGifts: [GiftSummary]?
@@ -465,5 +472,50 @@ struct AccountSettings: Codable {
         var patch = AccountSettings()
         patch[keyPath: key] = value
         return patch
+    }
+}
+
+struct CommunityInfo: Decodable, Identifiable {
+    let id: String
+    let slug: String
+    let title: String
+    let description: String
+    let avatarUrl: String?
+    let coverUrl: String?
+    let category: String?
+    let location: String?
+    let websiteUrl: String?
+    let usernames: [String]?
+    let canManage: Bool?
+    var editable: Bool { canManage ?? (isOwner || role == "admin") }
+    let isVerified: Bool
+    let isMember: Bool
+    let isOwner: Bool
+    let isPrivate: Bool
+    let role: String?
+    let isPaid: Bool
+    let membersCount: Int
+    let postsCount: Int
+}
+
+struct GiftPurchaseInput: Encodable {
+    var slug: String
+    var toUsername: String?
+    var toCommunity: String? = nil
+    var message: String?
+    var hideMyName: Bool
+    var quantity: Int
+}
+
+struct CommunityMember: Decodable, Identifiable {
+    var id: String { user.id }
+    let user: User
+    let role: String
+    var description: String {
+        switch role {
+        case "owner": "Владелец"
+        case "admin": "Администратор"
+        default: "Участник"
+        }
     }
 }

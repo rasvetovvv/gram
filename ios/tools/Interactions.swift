@@ -95,6 +95,44 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.buttons["Выйти"].firstMatch.exists)
         XCTAssertFalse(app.buttons["channel.mute"].firstMatch.exists)
         shot("Community")
+        let gifts = app.buttons["community.gifts"].firstMatch
+        XCTAssertTrue(gifts.waitForExistence(timeout: 10))
+        gifts.tap()
+        XCTAssertTrue(app.navigationBars["Подарки"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["community.gift.g1"].firstMatch.waitForExistence(timeout: 10))
+        shot("CommunityGifts")
+    }
+
+    func testCommunityCreationAndSettings() {
+        let app = start("directory")
+        let create = app.buttons["community.new"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 25))
+        create.tap()
+        let field = app.textFields["community.title"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 12))
+        let save = app.buttons["community.save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 6))
+        XCTAssertFalse(save.isEnabled)
+        field.tap()
+        let intro = app.buttons["Continue"].firstMatch
+        if intro.waitForExistence(timeout: 2), intro.isHittable { intro.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 12))
+        field.typeText("GRAM Club")
+        let address = app.textFields["community.address"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 8))
+        address.tap()
+        address.typeText("gram_club")
+        XCTAssertTrue(app.staticTexts["Адрес свободен"].firstMatch.waitForExistence(timeout: 10))
+        shot("CommunityAddress")
+        save.tap()
+        let edit = app.buttons["community.edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Написать пост"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["chat.send"].firstMatch.exists)
+        shot("CommunityOwner")
+        edit.tap()
+        XCTAssertTrue(app.navigationBars["Настройки сообщества"].firstMatch.waitForExistence(timeout: 10))
+        shot("CommunitySettings")
     }
 
     func testInputAndReply() {

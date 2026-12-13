@@ -15,6 +15,7 @@ struct ProfileUpdate: Encodable {
     var githubUrl: String? = nil
     var birthday: String? = nil
     var profileLinks: [ProfileLinkItem]? = nil
+    var featuredCommunitySlugs: [String]? = nil
     var profileColor: String? = nil
     var nameFont: String? = nil
     var nameEffect: String? = nil
@@ -66,6 +67,9 @@ struct ProfileEditView: View {
     @State private var saving = false
     @State private var problem: String?
     @State private var loaded = false
+
+    @State private var displayed: [String] = []
+    @State private var initialDisplay: [String] = []
 
     private var bioLimit: Int { session.me?.isPremium == true ? 140 : 70 }
 
@@ -133,6 +137,13 @@ struct ProfileEditView: View {
                         .environment(\.locale, Locale(identifier: "ru_RU"))
                 }
             }
+            Section {
+                NavigationLink {
+                    ProfileCommunityPicker(selected: $displayed, limit: account?.isPremium == true ? 6 : 3)
+                } label: {
+                    LabeledContent("Сообщества в профиле", value: "\(displayed.count)")
+                }.disabled(!loaded)
+            }
             Section("Контакты") {
                 TextField("Сайт (https://…)", text: $website).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Telegram (@ник или ссылка)", text: $telegram).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -177,6 +188,8 @@ struct ProfileEditView: View {
         guard !loaded else { return }
         if let fresh = try? await API.shared.get("/api/users/me", as: User.self) { session.me = fresh }
         let me = session.me
+        displayed = me?.displayedCommunities ?? []
+        initialDisplay = displayed
         name = me?.displayName ?? ""
         username = me?.username ?? ""
         bio = me?.bio ?? ""
@@ -224,6 +237,7 @@ struct ProfileEditView: View {
         update.telegramUrl = link(telegram, base: "https://t.me/")
         update.githubUrl = link(github, base: "https://github.com/")
         if hasBirthday { update.birthday = Self.dayFormatter.string(from: birthday) }
+        if initialDisplay != displayed { update.featuredCommunitySlugs = displayed }
         update.profileLinks = links
             .filter { !$0.url.trimmingCharacters(in: .whitespaces).isEmpty }
             .map { ProfileLinkItem(url: link($0.url), title: $0.title.trimmingCharacters(in: .whitespaces)) }

@@ -94,6 +94,14 @@ import Foundation
         let destinations = try decoder.decode(PostAudience.self, from: Data(split.utf8))
         precondition(destinations.broadcasts?.first?.publishes == true)
         precondition(destinations.channels[0].destination != destinations.broadcasts?.first?.destination)
+        let featuredSample = #"{"id":"a","username":"u","featured_community_slugs":["studio","studio","dev"],"featured_community_slug":"studio"}"#
+        let featuredProfile = try decoder.decode(User.self, from: Data(featuredSample.utf8))
+        precondition(featuredProfile.displayedCommunities == ["studio","dev"])
+        let classicProfile = try decoder.decode(User.self, from: Data(#"{"id":"a","username":"u","featured_community_slug":"studio"}"#.utf8))
+        precondition(classicProfile.displayedCommunities == ["studio"])
+        let encodedGift = GiftPurchaseInput(slug: "rose", toUsername: nil, toCommunity: "studio", message: nil, hideMyName: false, quantity: 1)
+        let communityGift = try JSONSerialization.jsonObject(with: encoder.encode(encodedGift)) as! [String: Any]
+        precondition(communityGift["to_community"] as? String == "studio" && communityGift["to_username"] == nil)
         let channelDraft = ChannelDraft(title: "Studio", description: "", isPublic: true, handle: "studio", reactions: nil)
         let channelBody = try JSONSerialization.jsonObject(with: encoder.encode(channelDraft)) as! [String: Any]
         precondition(channelBody["is_public"] as? Bool == true && channelBody["handle"] as? String == "studio")
