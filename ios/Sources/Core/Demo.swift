@@ -33,6 +33,10 @@ enum Demo {
     static var initialPaths: [AppSection: NavigationPath] {
         guard enabled else { return [:] }
         switch screen {
+        case "channel", "channelinfo", "reader":
+            if let item = try? decoder.decode(Chat.self, from: Data(channel.utf8)) {
+                return [.chats: NavigationPath([item])]
+            }
         case "discussion":
             if let first = try? decoder.decode([Post].self, from: Data(posts.utf8)).first {
                 return [.home: NavigationPath([first])]
@@ -64,10 +68,18 @@ enum Demo {
         return decoder
     }()
 
+    private static var channel: String {
+        let manager = screen != "reader"
+        return """
+        {"id":"broadcast","title":"GRAM Studio","kind":"channel","is_group":true,"members_count":248,"is_owner":\(manager),"is_public":true,"can_publish":\(manager),"can_invite":\(manager),"channel_handle":"gram_studio","channel_description":"Новости команды, процесс работы и новые функции GRAM.","channel_reactions":true,"has_discussion":true}
+        """
+    }
+
     /// The fixture for a request, or nil for a 404.
     static func response(_ path: String, method: String) -> Data? {
         let route = path.components(separatedBy: "?")[0]
         if method != "GET" {
+            if route == "/api/chats/channels" { return Data(channel.utf8) }
             if route.hasSuffix("/messages") { return Data(#"{"id":"m-new","content":"…","created_at":"2026-12-09T10:00:00Z","is_mine":true}"#.utf8) }
             return Data("{}".utf8)
         }
@@ -81,6 +93,17 @@ enum Demo {
                 .replacingOccurrences(of: #""avatar_ring":"laurel""#, with: #""avatar_ring":"double""#) : me
         case "/api/users/lena": body = lena
         case "/api/chats": body = chats
+        case "/api/chats/channels/handles/gram_studio":
+            body = #"{"slug":"gram_studio","available":true}"#
+        case "/api/chats/broadcast/info":
+            body = """
+            {"chat":\(channel),"members":[{"user":\(me),"is_owner":true},{"user":\(lena),"is_owner":false,"is_channel_admin":true}],"links":[],"files":[],"media":[],"gifts":[],"messages_count":2}
+            """
+        case "/api/chats/broadcast/messages":
+            body = """
+            [{"id":"bc1","content":"Сегодня показываем обновлённую галерею. Теперь фотографии открываются прямо из канала.","media_kind":"image","media_url":"/demo/image-wide","created_at":"2026-12-13T08:00:00Z","reactions":[{"emoji":"🔥","count":24,"mine":true},{"emoji":"❤️","count":12}]},
+             {"id":"bc2","content":"Что ещё добавить в следующий выпуск? Пишите в обсуждении.","created_at":"2026-12-13T09:00:00Z"}]
+            """
         case "/api/chats/folders":
             body = #"[{"id":"f1","title":"Команда","chat_ids":["c3","c2"],"unread_count":14},{"id":"f2","title":"Друзья","chat_ids":["c1","c4"],"unread_count":2}]"#
         case "/api/chats/c3/info":

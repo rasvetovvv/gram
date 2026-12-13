@@ -29,6 +29,11 @@ enum AppSection: String, CaseIterable, Identifiable {
     }
 }
 
+extension Notification.Name {
+    static let gramChannelClosed = Notification.Name("gram.channel.closed")
+    static let gramEnterChat = Notification.Name("gram.chat.enter")
+}
+
 struct MainView: View {
     @EnvironmentObject private var session: Session
     /// The page the pager shows; tapping a tab or swiping left and right changes it, as in Android.
@@ -48,7 +53,12 @@ struct MainView: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 0) {
                         ForEach(AppSection.allCases) { item in
-                            NavigationStack(path: path(item)) { screen(item) }
+                            NavigationStack(path: path(item)) {
+                                screen(item)
+                                    .navigationDestination(for: ChannelAddress.self) { address in
+                                        ChannelPreview(address: address) { enter($0) }
+                                    }
+                            }
                                 // Only the outer pager locks when a detail screen is open.
                                 .environment(\.isScrollEnabled, true)
                                 .containerRelativeFrame(.horizontal)
@@ -69,6 +79,12 @@ struct MainView: View {
             }
         }
         .animation(motion.layout, value: nested)
+        .onReceive(NotificationCenter.default.publisher(for: .gramChannelClosed)) { _ in
+            paths[.chats] = NavigationPath()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .gramEnterChat)) { event in
+            if let chat = event.object as? Chat { enter(chat) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .gramOpenSection)) { note in
             if let target = note.object as? AppSection { select(target) }
         }
@@ -84,6 +100,11 @@ struct MainView: View {
         case .contacts: ContactsView()
         case .settings: SettingsView()
         }
+    }
+
+    private func enter(_ chat: Chat) {
+        paths[.chats] = NavigationPath([chat])
+        page = .chats
     }
 
     private func path(_ item: AppSection) -> Binding<NavigationPath> {

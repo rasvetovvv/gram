@@ -180,6 +180,15 @@ struct MessageForwardSheet: View {
 
 struct ConversationInfo: View {
     let initial: Chat
+    @EnvironmentObject private var account: Session
+    @State private var editingChannel = false
+    @State private var confirmChannel: ChannelAction?
+    private enum ChannelAction: String, Identifiable {
+        case rotate = "Обновить приглашение?"
+        case remove = "Удалить канал для всех?"
+        case leave = "Отписаться от канала?"
+        var id: String { rawValue }
+    }
     let changed: (Chat) -> Void
     let locate: (String) -> Void
     @State private var pendingLocation: String?
@@ -213,6 +222,13 @@ struct ConversationInfo: View {
             VStack(spacing: 8) {
                 AvatarView(url: chat.avatar, name: chat.displayTitle, size: 88)
                 Text(chat.displayTitle).font(.gram(22, .bold))
+                if chat.isChannel {
+                    Text((chat.isPublic == true ? "Публичный канал" : "Закрытый канал") + " · " + String(chat.membersCount ?? 0) + " подписч.")
+                        .font(.subheadline).foregroundStyle(Theme.muted)
+                    if let text = chat.channelDescription, !text.isEmpty {
+                        Text(text).font(.body).multilineTextAlignment(.center).textSelection(.enabled)
+                    }
+                }
                 if let info {
                     Text("Сообщений · \(info.messagesCount)").font(.gram(14)).foregroundStyle(Theme.muted)
                 }
@@ -220,25 +236,40 @@ struct ConversationInfo: View {
             .frame(maxWidth: .infinity).listRowBackground(Color.clear)
             if let problem { Text(problem).foregroundStyle(Theme.unread) }
             if let info {
+                if chat.isChannel { channelControls }
                 controls(info)
                 Section {
                     Picker("Содержимое", selection: $tab) {
-                        Text("Люди").tag(0)
+                        if !chat.isChannel || chat.canPublish == true { Text("Люди").tag(0) }
                         Text("Медиа").tag(1)
                         Text("Файлы").tag(2)
                         Text("Ссылки").tag(3)
-                        Text("Дары").tag(4)
+                        if !chat.isChannel { Text("Дары").tag(4) }
                     }.pickerStyle(.segmented)
                     shelf(info)
                 }
             } else if problem == nil { ProgressView() }
         }
         .disabled(busy)
-        .navigationTitle("О чате").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(chat.isChannel ? "О канале" : "О чате").navigationBarTitleDisplayMode(.inline)
         .task {
-            if Demo.enabled && Demo.screen == "history" { tab = 1 }
+            if (chat.isChannel && chat.canPublish != true) || (Demo.enabled && Demo.screen == "history") { tab = 1 }
             await load()
         }.refreshable { await load() }
+        .navigationDestination(isPresented: $editingChannel) {
+            ChannelEditor(existing: chat) { value in
+                changed(value)
+                editingChannel = false
+                Task { await load() }
+            }
+        }
+        .confirmationDialog(confirmChannel?.rawValue ?? "", isPresented: Binding(get: { confirmChannel != nil }, set: { if !$0 { confirmChannel = nil } }), titleVisibility: .visible, presenting: confirmChannel) { action in
+            Button(action == .rotate ? "Обновить" : action == .leave ? "Отписаться" : "Удалить канал", role: .destructive) {
+                Task { await channelAction(action) }
+            }
+        } message: { action in
+            Text(action == .rotate ? "Старая ссылка перестанет действовать." : action == .remove ? "Все подписчики потеряют доступ к публикациям. Действие необратимо." : "Канал исчезнет из списка чатов. Для повторного входа в закрытый канал потребуется приглашение.")
+        }
         .navigationDestination(isPresented: $adding) {
             if let info {
                 GroupEditor(existing: info) { value in
@@ -266,9 +297,76 @@ struct ConversationInfo: View {
         .confirmationDialog("Изменить автоудаление для всех?", isPresented: Binding(get: { timer != nil }, set: { if !$0 { timer = nil } }), titleVisibility: .visible, presenting: timer) { seconds in
             Button(label(seconds)) { update("/autodelete", TimerRequest(seconds: seconds)) }
         }
-        .confirmationDialog("Удалить участника из группы?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { person in
+        .confirmationDialog(chat.isChannel ? "Удалить подписчика из канала?" : "Удалить участника из группы?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { person in
             Button("Удалить \(person.name)", role: .destructive) { Task { await remove(person) } }
         }
+    }
+
+    @ViewBuilder private var channelControls: some View {
+        Section {
+            if let url = chat.channelLink {
+                ShareLink(item: url) {
+                    Label(chat.isPublic == true ? "Поделиться каналом" : "Пригласить по ссылке", systemImage: "square.and.arrow.up")
+                }
+                Button {
+                    UIPasteboard.general.url = url
+                } label: { Label(url.absoluteString, systemImage: "doc.on.doc").font(.footnote).lineLimit(1) }
+            }
+            if chat.canPublish == true {
+                Button { editingChannel = true } label: { Label("Изменить канал", systemImage: "pencil") }
+            }
+            if chat.isOwner == true && chat.isPublic != true {
+                Button { confirmChannel = .rotate } label: { Label("Обновить приглашение", systemImage: "arrow.triangle.2.circlepath") }
+            }
+            if chat.isOwner == true || chat.hasDiscussion == true {
+                Button { Task { await openDiscussion() } } label: {
+                    Label(chat.hasDiscussion == true ? "Открыть обсуждение" : "Подключить обсуждение", systemImage: "bubble.left.and.bubble.right")
+                }
+            }
+            Button(role: .destructive) { confirmChannel = chat.isOwner == true ? .remove : .leave } label: {
+                Label(chat.isOwner == true ? "Удалить канал" : "Отписаться", systemImage: chat.isOwner == true ? "trash" : "rectangle.portrait.and.arrow.right")
+            }
+        }
+    }
+
+    private func channelAction(_ action: ChannelAction) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            switch action {
+            case .rotate:
+                changed(try await API.shared.post(path + "/channel/invite", as: Chat.self))
+                await load()
+                return
+            case .remove: try await API.shared.delete(path + "/channel")
+            case .leave:
+                guard let username = account.me?.username else { return }
+                try await API.shared.delete(path + "/members/" + username)
+            }
+            NotificationCenter.default.post(name: .gramChannelClosed, object: chat.id)
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func toggleAdmin(_ member: ChatDetails.Member) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await API.shared.patch(path + "/channel/admins/" + member.user.username,
+                                          ChannelRole(isAdmin: member.isChannelAdmin != true), as: Ignored.self)
+            await load()
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func openDiscussion() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let group: Chat = try await API.shared.post(path + "/channel/discussion")
+            NotificationCenter.default.post(name: .gramEnterChat, object: group)
+        } catch { problem = error.localizedDescription }
     }
 
     @ViewBuilder private func controls(_ details: ChatDetails) -> some View {
@@ -280,6 +378,7 @@ struct ConversationInfo: View {
             Button { update("/state", ChatStateInput(muted: chat.muted != true)) } label: {
                 Label(chat.muted == true ? "Включить уведомления" : "Выключить уведомления", systemImage: chat.muted == true ? "bell" : "bell.slash")
             }
+            if chat.writable {
             Menu {
                 ForEach(timers, id: \.self) { seconds in
                     Button(label(seconds)) { timer = seconds }
@@ -287,11 +386,12 @@ struct ConversationInfo: View {
             } label: {
                 HStack { Label("Автоудаление", systemImage: "timer"); Spacer(); Text(label(chat.autodeleteSeconds ?? 0)).foregroundStyle(Theme.muted) }
             }
-            if chat.isGroup == true && chat.isOwner == true {
+            }
+            if !chat.isChannel && chat.isGroup == true && chat.isOwner == true {
                 Button { newName = chat.title ?? ""; renaming = true } label: { Label("Переименовать", systemImage: "pencil") }
             }
             if chat.isGroup == true && (chat.canInvite == true || chat.isOwner == true) {
-                Button { adding = true } label: { Label("Добавить участников", systemImage: "person.badge.plus") }
+                Button { adding = true } label: { Label(chat.isChannel ? "Добавить подписчиков" : "Добавить участников", systemImage: "person.badge.plus") }
             }
         }
     }
@@ -301,11 +401,16 @@ struct ConversationInfo: View {
         case 0:
             ForEach(details.members) { member in
                 NavigationLink(value: member.user.username) {
-                    PersonRow(user: member.user, subtitle: member.isOwner ? "Владелец" : "@\(member.user.username)")
+                    PersonRow(user: member.user, subtitle: member.isOwner ? "Владелец" : member.isChannelAdmin == true ? "Администратор" : "@\(member.user.username)")
                 }
                 .swipeActions {
                     if chat.isOwner == true && chat.isGroup == true && !member.isOwner {
                         Button("Удалить", role: .destructive) { removing = member.user }
+                        if chat.isChannel {
+                            Button(member.isChannelAdmin == true ? "Снять права" : "Назначить администратором") {
+                                Task { await toggleAdmin(member) }
+                            }.tint(Theme.accent)
+                        }
                     }
                 }
             }
@@ -380,7 +485,12 @@ struct ConversationInfo: View {
     private func load() async {
         do {
             let result = try await API.shared.get(path + "/info", as: ChatDetails.self)
-            if !Task.isCancelled { info = result; changed(result.chat); problem = nil }
+            if !Task.isCancelled {
+                info = result
+                if result.chat.isChannel && result.chat.canPublish != true && tab == 0 { tab = 1 }
+                changed(result.chat)
+                problem = nil
+            }
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 

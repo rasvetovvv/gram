@@ -33,6 +33,42 @@ final class Interactions: XCTestCase {
         return point(app, 0, 0).withOffset(CGVector(dx: middle.x - app.frame.minX, dy: middle.y - app.frame.minY))
     }
 
+    func testChannelCreationAndReadOnlyView() {
+        let app = start("launcher")
+        let create = app.buttons["channel.new"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 25))
+        create.tap()
+        let field = app.textFields["channel.name"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 12))
+        let save = app.buttons["channel.save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 6))
+        XCTAssertFalse(save.isEnabled)
+        field.tap()
+        let intro = app.buttons["Continue"].firstMatch
+        if intro.waitForExistence(timeout: 2), intro.isHittable { intro.tap() }
+        field.typeText("GRAM Studio")
+        XCTAssertTrue(save.isEnabled)
+        let publicAccess = app.buttons["channel.public"].firstMatch
+        XCTAssertTrue(publicAccess.waitForExistence(timeout: 6))
+        publicAccess.tap()
+        XCTAssertFalse(save.isEnabled)
+        let handle = app.textFields["channel.handle"].firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 6))
+        handle.tap()
+        handle.typeText("gram_studio")
+        XCTAssertTrue(app.staticTexts["Адрес свободен"].firstMatch.waitForExistence(timeout: 10))
+        shot("ChannelAddress")
+        save.tap()
+        XCTAssertTrue(app.buttons["chat.send"].firstMatch.waitForExistence(timeout: 15))
+        shot("Publisher")
+        app.terminate()
+        let reader = start("reader")
+        XCTAssertTrue(reader.buttons["channel.mute"].firstMatch.waitForExistence(timeout: 25))
+        XCTAssertFalse(reader.buttons["chat.send"].firstMatch.exists)
+        XCTAssertFalse(reader.textFields["chat.composer"].firstMatch.exists)
+        shot("Subscriber")
+    }
+
     func testInputAndReply() {
         let app = start("keyboard")
         let send = app.buttons["chat.send"].firstMatch

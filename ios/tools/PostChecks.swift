@@ -5,6 +5,18 @@ import Foundation
     static func main() throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let channelJSON = #"{"id":"ch1","kind":"channel","is_group":true,"is_public":true,"channel_handle":"ch_updates","can_publish":false,"channel_reactions":true}"#
+        var channel = try decoder.decode(Chat.self, from: Data(channelJSON.utf8))
+        precondition(channel.isChannel && !channel.writable && channel.allowsReactions)
+        precondition(channel.channelLink?.path == "/ch/ch_updates")
+        channel.isPublic = false
+        channel.inviteCode = "invite"
+        precondition(channel.channelLink == nil)
+        channel.canPublish = true
+        channel.channelReactions = false
+        precondition(channel.writable && !channel.allowsReactions && channel.channelLink?.path == "/join/invite")
+        precondition(ChannelDraft.validHandle("studio_news") && !ChannelDraft.validHandle("12345"))
+        precondition(!ChannelDraft.validHandle("short/other") && !ChannelDraft.validHandle("abcd"))
         let json = #"""
         [
           {"id":"own","author":{"id":"a","username":"a"},"can_edit":true,"is_pinned":true},

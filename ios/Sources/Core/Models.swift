@@ -163,9 +163,25 @@ struct Chat: Codable, Identifiable, Hashable {
     var isPublic: Bool?
     var canInvite: Bool?
     var inviteCode: String?
+    var canPublish: Bool?
+    var channelHandle: String?
+    var channelDescription: String?
+    var channelReactions: Bool?
+    var hasDiscussion: Bool?
+
+    var isChannel: Bool { kind == "channel" }
+    var allowsReactions: Bool { isChannel ? channelReactions != false : writable }
+    var channelLink: URL? {
+        guard isChannel else { return nil }
+        if isPublic == true, let handle = channelHandle {
+            return URL(string: "https://imlarp.xyz/ch/" + handle)
+        }
+        guard let code = inviteCode, canPublish == true else { return nil }
+        return URL(string: "https://imlarp.xyz/join/" + code)
+    }
 
     var secret: Bool { isSecret == true || kind == "secret" }
-    var writable: Bool { !secret && peerBlocked != true && blockedByPeer != true }
+    var writable: Bool { (!isChannel || canPublish == true) && !secret && peerBlocked != true && blockedByPeer != true }
 
     var other: User? { peer ?? participant }
     var displayTitle: String { (title?.isEmpty == false ? title : nil) ?? other?.name ?? "Чат" }

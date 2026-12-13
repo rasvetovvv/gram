@@ -85,8 +85,11 @@ struct ChatsView: View {
                 .rowLink(ChatsRoute.archive)
                 .listRowBackground(Theme.canvas)
             }
+            if !archived && !query.isEmpty {
+                ChannelSearchResult(query: query)
+            }
             if loaded && visible.isEmpty && problem == nil {
-                Text(archived ? "В архиве пусто." : folderID != nil && query.isEmpty ? "Нет активных чатов в папке." : query.isEmpty ? "Здесь будут ваши переписки. Нажмите карандаш, чтобы начать чат." : "Ничего не найдено.")
+                Text(archived ? "В архиве пусто." : folderID != nil && query.isEmpty ? "Нет активных чатов в папке." : filter == .channels && query.isEmpty ? "Создайте канал через карандаш или найдите его по адресу." : query.isEmpty ? "Здесь будут ваши переписки. Нажмите карандаш, чтобы начать чат." : "Ничего не найдено.")
                     .foregroundStyle(Theme.muted).listRowBackground(Color.clear)
             }
             ForEach(visible) { chat in
@@ -105,7 +108,7 @@ struct ChatsView: View {
         .navigationTitle(archived ? "Архив" : "Чаты")
         .toolbar(archived ? .automatic : .hidden, for: .navigationBar)
         .modifier(ChatDestinations(enabled: !archived, path: $path))
-        .task { if Demo.enabled && Demo.screen == "newgroup" { composing = true } }
+        .task { if Demo.enabled && ["newgroup","newchannel","launcher"].contains(Demo.screen) { composing = true } }
         .onReceive(NotificationCenter.default.publisher(for: .gramFoldersUpdated)) { event in
             if let fresh = event.object as? [ChatFolder] { setFolders(fresh) }
         }
@@ -119,6 +122,13 @@ struct ChatsView: View {
         .sheet(isPresented: $composing) {
             NewChatView { chat in
                 composing = false
+                if chat.isChannel {
+                    query = ""
+                    filter = .all
+                    folderID = nil
+                    chats.removeAll { $0.id == chat.id }
+                    chats.insert(chat, at: 0)
+                }
                 path.append(chat)
             }
             .environmentObject(session)
@@ -137,7 +147,7 @@ struct ChatsView: View {
     private var chips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
-                ForEach(ChatFilter.allCases.filter { $0 != .channels || mine.contains(where: { $0.kind == "channel" }) }) { item in
+                ForEach(ChatFilter.allCases) { item in
                     chip(item.title, active: folderID == nil && filter == item) {
                         folderID = nil
                         filter = item
@@ -296,6 +306,7 @@ struct ChatRow: View {
             AvatarView(url: chat.avatar, name: chat.displayTitle, size: 54, online: chat.other?.isOnline == true && chat.isGroup != true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
+                    if chat.isChannel { Image(systemName: "megaphone.fill").font(.gram(12)).foregroundStyle(Theme.muted) }
                     if chat.kind == "secret" || chat.isSecret == true {
                         Image(systemName: "lock.fill").font(.gram(12)).foregroundStyle(Theme.online)
                     }
@@ -330,6 +341,7 @@ struct ChatRow: View {
 /// «Новый чат»: Saved Messages, then people — search results or the ones you follow.
 struct NewChatView: View {
     let open: (Chat) -> Void
+    @State private var creatingChannel = Demo.enabled && Demo.screen == "newchannel"
     @State private var creatingGroup = Demo.enabled && Demo.screen == "newgroup"
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
@@ -353,6 +365,15 @@ struct NewChatView: View {
                             Image(systemName: "chevron.right").font(.gram(13, .semibold)).foregroundStyle(Theme.muted)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).listRowBackground(Theme.canvas)
+                    Button { creatingChannel = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "megaphone.fill").font(.gram(18)).foregroundStyle(.white)
+                                .frame(width: 46, height: 46).background(Theme.accent.gradient, in: Circle())
+                            Text("Новый канал").font(.gram(16, .semibold))
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.gram(13, .semibold)).foregroundStyle(Theme.muted)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).listRowBackground(Theme.canvas).accessibilityIdentifier("channel.new")
                     Button { Task { await start("/api/chats/saved") } } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "bookmark.fill").font(.gram(20)).foregroundStyle(.white)
@@ -373,6 +394,7 @@ struct NewChatView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.canvas)
             .navigationDestination(isPresented: $creatingGroup) { GroupEditor(complete: open) }
+            .navigationDestination(isPresented: $creatingChannel) { ChannelEditor(complete: open) }
             .navigationTitle("Новый чат")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -422,6 +444,9 @@ struct ChatView: View {
     @State private var makingPoll = false
     @State private var makingVoice = false
     @State private var showingInfo = false
+    @State private var openedDemo = false
+    @State private var changingSound = false
+    @State private var nextRoleCheck: Date = .distantPast
     @State private var opened: ChatDetails.Attachment?
     @State private var photos: PhotoAlbum?
     @State private var galleryCommand: GalleryCommand?
@@ -511,8 +536,9 @@ struct ChatView: View {
             }
         }
         .task {
-            guard Demo.enabled else { return }
-            if Demo.screen == "info" || Demo.screen == "history" { showingInfo = true }
+            guard Demo.enabled, !openedDemo else { return }
+            openedDemo = true
+            if ["info","history","channelinfo"].contains(Demo.screen) { showingInfo = true }
             if Demo.screen == "voice" { makingVoice = true }
             if Demo.screen == "viewer" {
                 await load()
@@ -559,7 +585,7 @@ struct ChatView: View {
         }
         .confirmationDialog("Удалить сообщение?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { item in
             Button("Удалить у меня", role: .destructive) { Task { await remove(item, scope: "me") } }
-            if item.isMine == true && item.service != true {
+            if item.isMine == true && item.service != true && chat.writable {
                 Button("Удалить у всех", role: .destructive) { Task { await remove(item, scope: "all") } }
             }
         }
@@ -604,7 +630,7 @@ struct ChatView: View {
                             }.disabled(loadingOlder || destination != nil).font(.gram(14, .semibold)).padding(10).glassCapsule()
                         }
                         ForEach(messages) { message in
-                            MessageView(message: message, peerName: chat.other?.name, design: currentDesign, photoZoom: photoZoom, isGroup: chat.isGroup == true,
+                            MessageView(message: message, peerName: chat.other?.name, design: currentDesign, photoZoom: photoZoom, isGroup: chat.isGroup == true && !chat.isChannel, allowsReactions: chat.allowsReactions,
                                 quotePhoto: message.replyTo.flatMap { photoPaths[$0.id] },
                                 react: { emoji in Task { await react(message, emoji) } },
                                 claim: { Task { await claim(message) } },
@@ -758,6 +784,7 @@ struct ChatView: View {
 
     private var subtitle: String {
         if chat.kind == "saved" { return "заметки для себя" }
+        if chat.isChannel { return "\(chat.membersCount ?? 0) подписч." }
         if chat.isGroup == true { return "\(chat.membersCount ?? 0) участн." }
         return chat.other?.isOnline == true ? "в сети" : "был(а) недавно"
     }
@@ -770,12 +797,14 @@ struct ChatView: View {
     }
 
     @ViewBuilder private func menu(for message: Message) -> some View {
-        if chat.writable && message.service != true {
+        if chat.allowsReactions && message.service != true {
             Menu {
                 ForEach(Self.quickReactions, id: \.self) { emoji in
                     Button(emoji) { Task { await react(message, emoji) } }
                 }
             } label: { Label("Реакция", systemImage: "face.smiling") }
+        }
+        if chat.writable && message.service != true {
             Button { startReply(message) } label: { Label("Ответить", systemImage: "arrowshape.turn.up.left") }
             if message.editable {
                 Button {
@@ -832,7 +861,14 @@ struct ChatView: View {
                 }.padding(.horizontal, 12).glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .transition(motion.inset)
             }
-            if chat.writable { input } else { Text("Отправка сообщений недоступна").foregroundStyle(Theme.muted).padding(10) }
+            if chat.writable { input }
+            else if chat.isChannel {
+                Button { Task { await toggleSound() } } label: {
+                    Label(chat.muted == true ? "Включить уведомления" : "Выключить уведомления",
+                          systemImage: chat.muted == true ? "bell" : "bell.slash")
+                        .font(.gram(15, .semibold)).frame(maxWidth: .infinity, minHeight: 46).glassCapsule()
+                }.disabled(changingSound).accessibilityIdentifier("channel.mute")
+            } else { Text("Отправка сообщений недоступна").foregroundStyle(Theme.muted).padding(10) }
         }
         .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, typing ? 4 : 6)
         .animation(motion.layout, value: replyTo?.id)
@@ -853,7 +889,7 @@ struct ChatView: View {
                         .frame(width: 44, height: 44).glassCircle()
                 }.disabled(sending).accessibilityLabel("Прикрепить")
             }
-            TextField("Сообщение", text: $draft, axis: .vertical)
+            TextField(chat.isChannel ? "Публикация" : "Сообщение", text: $draft, axis: .vertical)
                 .focused($typing).lineLimit(1...5)
                 .accessibilityIdentifier("chat.composer")
                 .padding(.horizontal, 16).padding(.vertical, 11)
@@ -898,7 +934,16 @@ struct ChatView: View {
 
     private func poll() async {
         while !Task.isCancelled {
-            if !showingInfo && phase == .active { await load() }
+            if !showingInfo && phase == .active {
+                await load()
+                if chat.isChannel && !Demo.enabled && !Task.isCancelled && Date() >= nextRoleCheck {
+                    nextRoleCheck = Date().addingTimeInterval(30)
+                    if let fresh = try? await API.shared.get("/api/chats", as: [Chat].self),
+                       !Task.isCancelled, !showingInfo, let current = fresh.first(where: { $0.id == chat.id }) {
+                        chat = current
+                    }
+                }
+            }
             try? await Task.sleep(for: .seconds(3))
         }
     }
@@ -1031,6 +1076,14 @@ struct ChatView: View {
         } catch { problem = error.localizedDescription }
     }
 
+    private func toggleSound() async {
+        guard !changingSound else { return }
+        changingSound = true
+        defer { changingSound = false }
+        do { chat = try await API.shared.patch(path + "/state", ChatStateInput(muted: chat.muted != true)) }
+        catch { problem = error.localizedDescription }
+    }
+
     private func react(_ message: Message, _ emoji: String) async {
         do {
             let fresh = try await API.shared.post("/api/chats/\(chat.id)/messages/\(message.id)/reactions", ReactionInput(emoji: emoji), as: Message.self)
@@ -1063,6 +1116,7 @@ struct MessageView: View {
     var design = ChatDesign()
     var photoZoom: Namespace.ID?
     var isGroup = false
+    var allowsReactions = true
     var quotePhoto: String?
     var react: (String) -> Void = { _ in }
     var claim: () -> Void = {}
@@ -1258,7 +1312,7 @@ struct MessageView: View {
 
     @ViewBuilder
     private func reactionsRow(mine: Bool) -> some View {
-        if let reactions = message.reactions, !reactions.isEmpty {
+        if allowsReactions, let reactions = message.reactions, !reactions.isEmpty {
             HStack(spacing: 4) {
                 ForEach(reactions, id: \.emoji) { reaction in
                     Button { react(reaction.emoji) } label: {

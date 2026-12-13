@@ -47,6 +47,7 @@ struct ChatDetails: Decodable {
     struct Member: Decodable, Identifiable {
         let user: User
         let isOwner: Bool
+        var isChannelAdmin: Bool?
         var id: String { user.id }
     }
     struct SharedLink: Decodable { let url: String; let messageId: String }
@@ -171,4 +172,27 @@ struct ReplyPull {
         let over = max(0, dx - Self.threshold)
         displacement = linear + 22 * over / (over + 44)
     }
+}
+
+struct ChannelDraft: Encodable {
+    let title: String
+    let description: String
+    let isPublic: Bool?
+    let handle: String?
+    let reactions: Bool?
+
+    static func validHandle(_ value: String) -> Bool {
+        value.range(of: #"\A[a-z][a-z0-9_]{4,31}\z"#, options: .regularExpression) != nil
+    }
+}
+struct ChannelAvailability: Decodable { let slug: String; let available: Bool }
+struct ChannelRole: Encodable { let isAdmin: Bool }
+struct ChatInvitation: Decodable {
+    let chatId: String
+    let title: String
+    let avatarUrl: String?
+    let membersCount: Int
+    let isMember: Bool
+    let isChannel: Bool
+    let description: String?
 }
