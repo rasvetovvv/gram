@@ -5,6 +5,25 @@ import Foundation
     static func main() throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let shelfJSON = #"{"limit":1,"slots":[],"badges":[{"badge":{"id":"b1","slug":"author","title":"Автор","qualification":"Первая запись","points":10},"earned":true},{"badge":{"id":"b2","slug":"og","title":"OG"},"earned":false},{"badge":{"id":"b3","slug":"writer","title":"Писатель"},"earned":true}]}"#
+        let shelf = try decoder.decode(BadgeShelf.self, from: Data(shelfJSON.utf8))
+        precondition(shelf.toggling("og", in: []).isEmpty)
+        let selected = shelf.toggling("author", in: [])
+        precondition(selected == ["author"] && shelf.toggling("writer", in: selected) == selected)
+        precondition(shelf.toggling("author", in: selected).isEmpty)
+        let userJSON = ##"{"id":"u","username":"owner","theme_from":"#ff1234","theme_to":"#aa0123","profile_decoration":"crown","extra_tags":["one"],"stickers":[{"gift":{"id":"g"},"x":0.2,"y":0.8,"scale":1.5,"rotation":-12}],"badges":[{"id":"b","slug":"og","title":"OG","visible_in_profile":false}]}"##
+        var wearer = try decoder.decode(User.self, from: Data(userJSON.utf8))
+        precondition(wearer.themeFrom == "#ff1234" && wearer.profileDecoration == "crown" && wearer.displayedBadges.isEmpty)
+        let sticker = wearer.stickers![0]
+        let placementEncoder = JSONEncoder()
+        placementEncoder.keyEncodingStrategy = .convertToSnakeCase
+        let position = try JSONSerialization.jsonObject(with: placementEncoder.encode(sticker.placement)) as! [String: Any]
+        precondition(position["gift_id"] as? String == "g" && position["rotation"] as? Int == -12)
+        let hidden = GiftSummary(id: "hidden", rarity: "mythic", hiddenInProfile: true)
+        let featured = GiftSummary(id: "best", rarity: "legendary")
+        precondition(wearer.identityGift(in: [hidden, featured])?.id == "best")
+        wearer.nameGift = sticker.gift
+        precondition(wearer.identityGift(in: [featured])?.id == "g")
         let rich = GramText("**Всем *привет***, @Lena! #Дизайн\n[Канал](https://imlarp.xyz/ch/gram_studio) \u{60}@ignored\u{60}")
         precondition(rich.parts.compactMap(\.url).count == 3)
         precondition(rich.card?.kind == .channel)

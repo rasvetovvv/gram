@@ -73,11 +73,49 @@ struct User: Codable, Identifiable, Hashable {
     var levelColor: String?
     var avatarRing: String?
     var cardFrame: String?
+    var themeFrom: String?
+    var themeTo: String?
+    var profileDecoration: String?
+    var stickers: [ProfileSticker]?
+    var balanceStickers: [ProfileSticker]?
+    var crownUntil: String?
+    var isOfficial: Bool?
+    var isBanned: Bool?
+    var heavilyReported: Bool?
+    var banReason: String?
+    var note: String?
+    var canEditNote: Bool?
+    var organization: String?
+    var relatedUsernames: [String]?
+    var ownedUsernames: [String]?
+    var tonWallet: String?
+    var extraTags: [String]?
+    var anonymousNumber: String?
+    var streakBest: Int?
+    var streakTotal: Int?
+    var streakToday: Bool?
+    var ratingPoints: Int?
+    var ratingProgress: Double?
+    var ratingNextLevelAt: Int?
     var cardPattern: String?
     var namePlate: String?
 
     var name: String { (displayName?.isEmpty == false ? displayName : nil) ?? username }
     var verified: Bool { isVerified == true }
+    var displayedBadges: [Badge] { (badges ?? []).filter { $0.visibleInProfile != false } }
+    var wearsCrown: Bool { (DateText.date(crownUntil) ?? .distantPast) > Date() }
+
+    // The profile page uses the owner's chosen slots first, then the best public collectible.
+    func identityGift(in collection: [GiftSummary]) -> GiftSummary? {
+        if let gift = nameGift ?? featuredGift { return gift }
+        let ranks = ["mythic": 4, "legendary": 3, "epic": 2, "rare": 1]
+        return collection.lazy.filter { $0.hiddenInProfile != true }.max { a, b in
+            let lhs = ranks[a.rarity ?? "", default: 0], rhs = ranks[b.rarity ?? "", default: 0]
+            if lhs != rhs { return lhs < rhs }
+            if (a.valueStars ?? 0) != (b.valueStars ?? 0) { return (a.valueStars ?? 0) < (b.valueStars ?? 0) }
+            return (a.serialNumber ?? .max) > (b.serialNumber ?? .max)
+        }
+    }
 }
 
 struct ProfileLinkItem: Codable, Hashable {
@@ -92,6 +130,65 @@ struct Badge: Codable, Hashable, Identifiable {
     var imageUrl: String?
     var description: String?
     var rarity: String?
+    var qualification: String?
+    var points: Int?
+    var issuedAt: String?
+    var issuer: String?
+    var visibleInProfile: Bool?
+}
+
+struct BadgeShelf: Decodable {
+    struct Offer: Decodable, Identifiable {
+        let badge: Badge
+        let earned: Bool
+        let progress: Int?
+        let target: Int?
+        var id: String { badge.slug }
+    }
+    let limit: Int
+    let slots: [String]
+    let badges: [Offer]
+
+    func toggling(_ slug: String, in selection: [String]) -> [String] {
+        if selection.contains(slug) { return selection.filter { $0 != slug } }
+        guard selection.count < limit, badges.contains(where: { $0.id == slug && $0.earned }) else { return selection }
+        return selection + [slug]
+    }
+}
+
+struct ProfileSticker: Codable, Hashable, Identifiable {
+    let gift: GiftSummary
+    var x: Double
+    var y: Double
+    var scale: Double
+    var rotation: Int
+    var id: String { gift.id }
+    struct Placement: Encodable {
+        let giftId: String
+        let x, y, scale: Double
+        let rotation: Int
+    }
+    var placement: Placement {
+        Placement(giftId: gift.id, x: max(0, min(1, x)), y: max(0, min(1, y)),
+                  scale: max(0.4, min(2.5, scale)), rotation: max(-180, min(180, rotation)))
+    }
+}
+
+struct ProfileVisitor: Decodable {
+    let user: User?
+    let viewedAt: String
+    let visits: Int
+}
+
+struct MembershipBadge: Decodable {
+    let id: String
+    let name: String
+    let glyphType: String
+    let glyph: String?
+    let glyphSvg: String?
+    let glyphColor: String
+    let colorFrom: String
+    let colorTo: String
 }
 
 struct ProfileStory: Codable, Hashable, Identifiable {
@@ -141,6 +238,10 @@ struct GiftSummary: Codable, Identifiable, Hashable {
     var symbol: String?
     var patternColor: String?
     var art: String?
+
+    var showcasedAs: String?
+    var hiddenInProfile: Bool?
+    var isPinned: Bool?
 
     /// A chat's GiftCompact says `upgraded`; a collection's GiftOut says when it was upgraded.
     var isUpgraded: Bool { upgraded == true || upgradedAt != nil }

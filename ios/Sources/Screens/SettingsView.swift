@@ -85,7 +85,7 @@ struct SettingsView: View {
 
     private var header: some View {
         let me = session.me
-        let palette = Looks.theme(me?.profileColor)
+        let palette = Looks.profile(me)
         let accent = palette.isDefault ? Theme.accent : palette.accent
         return VStack(spacing: 5) {
             ZStack {
@@ -94,7 +94,7 @@ struct SettingsView: View {
                         .shadow(color: accent.opacity(0.21), radius: 6, y: 4)
                         .offset(coverOffset(index))
                 }
-                RingedAvatar(url: me?.avatarUrl, name: me?.name ?? "G", size: 104, ring: me?.avatarRing, color: me?.profileColor)
+                RingedAvatar(url: me?.avatarUrl, name: me?.name ?? "G", size: 104, ring: me?.avatarRing, color: me?.profileColor, decoration: me?.profileDecoration, customAccent: accent)
             }
             .frame(height: 148)
             NameLine(user: me, size: 22, weight: .bold)
@@ -106,6 +106,7 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 14).padding(.bottom, 20)
         .background {
+            StickerLayer(stickers: me?.stickers ?? []) { _ in }.allowsHitTesting(false).accessibilityHidden(true)
             RadialGradient(colors: [accent.opacity(0.25), .clear], center: UnitPoint(x: 0.5, y: 0.3),
                            startRadius: 12, endRadius: 190)
                 .ignoresSafeArea(edges: .top)

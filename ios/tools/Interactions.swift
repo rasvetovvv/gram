@@ -65,6 +65,58 @@ final class Interactions: XCTestCase {
         shot("Publisher")
     }
 
+    private func profileAction(_ key: String, in app: XCUIApplication) {
+        let button = app.buttons[key].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 25))
+        if !button.isHittable { app.swipeUp() }
+        XCTAssertTrue(button.isHittable)
+        button.tap()
+    }
+
+    func testProfileBadges() {
+        let app = start("profile")
+        profileAction("profile.badges", in: app)
+        let select = app.buttons["badges.toggle.official"].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 12))
+        let save = app.buttons["badges.save"].firstMatch
+        XCTAssertFalse(save.isEnabled)
+        shot("BadgeShelf")
+        select.tap()
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(app.buttons["profile.badges"].firstMatch.waitForExistence(timeout: 12))
+        app.swipeUp()
+        shot("ProfileDetails")
+    }
+
+    func testProfileStickers() {
+        let app = start("profile")
+        profileAction("profile.stickers", in: app)
+        let remove = app.buttons["stickers.remove"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 12))
+        let save = app.buttons["stickers.save"].firstMatch
+        XCTAssertFalse(save.isEnabled)
+        shot("StickerEditor")
+        remove.tap()
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(app.buttons["profile.stickers"].firstMatch.waitForExistence(timeout: 12))
+    }
+
+    func testProfileNameAndVisitors() {
+        let app = start("profile")
+        profileAction("profile.nameGift", in: app)
+        let slots = app.buttons["gift.slots"].firstMatch
+        XCTAssertTrue(slots.waitForExistence(timeout: 15))
+        slots.tap()
+        XCTAssertTrue(app.buttons["У имени"].firstMatch.waitForExistence(timeout: 10))
+        shot("GiftSlots")
+        let view = start("profile")
+        profileAction("profile.visitors", in: view)
+        XCTAssertTrue(view.navigationBars["Посетители"].firstMatch.waitForExistence(timeout: 10))
+        shot("Visitors")
+    }
+
     func testProfileFromChat() {
         let app = start("chat")
         let info = app.buttons["chat.info"].firstMatch

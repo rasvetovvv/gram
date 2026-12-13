@@ -4,6 +4,15 @@ import UIKit
 
 /// PATCH /api/users/me — every field optional, so a save sends only what this screen owns.
 /// An empty string clears a field on the server (its validators turn "" into null).
+// An omitted field keeps its old value. An explicit JSON null clears a previously saved field.
+struct OptionalText: Encodable {
+    let value: String?
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.singleValueContainer()
+        if let value { try box.encode(value) } else { try box.encodeNil() }
+    }
+}
+
 struct ProfileUpdate: Encodable {
     var displayName: String? = nil
     var username: String? = nil
@@ -13,7 +22,17 @@ struct ProfileUpdate: Encodable {
     var websiteUrl: String? = nil
     var telegramUrl: String? = nil
     var githubUrl: String? = nil
-    var birthday: String? = nil
+    var birthday: OptionalText? = nil
+    var organization: String?
+    var tonWallet: String?
+    var extraTags: [String]?
+    var relatedUsernames: [String]?
+    var profileSongUrl: String?
+    var profileSongTitle: String?
+    var profileSongArtist: String?
+    var profileDecoration: String?
+    var themeFrom: OptionalText?
+    var themeTo: OptionalText?
     var profileLinks: [ProfileLinkItem]? = nil
     var featuredCommunitySlugs: [String]? = nil
     var profileColor: String? = nil
@@ -53,6 +72,13 @@ struct ProfileEditView: View {
     @State private var bio = ""
     @State private var role = ""
     @State private var location = ""
+    @State private var organization = ""
+    @State private var wallet = ""
+    @State private var tags = ""
+    @State private var handles: [String] = []
+    @State private var track = ""
+    @State private var artist = ""
+    @State private var songURL = ""
     @State private var hasBirthday = false
     @State private var birthday = Date()
     @State private var website = ""
@@ -131,6 +157,10 @@ struct ProfileEditView: View {
             }
             Section("Подробнее") {
                 TextField("Город", text: $location)
+                TextField("Организация", text: $organization)
+                TextField("Адрес TON", text: $wallet).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("Теги через пробел", text: $tags, axis: .vertical)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Toggle("День рождения", isOn: $hasBirthday)
                 if hasBirthday {
                     DatePicker("Дата", selection: $birthday, in: ...Date(), displayedComponents: .date)
@@ -143,6 +173,23 @@ struct ProfileEditView: View {
                 } label: {
                     LabeledContent("Сообщества в профиле", value: "\(displayed.count)")
                 }.disabled(!loaded)
+            }
+            let aliases = (account?.ownedUsernames ?? []).filter { $0 != account?.username }
+            if !aliases.isEmpty {
+                Section("Показывать дополнительные ники") {
+                    ForEach(aliases, id: \.self) { handle in
+                        Toggle("@" + handle, isOn: Binding(get: { handles.contains(handle) }, set: { enabled in
+                            handles.removeAll { $0 == handle }
+                            if enabled { handles.append(handle) }
+                        }))
+                    }
+                }
+            }
+            Section("Музыка профиля") {
+                TextField("Название трека", text: $track)
+                TextField("Исполнитель", text: $artist)
+                TextField("Прямая ссылка на аудио", text: $songURL).keyboardType(.URL)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             Section("Контакты") {
                 TextField("Сайт (https://…)", text: $website).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -158,7 +205,7 @@ struct ProfileEditView: View {
                     }
                 }
                 .onDelete { links.remove(atOffsets: $0) }
-                if links.count < 12 {
+                if links.count < (account?.isPremium == true ? 12 : 6) {
                     Button { links.append(EditableLink(title: "", url: "")) } label: { Label("Добавить ссылку", systemImage: "plus") }
                 }
             } header: { Text("Ссылки") } footer: { Text("Смахните ссылку влево, чтобы убрать её.") }
@@ -176,7 +223,7 @@ struct ProfileEditView: View {
                 Button { Task { await save() } } label: {
                     if saving { ProgressView() } else { Text("Сохранить").bold() }
                 }
-                .disabled(saving || username.isEmpty || name.isEmpty)
+                .disabled(!loaded || saving || username.isEmpty || name.isEmpty || bio.count > bioLimit && bio != account?.bio)
             }
         }
         .onChange(of: avatarItem) { _, item in if let item { Task { await upload(item, to: "/api/users/me/avatar", label: "Загружаем фото…") } } }
@@ -195,6 +242,13 @@ struct ProfileEditView: View {
         bio = me?.bio ?? ""
         role = me?.roleTitle ?? ""
         location = me?.location ?? ""
+        organization = me?.organization ?? ""
+        wallet = me?.tonWallet ?? ""
+        tags = (me?.extraTags ?? []).map { "#" + $0 }.joined(separator: " ")
+        handles = me?.relatedUsernames ?? []
+        track = me?.profileSongTitle ?? ""
+        artist = me?.profileSongArtist ?? ""
+        songURL = me?.profileSongUrl ?? ""
         website = me?.websiteUrl ?? ""
         telegram = me?.telegramUrl ?? ""
         github = me?.githubUrl ?? ""
@@ -212,7 +266,7 @@ struct ProfileEditView: View {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.timeZone = .current
         return formatter
     }()
 
@@ -230,21 +284,40 @@ struct ProfileEditView: View {
         var update = ProfileUpdate()
         update.displayName = name.trimmingCharacters(in: .whitespaces)
         update.username = username.trimmingCharacters(in: .whitespaces).lowercased()
-        update.bio = bio
+        if bio != session.me?.bio { update.bio = bio }
         update.roleTitle = role
         update.location = location
         update.websiteUrl = link(website)
         update.telegramUrl = link(telegram, base: "https://t.me/")
         update.githubUrl = link(github, base: "https://github.com/")
-        if hasBirthday { update.birthday = Self.dayFormatter.string(from: birthday) }
+        let me = session.me
+        let date = hasBirthday ? Self.dayFormatter.string(from: birthday) : nil
+        if date != me?.birthday { update.birthday = OptionalText(value: date) }
+        let tokens = tags.lowercased().split { $0.isWhitespace || $0 == "," }
+            .map { String($0.drop(while: { $0 == "#" || $0 == "@" })) }.filter { !$0.isEmpty }
+        let unique = tokens.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        if unique.count > 10 || unique.contains(where: { $0.count > 24 }) {
+            problem = "Можно указать до 10 тегов по 24 символа."
+            return
+        }
+        if unique != (me?.extraTags ?? []) { update.extraTags = unique }
+        if organization != (me?.organization ?? "") { update.organization = organization }
+        if wallet != (me?.tonWallet ?? "") { update.tonWallet = wallet }
+        if handles != (me?.relatedUsernames ?? []) { update.relatedUsernames = handles }
+        if track != (me?.profileSongTitle ?? "") { update.profileSongTitle = track }
+        if artist != (me?.profileSongArtist ?? "") { update.profileSongArtist = artist }
+        if songURL != (me?.profileSongUrl ?? "") { update.profileSongUrl = songURL.hasPrefix("/") ? songURL : link(songURL) }
         if initialDisplay != displayed { update.featuredCommunitySlugs = displayed }
-        update.profileLinks = links
+        let cleanedLinks = links
             .filter { !$0.url.trimmingCharacters(in: .whitespaces).isEmpty }
             .map { ProfileLinkItem(url: link($0.url), title: $0.title.trimmingCharacters(in: .whitespaces)) }
+        if cleanedLinks != (me?.profileLinks ?? []) { update.profileLinks = cleanedLinks }
         do {
             session.me = try await API.shared.patch("/api/users/me", update, as: User.self)
             if statusEmoji != (session.me?.statusEmoji ?? "") || statusText != (session.me?.statusText ?? "") {
                 _ = try await API.shared.patch("/api/users/me/settings", StatusUpdate(statusEmoji: statusEmoji, statusText: statusText), as: Ignored.self)
+                session.me?.statusEmoji = statusEmoji
+                session.me?.statusText = statusText
             }
             dismiss()
         } catch {
@@ -272,6 +345,19 @@ struct AppearanceView: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
     @State private var look = ProfileUpdate()
+    @State private var custom = false
+    @State private var start: Color = .pink
+    @State private var end: Color = .purple
+    private var customTheme: ProfileTheme? {
+        custom ? ProfileTheme(slug: "custom", label: "Свой градиент", from: start, to: end, accent: end) : nil
+    }
+
+    private func hex(_ value: Color) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+        UIColor(value).getRed(&r, green: &g, blue: &b, alpha: nil)
+        let bytes = [r, g, b].map { Int((min(1, max(0, $0)) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", bytes[0], bytes[1], bytes[2])
+    }
     @State private var saving = false
     @State private var problem: String?
     @State private var loaded = false
@@ -291,10 +377,10 @@ struct AppearanceView: View {
                 section("Цвет профиля") {
                     ForEach(Looks.themes, id: \.slug) { theme in
                         let locked = isLocked("profile_color", theme.slug, current: me?.profileColor, free: "default")
-                        Button { look.profileColor = theme.slug } label: {
+                        Button { look.profileColor = theme.slug; custom = false } label: {
                             Circle().fill(LinearGradient(colors: [theme.from, theme.to], startPoint: .topLeading, endPoint: .bottomTrailing))
                                 .frame(width: 40, height: 40)
-                                .overlay(Circle().stroke(.white, lineWidth: (look.profileColor ?? "default") == theme.slug ? 3 : 0).padding(-4))
+                                .overlay(Circle().stroke(.white, lineWidth: !custom && (look.profileColor ?? "default") == theme.slug ? 3 : 0).padding(-4))
                                 .overlay { if locked { Image(systemName: "lock.fill").font(.gram(13)).foregroundStyle(.black.opacity(0.6)) } }
                                 .padding(4)
                         }
@@ -302,6 +388,16 @@ struct AppearanceView: View {
                         .accessibilityLabel(theme.label)
                     }
                 }
+                VStack(spacing: 10) {
+                    Toggle("Свой градиент", isOn: $custom)
+                        .disabled(!premium && Looks.custom(me?.themeFrom, me?.themeTo) == nil)
+                    if custom {
+                        HStack(spacing: 18) {
+                            ColorPicker("Начало", selection: $start, supportsOpacity: false)
+                            ColorPicker("Конец", selection: $end, supportsOpacity: false)
+                        }.disabled(!premium)
+                    }
+                }.font(.subheadline).padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
                 section("Шрифт имени") {
                     ForEach(Looks.fonts) { option in
                         let locked = isLocked("name_font", option.slug, current: me?.nameFont, free: "default")
@@ -329,10 +425,10 @@ struct AppearanceView: View {
                     }
                 }
                 marksPicker
-                textChips("Табличка имени", Looks.plates, selection: $look.namePlate, fallback: "none")
+                textChips("Табличка имени", Looks.plates, field: "name_plate", current: me?.namePlate, selection: $look.namePlate, fallback: "none")
                 section("Кольцо аватара") {
                     ForEach(Looks.rings) { option in
-                        chip(selected: (look.avatarRing ?? "none") == option.slug, locked: false) {
+                        chip(selected: (look.avatarRing ?? "none") == option.slug, locked: isLocked("avatar_ring", option.slug, current: me?.avatarRing, free: "none")) {
                             look.avatarRing = option.slug
                         } content: {
                             VStack(spacing: 4) {
@@ -342,9 +438,22 @@ struct AppearanceView: View {
                         }
                     }
                 }
+                section("Украшение аватара") {
+                    ForEach(Looks.decorations) { option in
+                        let locked = isLocked("profile_decoration", option.slug, current: me?.profileDecoration, free: "none")
+                        chip(selected: (look.profileDecoration ?? "none") == option.slug, locked: locked) {
+                            look.profileDecoration = option.slug
+                        } content: {
+                            VStack(spacing: 6) {
+                                RingedAvatar(url: me?.avatarUrl, name: me?.name ?? "G", size: 40, decoration: option.slug)
+                                Text(option.label).font(.gram(11)).foregroundStyle(Theme.muted)
+                            }.padding(.top, 6)
+                        }
+                    }
+                }
                 section("Рамка карточки") {
                     ForEach(Looks.frames) { option in
-                        chip(selected: (look.cardFrame ?? "none") == option.slug, locked: false) {
+                        chip(selected: (look.cardFrame ?? "none") == option.slug, locked: isLocked("card_frame", option.slug, current: me?.cardFrame, free: "none")) {
                             look.cardFrame = option.slug
                         } content: {
                             VStack(spacing: 4) {
@@ -356,7 +465,7 @@ struct AppearanceView: View {
                 }
                 section("Узор карточки") {
                     ForEach(Looks.patterns) { option in
-                        chip(selected: (look.cardPattern ?? "none") == option.slug, locked: false) {
+                        chip(selected: (look.cardPattern ?? "none") == option.slug, locked: isLocked("card_pattern", option.slug, current: me?.cardPattern, free: "none")) {
                             look.cardPattern = option.slug
                         } content: {
                             VStack(spacing: 4) {
@@ -367,20 +476,21 @@ struct AppearanceView: View {
                         }
                     }
                 }
-                textChips("Погода на странице", Looks.ambient, selection: $look.profileEffect, fallback: "none")
-                textChips("След за курсором (на сайте)", Looks.trails, selection: $look.profileTrail, fallback: "none")
-                textChips("Макет профиля", Looks.layouts, selection: $look.profileLayout, fallback: "classic")
-                textChips("Иконки", Looks.iconStyles, selection: $look.profileIcons, fallback: "color")
-                textChips("Подсветка", Looks.tints, selection: $look.profileTint, fallback: "none")
+                textChips("Погода на странице", Looks.ambient, field: "profile_effect", current: me?.profileEffect, selection: $look.profileEffect, fallback: "none")
+                textChips("След за курсором (на сайте)", Looks.trails, field: "profile_trail", current: me?.profileTrail, selection: $look.profileTrail, fallback: "none")
+                textChips("Макет профиля", Looks.layouts, field: "profile_layout", current: me?.profileLayout, selection: $look.profileLayout, fallback: "classic")
+                textChips("Иконки", Looks.iconStyles, field: "profile_icons", current: me?.profileIcons, selection: $look.profileIcons, fallback: "color")
+                textChips("Подсветка", Looks.tints, field: "profile_tint", current: me?.profileTint, selection: $look.profileTint, fallback: "none")
                 section("Цвет уровня") {
                     ForEach(Looks.levelColors, id: \.slug) { color in
+                        let locked = isLocked("level_color", color.slug, current: me?.levelColor, free: "violet")
                         Button { look.levelColor = color.slug } label: {
                             LevelShield(level: max(me?.ratingLevel ?? 1, 1), color: color.slug)
                                 .scaleEffect(1.3)
                                 .frame(width: 44, height: 44)
                                 .background(Circle().stroke(.white, lineWidth: (look.levelColor ?? "violet") == color.slug ? 2 : 0))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).disabled(locked).opacity(locked ? 0.45 : 1)
                     }
                 }
                 if let problem { Text(problem).foregroundStyle(Theme.unread).font(.footnote) }
@@ -403,7 +513,7 @@ struct AppearanceView: View {
     }
 
     private var preview: some View {
-        let theme = Looks.theme(look.profileColor)
+        let theme = customTheme ?? Looks.theme(look.profileColor)
         let accent = theme.isDefault ? Theme.accent : theme.accent
         return VStack(spacing: 0) {
             ZStack {
@@ -420,11 +530,11 @@ struct AppearanceView: View {
             }
             .frame(height: 110).clipped()
             VStack(spacing: 6) {
-                RingedAvatar(url: me?.avatarUrl, name: me?.name ?? "G", size: 76, ring: look.avatarRing, color: look.profileColor, online: true)
+                RingedAvatar(url: me?.avatarUrl, name: me?.name ?? "G", size: 76, ring: look.avatarRing, color: look.profileColor, online: true, decoration: look.profileDecoration, customAccent: accent)
                     .background(Circle().fill(Theme.canvas).padding(-3))
                     .padding(.top, -44)
                 HStack(spacing: 6) {
-                    StyledName(text: me?.name ?? "Имя", color: look.profileColor, font: look.nameFont, effect: look.nameEffect, size: 24, weight: .heavy)
+                    StyledName(text: me?.name ?? "Имя", color: look.profileColor, font: look.nameFont, effect: look.nameEffect, size: 24, weight: .heavy, overrideTheme: theme)
                     NameMarks(marks: look.nameMarks, size: 20)
                     if let level = me?.ratingLevel, level > 0 { LevelShield(level: level, color: look.levelColor) }
                 }
@@ -448,15 +558,18 @@ struct AppearanceView: View {
     /// The website's «Значки у имени»: up to seven, in the order they were picked.
     private var marksPicker: some View {
         let chosen = look.nameMarks ?? []
+        let limit = premium ? NameMarkCatalog.limit : 3
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("ЗНАЧКИ У ИМЕНИ").font(.gram(12, .semibold)).foregroundStyle(Theme.muted)
                 Spacer()
-                Text("\(chosen.count) / \(NameMarkCatalog.limit)").font(.gram(12, .semibold)).foregroundStyle(Theme.muted)
+                Text("\(chosen.count) / \(max(chosen.count, limit))").font(.gram(12, .semibold)).foregroundStyle(Theme.muted)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
                 ForEach(NameMarkCatalog.all, id: \.slug) { mark in
                     let on = chosen.contains(mark.slug)
+                    let mayKeep = Set(chosen + [mark.slug]).isSubset(of: Set(me?.nameMarks ?? []))
+                    let locked = !on && chosen.count >= limit && !mayKeep
                     Button {
                         var next = chosen
                         if on { next.removeAll { $0 == mark.slug } } else if next.count < NameMarkCatalog.limit { next.append(mark.slug) }
@@ -468,6 +581,13 @@ struct AppearanceView: View {
                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(on ? Theme.accent : .clear, lineWidth: 1.5))
                     }
                     .buttonStyle(.plain)
+                    .disabled(locked).opacity(locked ? 0.4 : 1)
+                    .overlay(alignment: .topTrailing) {
+                        if let i = chosen.firstIndex(of: mark.slug) {
+                            Text("\(i + 1)").font(.gram(9, .bold)).foregroundStyle(.white)
+                                .frame(width: 14, height: 14).background(Theme.accent, in: Circle()).offset(x: 2, y: -2)
+                        }
+                    }
                     .accessibilityLabel(mark.label)
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
@@ -501,17 +621,18 @@ struct AppearanceView: View {
         .disabled(locked)
     }
 
-    private func textChips(_ title: String, _ options: [LookOption], selection: Binding<String?>, fallback: String) -> some View {
+    private func textChips(_ title: String, _ options: [LookOption], field: String, current: String?, selection: Binding<String?>, fallback: String) -> some View {
         section(title) {
             ForEach(options) { option in
                 let selected = (selection.wrappedValue ?? fallback) == option.slug
+                let locked = isLocked(field, option.slug, current: current, free: fallback)
                 Button { selection.wrappedValue = option.slug } label: {
                     Text(option.label).font(.gram(14, .semibold))
                         .padding(.horizontal, 14).frame(height: 36)
                         .foregroundStyle(selected ? Color.black : Color.white)
                         .background(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.surface), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).disabled(locked).opacity(locked ? 0.45 : 1)
             }
         }
     }
@@ -526,7 +647,9 @@ struct AppearanceView: View {
         guard !loaded else { return }
         if let fresh = try? await API.shared.get("/api/users/me", as: User.self) { session.me = fresh }
         let me = session.me
+        if let theme = Looks.custom(me?.themeFrom, me?.themeTo) { custom = true; start = theme.from; end = theme.to }
         look = ProfileUpdate(
+            profileDecoration: me?.profileDecoration ?? "none",
             profileColor: me?.profileColor ?? "default", nameFont: me?.nameFont ?? "default", nameEffect: me?.nameEffect ?? "none",
             profileEffect: me?.profileEffect ?? "none", profileTrail: me?.profileTrail ?? "none", profileLayout: me?.profileLayout ?? "classic",
             profileIcons: me?.profileIcons ?? "color", profileTint: me?.profileTint ?? "none", levelColor: me?.levelColor ?? "violet",
@@ -543,6 +666,14 @@ struct AppearanceView: View {
         // Only what changed: an unchanged Premium look is not re-sent, so a lapsed subscription
         // does not make an unrelated change fail.
         var change = ProfileUpdate()
+        if custom && premium {
+            if hex(start) != me?.themeFrom?.lowercased() { change.themeFrom = OptionalText(value: hex(start)) }
+            if hex(end) != me?.themeTo?.lowercased() { change.themeTo = OptionalText(value: hex(end)) }
+        } else if !custom && (me?.themeFrom != nil || me?.themeTo != nil) {
+            change.themeFrom = OptionalText(value: nil)
+            change.themeTo = OptionalText(value: nil)
+        }
+        if look.profileDecoration != (me?.profileDecoration ?? "none") { change.profileDecoration = look.profileDecoration }
         if look.profileColor != (me?.profileColor ?? "default") { change.profileColor = look.profileColor }
         if look.nameFont != (me?.nameFont ?? "default") { change.nameFont = look.nameFont }
         if look.nameEffect != (me?.nameEffect ?? "none") { change.nameEffect = look.nameEffect }

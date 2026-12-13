@@ -79,11 +79,12 @@ struct NameLine: View {
     var weight: Font.Weight = .semibold
     var body: some View {
         HStack(spacing: 4) {
-            StyledName(text: user?.name ?? "", color: user?.profileColor, font: user?.nameFont, effect: user?.nameEffect, size: size, weight: weight)
+            if user?.isAdmin == true { AdminMark(size: size * 0.95) }
+            StyledName(text: user?.name ?? "", color: user?.profileColor, font: user?.nameFont, effect: user?.nameEffect, size: size, weight: weight, overrideTheme: Looks.profile(user))
             if user?.verified == true { VerifiedMark(size: size * 0.95) }
             NameMarks(marks: user?.nameMarks, size: size * 0.95)
             if user?.isPremium == true { PremiumMark(size: size * 0.95, color: user?.profileColor) }
-            if let gift = user?.nameGift { GiftArt(gift: gift, size: size * 1.15, bare: true) }
+            if let gift = user?.nameGift ?? user?.featuredGift { GiftArt(gift: gift, size: size * 1.15, bare: true) }
         }
     }
 }
@@ -249,11 +250,9 @@ struct GiftArt: View {
                     AsyncImage(url: url) { phase in
                         if let image = phase.image {
                             image.resizable().scaledToFit()
-                        } else if phase.error != nil, let fallback = API.shared.media(gift.imageUrl) {
-                            AsyncImage(url: fallback) { image in image.resizable().scaledToFit() } placeholder: { Color.clear }
-                        } else {
-                            Color.clear
-                        }
+                        } else if phase.error != nil, let fallback = API.shared.media(gift.imageUrl), fallback != url {
+                            AsyncImage(url: fallback) { image in image.resizable().scaledToFit() } placeholder: { placeholder }
+                        } else { placeholder }
                     }
                 } else {
                     Image(systemName: "gift.fill").resizable().scaledToFit().foregroundStyle(.white.opacity(0.85)).padding(size * 0.18)
@@ -266,6 +265,11 @@ struct GiftArt: View {
         .frame(maxWidth: fill ? .infinity : nil, maxHeight: fill ? .infinity : nil)
         .clipped()
         .accessibilityLabel(gift.name ?? "Подарок")
+    }
+
+    private var placeholder: some View {
+        Image(systemName: "gift.fill").resizable().scaledToFit().padding(size * 0.22)
+            .foregroundStyle(Color(css: gift.accent) ?? .pink)
     }
 
     private var sparkleCount: Int {

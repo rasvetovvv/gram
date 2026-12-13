@@ -24,11 +24,6 @@ struct FollowState: Decodable {
     var requested: Bool?
 }
 
-struct ShowcaseInput: Encodable {
-    var featuredGiftId: String?
-    var nameGiftId: String?
-}
-
 /// A profile as the website lays it out: the card (cover, avatar with its ring, the styled name,
 /// level, presence, counts, status) in its frame, the visitor's tiles and «Читать», the details,
 /// badges and links, then the tabs — Wall, Posts, Stories, Replies, Media, Gifts.
@@ -49,6 +44,10 @@ struct ProfileView: View {
     @State private var openedGift: GiftSummary?
     @State private var openedStory: ProfileStory?
     @State private var openedBadge: Badge?
+    @State private var panel: ProfilePanel?
+    @State private var membership: MembershipBadge?
+    @State private var giftFailure: String?
+    @State private var giftsLoaded = false
     @State private var writingOnWall = false
     @State private var player: AVPlayer?
     @State private var playing = false
@@ -59,7 +58,7 @@ struct ProfileView: View {
     @Namespace private var profileSelection
 
     private var isMe: Bool { user?.isMe == true || (user != nil && user?.id == session.me?.id) }
-    private var theme: ProfileTheme { Looks.theme(user?.profileColor) }
+    private var theme: ProfileTheme { Looks.profile(user) }
     private var accent: Color { theme.isDefault ? Theme.accent : theme.accent }
     private var tabs: [ProfileTab] { ProfileTab.allCases.filter { $0 != .wall || user?.wallEnabled != false } }
     private var tab: ProfileTab { picked ?? (user?.wallEnabled != false ? .wall : .posts) }
@@ -75,7 +74,7 @@ struct ProfileView: View {
         ScrollView {
             LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                 if let user {
-                    card(user)
+                    card(user).padding(.horizontal, 10).padding(.top, 6)
                     details(user)
                     if contentOpen {
                         Section { tabContent } header: { tabStrip }
@@ -111,12 +110,15 @@ struct ProfileView: View {
             ProfileQRView(user: user).presentationDetents([.medium, .large]).preferredColorScheme(.dark)
         }
         .sheet(item: $openedGift) { gift in
-            GiftSheet(gift: gift, owner: isMe) { Task { await load() } }
+            GiftSheet(gift: gifts.first { $0.id == gift.id } ?? gift, owner: isMe) { Task { await load() } }
                 .environmentObject(session)
-                .presentationDetents([.medium]).preferredColorScheme(.dark)
+                .presentationDetents([.large]).preferredColorScheme(.dark)
+        }
+        .sheet(item: $panel) { item in
+            if let user { panelView(item, user).preferredColorScheme(.dark) }
         }
         .sheet(item: $openedBadge) { badge in
-            BadgeSheet(badge: badge).presentationDetents([.medium]).preferredColorScheme(.dark)
+            BadgeSheet(badge: badge).presentationDetents([.medium, .large]).preferredColorScheme(.dark)
         }
         .fullScreenCover(item: $openedStory) { story in
             StoryViewer(story: story, mine: isMe) { removed in stories.removeAll { $0.id == removed.id } }
@@ -154,31 +156,61 @@ struct ProfileView: View {
         .ignoresSafeArea()
     }
 
+    private func accept(_ updated: User) {
+        guard isMe, updated.id == user?.id else { return }
+        user = updated
+        session.me = updated
+    }
+
+    @ViewBuilder private func panelView(_ item: ProfilePanel, _ account: User) -> some View {
+        switch item {
+        case .badges: BadgePicker(changed: accept)
+        case .visitors: ProfileVisitors()
+        case .note:
+            PublicNoteEditor(text: account.note ?? "") { value in
+                var next = account
+                next.note = value
+                accept(next)
+            }
+        case .stickers:
+            StickerEditor(owner: account, changed: accept) { card(account, decorating: true) }
+        case .balance:
+            StickerEditor(owner: account, balance: true, changed: accept) { balanceTile(account) }
+        default: ProfileFacts(user: account, panel: item)
+        }
+    }
+
     // MARK: Card
 
-    private func card(_ user: User) -> some View {
+    private func card(_ user: User, decorating: Bool = false) -> some View {
         VStack(alignment: centered ? .center : .leading, spacing: 0) {
-            cover(user)
+            cover(user).frame(height: centered ? 135 : 156)
             VStack(alignment: centered ? .center : .leading, spacing: 6) {
                 HStack(alignment: .bottom) {
                     if centered { Spacer(minLength: 0) }
-                    RingedAvatar(url: user.avatarUrl, name: user.name, size: 104, ring: user.avatarRing, color: user.profileColor, online: user.isOnline == true)
+                    RingedAvatar(url: user.avatarUrl, name: user.name, size: 104, ring: user.avatarRing, color: user.profileColor, online: user.isOnline == true, decoration: user.profileDecoration, customAccent: accent)
                         .background(Circle().fill(Theme.canvas).padding(-3))
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
-                .padding(.top, -56)
+                .padding(.top, -70)
                 .padding(.bottom, user.avatarRing == "laurel" ? 12 : 4)
                 nameRow(user)
                 if let role = user.roleTitle, !role.isEmpty {
                     Text(role).font(.gram(14, .semibold)).foregroundStyle(Theme.muted)
                 }
                 HStack(spacing: 8) {
-                    if let level = user.ratingLevel, level > 0 { LevelShield(level: level, color: user.levelColor) }
+                    if let level = user.ratingLevel, level > 0 {
+                        Button { panel = .progress } label: { LevelShield(level: level, color: user.levelColor) }
+                            .buttonStyle(.plain)
+                    }
                     Text(presence(user)).font(.gram(14, user.isOnline == true ? .medium : .regular))
                         .foregroundStyle(user.isOnline == true ? (theme.isDefault ? Theme.online : accent) : Theme.muted)
                     if let streak = user.streakDays, streak > 0 {
-                        Label("\(streak)", systemImage: "flame.fill").font(.gram(13, .bold))
-                            .foregroundStyle(Color(hex: 0xff9430))
+                        Button { panel = .progress } label: {
+                            Label("\(streak)", systemImage: "flame.fill").font(.gram(13, .bold))
+                                .foregroundStyle(Color(hex: 0xffad48)).padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(.orange.opacity(0.13), in: Capsule())
+                        }.buttonStyle(.plain)
                     }
                 }
                 HStack(spacing: 6) {
@@ -196,51 +228,73 @@ struct ProfileView: View {
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(Theme.tile, in: Capsule())
                 }
+                if isMe && user.canEditNote != false {
+                    Button { panel = .note } label: {
+                        Label(user.note ?? "Заметка…", systemImage: "square.and.pencil")
+                            .font(.subheadline).multilineTextAlignment(.leading).padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Theme.tile, in: RoundedRectangle(cornerRadius: 16))
+                    }.buttonStyle(.plain).accessibilityIdentifier("profile.note")
+                } else if let note = user.note, !note.isEmpty {
+                    Text(note).font(.subheadline).padding(10).background(Theme.tile, in: RoundedRectangle(cornerRadius: 16))
+                }
                 if isMe { ownerButtons.padding(.top, 8) }
             }
             .padding(.horizontal, 16).padding(.bottom, 16)
         }
-        .background(user.profileTint == "card" ? AnyShapeStyle(accent.opacity(0.12)) : AnyShapeStyle(Theme.surface))
+        .background {
+            ZStack {
+                Theme.surface
+                if user.profileTint == "card" || centered {
+                    LinearGradient(colors: [accent.opacity(0.94), accent.opacity(0.22), Theme.canvas],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                if centered { CardPattern(slug: user.cardPattern) }
+                if !decorating, let stickers = user.stickers, !stickers.isEmpty {
+                    StickerLayer(stickers: stickers) { openedGift = $0 }
+                }
+            }
+        }
+        .overlay {
+            AmbientEffect(kind: user.profileEffect).opacity(0.8).allowsHitTesting(false)
+        }
         .modifier(CardFrame(slug: user.cardFrame))
-        .padding(.horizontal, 10).padding(.top, 6)
     }
 
     private func cover(_ user: User) -> some View {
-        ZStack {
-            if let link = API.shared.media(user.coverUrl) {
-                AsyncImage(url: link) { phase in
-                    if let image = phase.image { image.resizable().scaledToFill() } else { defaultCover }
-                }
-            } else {
-                defaultCover
-            }
-            CardPattern(slug: user.cardPattern)
-            AmbientEffect(kind: user.profileEffect)
-                .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
-                .allowsHitTesting(false)
-            if user.profileTint == "strip" {
-                LinearGradient(colors: [accent.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
-            }
-            let header = Array((user.coverGifts ?? []).prefix(4))
-            if !header.isEmpty {
-                // Keep the frame's crest clear and leave the bottom edge for the avatar.
-                HStack(spacing: 6) {
-                    ForEach(header) { gift in
-                        Button { openedGift = gift } label: {
-                            GiftArt(gift: gift, size: 49, bare: true)
-                                .shadow(color: .black.opacity(0.25), radius: 5, y: 4)
-                                .contentShape(Rectangle())
+        let header = Array((user.coverGifts ?? []).prefix(4))
+        return Color.clear
+            .background {
+                Group {
+                    if let link = API.shared.media(user.coverUrl) {
+                        AsyncImage(url: link) { phase in
+                            if let image = phase.image { image.resizable().scaledToFill() } else { defaultCover }
                         }
-                        .buttonStyle(.plain)
+                    } else if !centered { defaultCover }
+                }
+                .mask(LinearGradient(colors: [.white, .white, centered ? .clear : .white], startPoint: .top, endPoint: .bottom))
+            }
+            .overlay {
+                if !centered { CardPattern(slug: user.cardPattern) }
+                if user.profileTint == "strip" {
+                    LinearGradient(colors: [accent.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .overlay {
+                GeometryReader { proxy in
+                    ForEach(Array(header.enumerated()), id: \.element.id) { index, gift in
+                        let width = proxy.size.width
+                        let inset = width * 0.18
+                        let x = centered ? (index % 2 == 0 ? inset : width - inset) : width * (0.55 + CGFloat(index % 2) * 0.25)
+                        let y: CGFloat = index < 2 ? 40 : 102
+                        Button { openedGift = gift } label: {
+                            GiftArt(gift: gift, size: min(57, width * 0.17), bare: true)
+                                .shadow(color: .black.opacity(0.3), radius: 5, y: 4)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).position(x: x, y: y)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                .padding(.top, 32).padding(.horizontal, 18)
             }
-        }
-        .frame(height: 172)
-        .frame(maxWidth: .infinity)
-        .clipped()
+            .clipped()
     }
 
     private var defaultCover: some View {
@@ -253,15 +307,27 @@ struct ProfileView: View {
 
     private func nameRow(_ user: User) -> some View {
         let plate = user.namePlate ?? "none"
-        let name = StyledName(text: user.name, color: user.profileColor, font: user.nameFont, effect: user.nameEffect, size: 26, weight: .heavy)
+        let name = StyledName(text: user.name, color: user.profileColor, font: user.nameFont, effect: user.nameEffect, size: 26, weight: .heavy, overrideTheme: theme)
             .shadow(color: plate == "engraved" ? .white.opacity(0.25) : .clear, radius: 0, y: 1)
         let marks = HStack(spacing: 5) {
-            if user.isAdmin == true { AdminMark(size: 20) }
-            if user.verified { VerifiedMark(size: 20) }
-            NameMarks(marks: user.nameMarks, size: 20)
-            if user.isPremium == true { PremiumMark(size: 20, color: user.profileColor) }
-            if let gift = user.nameGift ?? user.featuredGift {
-                Button { openedGift = gift } label: { GiftArt(gift: gift, size: 26, bare: true) }.buttonStyle(.plain)
+            if user.wearsCrown {
+                Button { panel = .progress } label: { Image(systemName: "crown.fill").foregroundStyle(.yellow) }.buttonStyle(.plain)
+            }
+            if user.isAdmin == true || user.verified || !(user.nameMarks ?? []).isEmpty {
+                Button { panel = .marks } label: {
+                    HStack(spacing: 4) {
+                        if user.isAdmin == true { AdminMark(size: 19) }
+                        if user.verified { VerifiedMark(size: 19) }
+                        NameMarks(marks: user.nameMarks, size: 19)
+                    }
+                }.buttonStyle(.plain).accessibilityIdentifier("profile.marks")
+            }
+            if user.isPremium == true {
+                NavigationLink { PremiumView() } label: { PremiumMark(size: 20, color: user.profileColor) }.buttonStyle(.plain)
+            }
+            if let gift = user.identityGift(in: gifts) {
+                Button { openedGift = gift } label: { GiftArt(gift: gift, size: 28, bare: true) }
+                    .buttonStyle(.plain).accessibilityIdentifier("profile.nameGift")
             }
         }
         return ViewThatFits(in: .horizontal) {
@@ -341,37 +407,60 @@ struct ProfileView: View {
                 }
                 .buttonStyle(.plain)
             }
-            if isMe && (user.starsBalance != nil || user.profileViews != nil) {
-                HStack(spacing: 12) {
-                    if let balance = user.starsBalance {
-                        NavigationLink { StarsView() } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "star.fill").foregroundStyle(Color(hex: 0xffc342))
-                                Text(balance.formatted(.number.locale(Locale(identifier: "ru_RU"))))
-                                Image(systemName: "chevron.right").font(.gram(11, .bold)).foregroundStyle(Theme.muted)
-                            }
-                            .padding(.horizontal, 14).frame(height: 38).background(Theme.surface, in: Capsule())
-                        }
-                        .buttonStyle(.plain).accessibilityLabel("Баланс звёзд: \(balance)")
-                    }
-                    Spacer(minLength: 0)
+            if user.isBanned == true || user.heavilyReported == true {
+                Label(user.isBanned == true ? (user.banReason ?? "Аккаунт заблокирован") : "На этот аккаунт поступило много жалоб",
+                      systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.subheadline)
+            }
+            if isMe {
+                HStack(spacing: 8) {
                     if let views = user.profileViews {
-                        Label("Просмотры · \(views)", systemImage: "eye")
-                            .foregroundStyle(Theme.muted)
-                            .accessibilityLabel("Просмотры профиля: \(views)")
+                        Button { panel = .visitors } label: { Label("\(views)", systemImage: "eye") }
+                            .accessibilityLabel("Посетители профиля: \(views)").accessibilityIdentifier("profile.visitors")
                     }
+                    Button { panel = .stickers } label: { Label("Наклейки", systemImage: "square.on.square") }
+                        .accessibilityIdentifier("profile.stickers")
+                    Button { panel = .badges } label: { Label("Значки", systemImage: "rosette") }
+                        .accessibilityIdentifier("profile.badges")
+                }.font(.gram(13, .semibold)).lineLimit(1).minimumScaleFactor(0.78)
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.white).frame(maxWidth: .infinity)
+                if user.starsBalance != nil {
+                    balanceTile(user)
+                        .overlay {
+                            if let stickers = user.balanceStickers, !stickers.isEmpty {
+                                StickerLayer(stickers: stickers, fraction: 0.22) { openedGift = $0 }
+                            }
+                        }
+                        .overlay(alignment: .trailing) {
+                            Button { panel = .balance } label: {
+                                Image(systemName: "square.on.square").frame(width: 44, height: 44).background(.thinMaterial, in: Circle())
+                            }.accessibilityLabel("Наклейки баланса").padding(.trailing, 10)
+                        }
                 }
-                .font(.gram(14, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.unread) }
             meta(user)
-            if let badges = user.badges, !badges.isEmpty {
+            if let tags = user.extraTags, !tags.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(tags, id: \.self) { tag in
+                            Link("#" + tag, destination: API.shared.url("/tags/" + tag))
+                                .font(.subheadline.bold()).padding(.horizontal, 11).padding(.vertical, 7)
+                                .foregroundStyle(.white).background(accent.opacity(0.17), in: Capsule())
+                        }
+                    }
+                }.scrollIndicators(.hidden)
+            }
+            let badges = user.displayedBadges
+            if !badges.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("ЗНАЧКИ").font(.gram(12, .semibold)).foregroundStyle(Theme.muted)
+                    HStack {
+                        Text("ЗНАЧКИ").font(.gram(12, .semibold)).foregroundStyle(Theme.muted)
+                        if isMe { Button("Изменить") { panel = .badges }.font(.footnote.weight(.medium)) }
+                    }
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(badges) { badge in
-                                Button { openedBadge = badge } label: { BadgeIcon(badge: badge, size: 34) }.buttonStyle(.plain)
+                                Button { openedBadge = badge } label: { BadgeIcon(badge: badge, size: 39) }.buttonStyle(.plain).accessibilityIdentifier("profile.badge." + badge.slug)
                             }
                         }
                     }
@@ -381,16 +470,37 @@ struct ProfileView: View {
             if let links = user.profileLinks, !links.isEmpty {
                 FlowLinks(links: links, accent: accent)
             }
+            if let membership { MembershipRow(badge: membership) }
             if user.profileSongUrl != nil { song(user) }
             if contentOpen && !user.displayedCommunities.isEmpty {
                 FeaturedCommunities(slugs: user.displayedCommunities)
             }
             if user.verified {
-                Label("Команда GRAM подтвердила, что это официальный профиль.", systemImage: "checkmark.shield.fill")
-                    .font(.gram(13)).foregroundStyle(.white.opacity(0.85))
+                Button { panel = .verification } label: {
+                    Label {
+                        Text("Команда GRAM подтвердила, что это официальный профиль.").multilineTextAlignment(.leading)
+                    } icon: { Image(systemName: "checkmark.shield").foregroundStyle(Theme.accent) }
+                }.buttonStyle(.plain).font(.gram(13)).foregroundStyle(.white.opacity(0.9))
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
+    }
+
+    private func balanceTile(_ user: User) -> some View {
+        NavigationLink { StarsView() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "star.fill").foregroundStyle(Color(hex: 0xffc342)).font(.title2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Баланс Stars").foregroundStyle(Theme.muted).font(.caption)
+                    Text((user.starsBalance ?? 0).formatted(.number.locale(Locale(identifier: "ru_RU"))))
+                        .font(.gram(18, .bold)).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Theme.muted)
+                Spacer(minLength: 44)
+            }.padding(.horizontal, 16).frame(height: 76)
+                .background(LinearGradient(colors: [accent.opacity(0.23), Theme.surface], startPoint: .leading, endPoint: .trailing),
+                            in: RoundedRectangle(cornerRadius: 20))
+        }.buttonStyle(.plain)
     }
 
     private func tile(_ title: String, _ icon: String, run: @escaping () async -> Void) -> some View {
@@ -431,7 +541,17 @@ struct ProfileView: View {
     private func metaRows(_ user: User) -> [MetaRow] {
         var rows: [MetaRow] = []
         if let bio = user.bio, !bio.isEmpty { rows.append(MetaRow(icon: "text.alignleft", value: bio, label: "О себе")) }
-        rows.append(MetaRow(icon: "at", value: "@\(user.username)", label: "Имя пользователя"))
+        if let number = user.anonymousNumber, !number.isEmpty {
+            rows.append(MetaRow(icon: "phone.fill", value: number, label: "Анонимный номер"))
+        }
+        let handles = ([user.username] + (user.relatedUsernames ?? []).filter { $0 != user.username }).map { "@" + $0 }
+        rows.append(MetaRow(icon: "at", value: handles.joined(separator: "  "), label: "Имя пользователя"))
+        if let name = user.organization, !name.isEmpty {
+            rows.append(MetaRow(icon: "building.2.fill", value: name, label: "Организация"))
+        }
+        if let wallet = user.tonWallet, !wallet.isEmpty {
+            rows.append(MetaRow(icon: "wallet.pass.fill", value: wallet, label: "Кошелёк TON"))
+        }
         if let place = user.location, !place.isEmpty { rows.append(MetaRow(icon: "mappin.and.ellipse", value: place, label: "Местоположение")) }
         if let birthday = user.birthday, !birthday.isEmpty { rows.append(MetaRow(icon: "gift", value: DateText.day(birthday), label: "День рождения")) }
         if let site = user.websiteUrl, !site.isEmpty { rows.append(MetaRow(icon: "globe", value: site, label: "Сайт", url: URL(string: site.hasPrefix("http") ? site : "https://\(site)"))) }
@@ -443,9 +563,10 @@ struct ProfileView: View {
 
     private func metaRow(_ row: MetaRow) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: row.icon).font(.gram(16)).foregroundStyle(accent).frame(width: 22)
+            ProfileTileIcon(symbol: row.icon, style: user?.profileIcons ?? "color", accent: accent)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.value).font(.gram(15)).foregroundStyle(row.url == nil ? .white : accent).multilineTextAlignment(.leading)
+                    .textSelection(.enabled)
                 Text(row.label).font(.gram(12)).foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 0)
@@ -580,10 +701,21 @@ struct ProfileView: View {
                 .padding(4)
             }
         case .gifts:
-            if gifts.isEmpty { empty(isMe ? "Здесь будут подарки, которые вам подарят." : "Подарков пока нет.") } else {
+            if let giftFailure {
+                Text(giftFailure).foregroundStyle(Theme.unread)
+                Button("Повторить") { Task { await load() } }
+            } else if !giftsLoaded { ProgressView().padding() }
+            else if gifts.isEmpty { empty(isMe ? "Здесь будут подарки, которые вам подарят." : "Подарков пока нет.") } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                     ForEach(gifts) { gift in
-                        Button { openedGift = gift } label: { GiftTile(gift: gift) }.buttonStyle(.plain)
+                        Button { openedGift = gift } label: {
+                            GiftTile(gift: gift).overlay(alignment: .topLeading) {
+                                if gift.hiddenInProfile == true || gift.isPinned == true {
+                                    Image(systemName: gift.hiddenInProfile == true ? "eye.slash.fill" : "pin.fill")
+                                        .font(.caption).padding(6).background(.black.opacity(0.52), in: Circle()).padding(6)
+                                }
+                            }
+                        }.buttonStyle(.plain)
                     }
                 }
                 .padding(12)
@@ -637,17 +769,26 @@ struct ProfileView: View {
         if !isMe {
             authorMuted = try? await API.shared.get("/api/users/\(username)/notification-mute", as: AuthorMute.self).muted
         }
-        guard contentOpen else { return }
+        guard contentOpen else {
+            gifts = []; membership = nil; posts = []; stories = []; replies = []; wall = []
+            return
+        }
+        async let org = try? API.shared.get("/api/users/\(username)/organization", as: MembershipBadge?.self)
         async let feed = try? API.shared.get("/api/feed?author=\(username)&limit=100", as: [Post].self)
         async let wallPosts = try? API.shared.get("/api/feed?wall=\(username)&limit=100", as: [Post].self)
         async let storyList = try? API.shared.get("/api/users/\(username)/stories", as: [ProfileStory].self)
         async let replyList = try? API.shared.get("/api/users/\(username)/replies", as: [ProfileReply].self)
-        async let giftList = try? API.shared.get("/api/gifts?owner=\(username)", as: [GiftSummary].self)
+        async let giftList = API.shared.get("/api/gifts?owner=\(username)", as: [GiftSummary].self)
         posts = await feed ?? posts
         wall = await wallPosts ?? wall
         stories = await storyList ?? stories
         replies = await replyList ?? replies
-        gifts = await giftList ?? gifts
+        membership = await org
+        do {
+            gifts = try await giftList
+            giftFailure = nil
+            giftsLoaded = true
+        } catch { if !Task.isCancelled { giftFailure = error.localizedDescription } }
     }
 
     private func openChat() async {
@@ -783,8 +924,14 @@ struct GiftSheet: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
     @State private var problem: String?
+    @State private var saving = false
+    @State private var confirmingHide = false
+    private let slots = ["featured", "cover2", "cover3", "cover4", "name"]
+    private struct Slot: Encodable { let slot: String }
+    private struct Visibility: Encodable { let hidden: Bool }
 
     var body: some View {
+        ScrollView {
         VStack(spacing: 12) {
             GiftTile(gift: gift).frame(width: 150)
             Text(gift.name ?? "Подарок").font(.gram(22, .bold))
@@ -800,8 +947,30 @@ struct GiftSheet: View {
             if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.unread) }
             HStack(spacing: 8) {
                 if owner {
-                    action("В шапку", "sparkles") { await showcase(ShowcaseInput(featuredGiftId: gift.id)) }
-                    action("У имени", "textformat") { await showcase(ShowcaseInput(nameGiftId: gift.id)) }
+                    if gift.hiddenInProfile != true {
+                        Menu {
+                            ForEach(Array(slots.enumerated()), id: \.element) { index, slot in
+                                let locked = index > 0 && session.me?.isPremium != true
+                                let selected = gift.showcasedAs == slot
+                                Button { Task { await update(slot) } } label: {
+                                    Label(index == 4 ? "У имени" : "На обложке · \(index + 1)",
+                                          systemImage: selected ? "checkmark" : locked ? "lock" : "sparkles")
+                                }.disabled(selected || locked)
+                            }
+                            if let slot = gift.showcasedAs, slots.contains(slot) {
+                                Button("Убрать с витрины", role: .destructive) { Task { await update("clear") } }
+                            }
+                        } label: { label("Витрина", "sparkles") }
+                            .accessibilityIdentifier("gift.slots")
+                    }
+                    Menu {
+                        if gift.hiddenInProfile == true {
+                            Button("Показать в профиле") { Task { await update("show") } }
+                        } else {
+                            Button(gift.isPinned == true ? "Открепить" : "Закрепить") { Task { await update("pin") } }
+                            Button("Скрыть из профиля", role: .destructive) { confirmingHide = true }
+                        }
+                    } label: { label("Коллекция", "ellipsis.circle") }
                 }
                 ShareLink(item: API.shared.url("/gift/\(gift.id)")) {
                     label("Поделиться", "square.and.arrow.up")
@@ -811,12 +980,11 @@ struct GiftSheet: View {
             .padding(.horizontal, 16)
         }
         .padding(.vertical, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.canvas)
-    }
-
-    private func action(_ title: String, _ icon: String, run: @escaping () async -> Void) -> some View {
-        Button { Task { await run() } } label: { label(title, icon) }.buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        }.background(Theme.canvas).disabled(saving).interactiveDismissDisabled(saving)
+        .confirmationDialog("Скрыть подарок?", isPresented: $confirmingHide, titleVisibility: .visible) {
+            Button("Скрыть", role: .destructive) { Task { await update("hide") } }
+        } message: { Text("Подарок исчезнет из публичной коллекции и с витрины. Закрепление будет снято.") }
     }
 
     private func label(_ title: String, _ icon: String) -> some View {
@@ -828,57 +996,28 @@ struct GiftSheet: View {
         .glass(RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
     }
 
-    private func showcase(_ input: ShowcaseInput) async {
+    private func update(_ action: String) async {
+        guard owner && !saving else { return }
+        saving = true
+        defer { saving = false }
+        let base = "/api/gifts/" + gift.id
         do {
-            session.me = try await API.shared.patch("/api/users/me/showcase", input, as: User.self)
+            switch action {
+            case "clear":
+                guard let slot = gift.showcasedAs, slots.contains(slot) else { return }
+                session.me = try await API.shared.delete("/api/users/me/showcase/" + slot, as: User.self)
+            case "pin":
+                if gift.isPinned == true { try await API.shared.delete(base + "/pin") }
+                else { _ = try await API.shared.post(base + "/pin", as: GiftSummary.self) }
+            case "hide", "show":
+                _ = try await API.shared.patch(base + "/visibility", Visibility(hidden: action == "hide"), as: GiftSummary.self)
+            default:
+                guard slots.contains(action) else { return }
+                session.me = try await API.shared.put(base + "/showcase", Slot(slot: action), as: User.self)
+            }
             changed()
             dismiss()
         } catch { problem = error.localizedDescription }
-    }
-}
-
-struct BadgeIcon: View {
-    let badge: Badge
-    var size: CGFloat = 32
-    var body: some View {
-        Group {
-            if let link = API.shared.media(badge.imageUrl) {
-                AsyncImage(url: link) { phase in
-                    if let image = phase.image { image.resizable().scaledToFit() } else { Theme.tile }
-                }
-            } else {
-                Image(systemName: "rosette").font(.gram(size * 0.6)).foregroundStyle(rarityColor)
-            }
-        }
-        .frame(width: size, height: size)
-        .padding(4)
-        .background(rarityColor.opacity(0.16), in: Circle())
-        .accessibilityLabel(badge.title)
-    }
-
-    private var rarityColor: Color {
-        switch badge.rarity ?? "" {
-        case "rare": Color(hex: 0x4aa8ff)
-        case "epic": Color(hex: 0xa984ff)
-        case "legendary": Color(hex: 0xffd24b)
-        default: Color.white.opacity(0.7)
-        }
-    }
-}
-
-struct BadgeSheet: View {
-    let badge: Badge
-    var body: some View {
-        VStack(spacing: 12) {
-            BadgeIcon(badge: badge, size: 72)
-            Text(badge.title).font(.gram(22, .bold))
-            if let text = badge.description, !text.isEmpty {
-                Text(text).font(.gram(15)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.horizontal, 24)
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.canvas)
     }
 }
 

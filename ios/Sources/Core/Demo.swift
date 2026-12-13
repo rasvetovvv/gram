@@ -86,6 +86,7 @@ enum Demo {
     static func response(_ path: String, method: String) -> Data? {
         let route = path.components(separatedBy: "?")[0]
         if method != "GET" {
+            if route == "/api/users/me/badges" || route.contains("/stickers/") { return Data(me.utf8) }
             if route == "/api/chats/channels" { return Data(channel.utf8) }
             if route == "/api/communities" { return Data(club.utf8) }
             if route.hasSuffix("/messages") { return Data(#"{"id":"m-new","content":"…","created_at":"2026-12-09T10:00:00Z","is_mine":true}"#.utf8) }
@@ -95,10 +96,22 @@ enum Demo {
         switch route {
         case "/api/auth/me", "/api/users/me", "/api/users/gram":
             body = screen == "centered" ? me
-                .replacingOccurrences(of: #""profile_color":"violet""#, with: #""profile_color":"red","profile_layout":"centered","profile_tint":"card""#)
+                .replacingOccurrences(of: #""profile_color":"violet""#, with: #""profile_color":"red","profile_layout":"centered","profile_tint":"card","profile_decoration":"cat_ears""#)
                 .replacingOccurrences(of: #""card_frame":"gold""#, with: #""card_frame":"neon""#)
-                .replacingOccurrences(of: #""display_name":"Вадим""#, with: #""display_name":"Длинное имя профиля""#)
+                .replacingOccurrences(of: #""display_name":"Вадим""#, with: #""display_name":"Летний вечер""#)
                 .replacingOccurrences(of: #""avatar_ring":"laurel""#, with: #""avatar_ring":"double""#) : me
+        case "/api/users/me/badges":
+            body = """
+            {"limit":7,"slots":["official","og","maker","pass-winter","chatter","author"],"badges":[
+            \(sampleBadges.map { "{\"earned\":true,\"badge\":" + $0 + "}" }.joined(separator: ",")),
+            {"earned":false,"progress":6,"target":10,"badge":{"id":"b8","slug":"writer","title":"Писатель","qualification":"Опубликовать десять записей","rarity":"rare"}}]}
+            """
+        case "/api/users/gram/organization":
+            body = ##"{"id":"studio","name":"GRAM Studio","glyph_type":"TEXT","glyph":"G","glyph_color":"WHITE","color_from":"#5588ff","color_to":"#6633ee"}"##
+        case "/api/users/me/profile-views":
+            body = """
+            [{"user":\(lena),"viewed_at":"2026-12-13T10:00:00Z","visits":4},{"user":null,"viewed_at":"2026-12-12T10:00:00Z","visits":2}]
+            """
         case "/api/users/lena": body = lena
         case "/api/chats": body = chats
         case "/api/chats/channels/handles/gram_studio":
@@ -253,6 +266,14 @@ enum Demo {
     static let ring = ##"{"id":"g5","slug":"signet-ring-12","design_slug":"signet-ring","name":"Signet Ring","serial_number":12,"rarity":"legendary","accent":"#d08656","backdrop_edge":"#9d6531","pattern":"strawberry","symbol":"Strawberry","pattern_color":"#602901","model":"Skibidi","model_name":"Skibidi","upgraded":true}"##
     static let rose = ##"{"id":"g6","slug":"eternal-rose","design_slug":"eternal-rose","name":"Eternal Rose","serial_number":1,"rarity":"rare","accent":"#1c1c26","backdrop_edge":"#08080a","upgraded":false,"message":"С днём рождения!"}"##
 
+    static let sampleBadges: [String] = [
+        ("official", "Официальный", "legendary"), ("og", "Первопроходец", "rare"),
+        ("maker", "Создатель", "epic"), ("pass-winter", "Снежинка", "rare"),
+        ("chatter", "Собеседник", "common"), ("author", "Автор", "common"), ("gifter", "Даритель", "rare")
+    ].map { slug, title, rarity in
+        #"{"id":"\#(slug)","slug":"\#(slug)","title":"\#(title)","rarity":"\#(rarity)","description":"Достижение профиля GRAM","issuer":"GRAM","points":25}"#
+    }
+
     static let me = """
     {"id":"u-me","username":"gram","display_name":"Вадим","is_verified":true,"verified":true,"is_premium":true,"is_online":true,"is_me":true,
      "profile_color":"violet","name_font":"unbounded","name_effect":"shimmer","avatar_ring":"laurel","card_frame":"gold","card_pattern":"aurora",
@@ -260,7 +281,11 @@ enum Demo {
      "followers_count":1280,"following_count":312,"posts_count":48,"bio":"Делаю GRAM. Подарки, звёзды и красивые профили.","location":"Москва",
      "featured_community_slugs":["gram_club"],"website_url":"https://imlarp.xyz","telegram_url":"https://t.me/gram","joined_at":"2025-03-14T10:00:00Z","registration_number":7,
      "status_emoji":"🚀","status_text":"запускаем iOS","stars_balance":4200,"profile_views":356,"wall_enabled":true,"wall_count":3,"can_post_on_wall":true,
-     "name_gift":\(pepe),"cover_gifts":[\(cap),\(ring),\(potion)],"badges":[],
+     "name_gift":\(pepe),"cover_gifts":[\(cap),\(ring),\(potion)],"badges":[\(sampleBadges.prefix(6).joined(separator: ","))],
+     "extra_tags":["gram","дизайн"],"organization":"Design","note":"На связи","is_admin":true,"can_edit_note":true,
+     "rating_progress":0.65,"rating_points":6740,"rating_next_level_at":7000,"streak_best":41,"streak_today":true,
+     "stickers":[{"gift":\(bunny),"x":0.14,"y":0.10,"rotation":-12,"scale":1.1},{"gift":\(rose),"x":0.90,"y":0.65,"rotation":12,"scale":0.9}],
+     "balance_stickers":[{"gift":\(bunny),"x":0.66,"y":0.5,"rotation":-8,"scale":0.7}],
      "profile_links":[{"url":"https://github.com/gram","title":"GitHub"},{"url":"https://imlarp.xyz/u/gram","title":"GRAM"}]}
     """
     static let lena = ##"{"id":"u-lena","username":"lena","display_name":"Лена","is_verified":false,"is_online":true,"profile_color":"pink","name_effect":"glow","avatar_ring":"rainbow","card_frame":"frost","name_marks":["heart","camera"],"followers_count":540,"following_count":210,"posts_count":31,"bio":"Фото, кофе и котики","is_following":true,"cover_gifts":[\##(bunny)]}"##

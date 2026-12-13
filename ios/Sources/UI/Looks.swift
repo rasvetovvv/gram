@@ -39,6 +39,21 @@ enum Looks {
         return themes.first { $0.slug == key } ?? themes[0]
     }
 
+    static func profile(_ user: User?) -> ProfileTheme {
+        custom(user?.themeFrom, user?.themeTo) ?? theme(user?.profileColor)
+    }
+
+    static func custom(_ start: String?, _ end: String?) -> ProfileTheme? {
+        guard let from = Color(css: start), let to = Color(css: end) else { return nil }
+        return ProfileTheme(slug: "custom", label: "Свой градиент", from: from, to: to, accent: to)
+    }
+
+    static let decorations = [
+        LookOption(slug: "none", label: "Нет"), LookOption(slug: "sakura_wreath", label: "Сакура"),
+        LookOption(slug: "flame", label: "Пламя"), LookOption(slug: "storm", label: "Гроза"),
+        LookOption(slug: "crown", label: "Корона"), LookOption(slug: "orbit", label: "Орбита"),
+        LookOption(slug: "hearts", label: "Сердца"), LookOption(slug: "cat_ears", label: "Ушки")
+    ]
     static let fonts = [
         LookOption(slug: "default", label: "Rubik"), LookOption(slug: "literata", label: "Literata"),
         LookOption(slug: "comfortaa", label: "Comfortaa"), LookOption(slug: "pixel", label: "Pixel"),
@@ -55,7 +70,12 @@ enum Looks {
         LookOption(slug: "none", label: "Классика"), LookOption(slug: "spin", label: "Орбита"),
         LookOption(slug: "rainbow", label: "Радуга"), LookOption(slug: "gold", label: "Золото"),
         LookOption(slug: "neon", label: "Неон"), LookOption(slug: "double", label: "Двойное"),
-        LookOption(slug: "dashed", label: "Пунктир"), LookOption(slug: "laurel", label: "Лавры")
+        LookOption(slug: "dashed", label: "Пунктир"), LookOption(slug: "laurel", label: "Лавры"),
+        LookOption(slug: "bezel", label: "Ободок"), LookOption(slug: "segments", label: "Сегменты"),
+        LookOption(slug: "comet", label: "Комета"), LookOption(slug: "viewfinder", label: "Видоискатель"),
+        LookOption(slug: "dotted", label: "Точки"), LookOption(slug: "aurora", label: "Сияние"),
+        LookOption(slug: "nitro", label: "Нитро"), LookOption(slug: "chrome", label: "Хром"),
+        LookOption(slug: "pixel_pulse", label: "Пиксели")
     ]
     static let frames = [
         LookOption(slug: "none", label: "Без рамки"), LookOption(slug: "baguette", label: "Багет"),
@@ -67,7 +87,7 @@ enum Looks {
     static let patterns = [
         LookOption(slug: "none", label: "Гладкий"), LookOption(slug: "grid", label: "Сетка"),
         LookOption(slug: "dots", label: "Точки"), LookOption(slug: "flow", label: "Волны"),
-        LookOption(slug: "aurora", label: "Сияние")
+        LookOption(slug: "aurora", label: "Сияние"), LookOption(slug: "plate", label: "Пластина")
     ]
     static let plates = [
         LookOption(slug: "none", label: "Нет"), LookOption(slug: "line", label: "Линия"),
@@ -93,7 +113,9 @@ enum Looks {
         LookOption(slug: "fireflies", label: "Светлячки"), LookOption(slug: "embers", label: "Угольки"),
         LookOption(slug: "sakura", label: "Сакура"), LookOption(slug: "hearts", label: "Сердечки"),
         LookOption(slug: "confetti", label: "Конфетти"), LookOption(slug: "bubbles", label: "Пузыри"),
-        LookOption(slug: "aurora", label: "Северное сияние")
+        LookOption(slug: "aurora", label: "Северное сияние"),
+        LookOption(slug: "ripple", label: "Круги"), LookOption(slug: "sweep", label: "Луч"),
+        LookOption(slug: "sparkle", label: "Искры"), LookOption(slug: "blueprint", label: "Чертёж")
     ]
     static let trails = [
         LookOption(slug: "none", label: "Нет"), LookOption(slug: "petals", label: "Лепестки"),
@@ -147,10 +169,11 @@ struct StyledName: View {
     var effect: String?
     var size: CGFloat = 16
     var weight: Font.Weight = .semibold
+    var overrideTheme: ProfileTheme?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let theme = Looks.theme(color)
+        let theme = overrideTheme ?? Looks.theme(color)
         let kind = effect ?? "none"
         let animated = !reduceMotion && ["shimmer", "flow", "rainbow", "gold"].contains(kind)
         let label = Text(text).font(Looks.nameFont(font, size: size, weight: weight)).lineLimit(1)
@@ -214,11 +237,13 @@ struct RingedAvatar: View {
     var ring: String?
     var color: String?
     var online = false
+    var decoration: String?
+    var customAccent: Color?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let theme = Looks.theme(color)
-        let accent = theme.isDefault ? Theme.accent : theme.accent
+        let accent = customAccent ?? (theme.isDefault ? Theme.accent : theme.accent)
         let kind = ring ?? "none"
         AvatarView(url: url, name: name, size: size)
             .frame(width: size, height: size)
@@ -229,8 +254,18 @@ struct RingedAvatar: View {
                         Image(uiImage: art).resizable().scaledToFit().frame(width: size * 1.364, height: size * 1.364)
                             .allowsHitTesting(false)
                     }
-                case "dashed", "double":
-                    if let art = GramAssets.cosmetic(kind == "dashed" ? "studio_dashed" : "studio_double_line") {
+                case "aurora", "chrome", "nitro":
+                    let colors: [Color] = kind == "chrome" ? [.white, .gray, .white, .black, .white] :
+                        (kind == "aurora" ? [.cyan, .purple, .mint, .blue, .cyan] : [.purple, .pink, .orange, .purple])
+                    Circle().stroke(AngularGradient(colors: colors, center: .center), lineWidth: max(2, size * 0.045))
+                        .frame(width: size * 1.1, height: size * 1.1)
+                        .shadow(color: colors[0].opacity(0.55), radius: size * 0.06)
+                case "pixel_pulse":
+                    Circle().stroke(accent, style: StrokeStyle(lineWidth: size * 0.054, dash: [size * 0.095, size * 0.04]))
+                        .frame(width: size * 1.12, height: size * 1.12)
+                        .shadow(color: accent, radius: size * 0.055)
+                case "dashed", "double", "bezel", "segments", "comet", "viewfinder", "dotted":
+                    if let art = GramAssets.cosmetic("studio_" + (kind == "double" ? "double_line" : kind)) {
                         Image(uiImage: art.withRenderingMode(.alwaysTemplate)).resizable().scaledToFit()
                             .foregroundStyle(accent)
                             .frame(width: size * 1.2108, height: size * 1.2108)
@@ -258,6 +293,13 @@ struct RingedAvatar: View {
                         .allowsHitTesting(false)
                 default:
                     EmptyView()
+                }
+            }
+            .overlay {
+                if let slug = decoration, slug != "none", Looks.decorations.contains(where: { $0.slug == slug }),
+                   let image = GramAssets.cosmetic("deco_" + slug) {
+                    Image(uiImage: image).resizable().scaledToFit().frame(width: size * 1.42, height: size * 1.42)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -344,6 +386,9 @@ struct CardPattern: View {
 
     var body: some View {
         switch slug ?? "none" {
+        case "plate":
+            LinearGradient(colors: [.white.opacity(0.19), .clear, .white.opacity(0.12), .clear],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
         case "grid": GridPattern(step: 18, color: tint.opacity(0.12))
         case "dots":
             Canvas { context, size in
@@ -432,6 +477,35 @@ struct AmbientEffect: View {
     private func draw(_ kind: String, in context: inout GraphicsContext, size: CGSize, time: Double) {
         let width = Double(size.width), height = Double(size.height)
         switch kind {
+        case "ripple":
+            for i in 0..<4 {
+                let t = (time * 0.22 + Double(i) / 4).truncatingRemainder(dividingBy: 1)
+                let r = t * max(width, height) * 0.8
+                let bounds = CGRect(x: width / 2 - r, y: height / 3 - r, width: r * 2, height: r * 2)
+                context.stroke(Path(ellipseIn: bounds), with: .color(.white.opacity((1 - t) * 0.28)), lineWidth: 1.4)
+            }
+        case "sweep", "blueprint":
+            if kind == "blueprint" {
+                var grid = Path()
+                for x in stride(from: 0.0, through: width, by: 22) {
+                    grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: height))
+                }
+                for y in stride(from: 0.0, through: height, by: 22) {
+                    grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: width, y: y))
+                }
+                context.stroke(grid, with: .color(.cyan.opacity(0.17)), lineWidth: 0.7)
+            }
+            let x = (time * 0.15).truncatingRemainder(dividingBy: 1) * width * 2 - width / 2
+            let color: Color = kind == "blueprint" ? .cyan : .white
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
+                Gradient(colors: [.clear, color.opacity(0.2), .clear]),
+                startPoint: CGPoint(x: x - 40, y: 0), endPoint: CGPoint(x: x + 40, y: kind == "sweep" ? 25 : 0)))
+        case "sparkle":
+            let spark = context.resolve(Text("✦").font(.system(size: 16)).foregroundColor(.white))
+            for i in 0..<28 {
+                context.opacity = abs(sin(time * 1.4 + random(i, 2) * 6)) * 0.82
+                context.draw(spark, at: CGPoint(x: width * random(i, 3), y: height * random(i, 4)))
+            }
         case "aurora":
             context.addFilter(.blur(radius: 40))
             let colors = [Color(hex: 0x5fd97a), Color(hex: 0xa984ff), Color(hex: 0x33ccb8)]
