@@ -46,6 +46,7 @@ private struct CardDetails {
     var gift: GiftSummary?
     var round = false
     var verified = false
+    var community = false
 }
 
 private struct Auction: Decodable {
@@ -131,14 +132,19 @@ extension GramLink {
                                picture: value.avatarUrl, round: true)
         case .profile:
             let result: SearchResults = try await api.get("/api/search?q=" + key + "&limit=6")
+            if let group = result.communities?.first(where: { $0.slug.lowercased() == key }) {
+                return CardDetails(title: group.title, detail: "Сообщество · \(group.membersCount) участн.",
+                                   picture: group.avatarUrl, round: true, verified: group.isVerified, community: true)
+            }
             guard let user = result.people?.first(where: { $0.username.lowercased() == key }) else { return fallback }
             return CardDetails(title: user.name, detail: "@" + key, picture: user.avatarUrl, round: true, verified: user.verified)
         case .gift:
-            if UUID(uuidString: key) == nil {
-                let item: GiftModelItem = try await api.get("/api/gifts/catalog/" + key)
-                return CardDetails(title: item.name, detail: "\(item.priceStars) ★", gift: item.summary)
+            let item: GiftSummary
+            do { item = try await api.get("/api/gifts/" + key) }
+            catch let failure as API.Failure where failure.status == 404 && UUID(uuidString: key) == nil {
+                let design: GiftModelItem = try await api.get("/api/gifts/catalog/" + key)
+                return CardDetails(title: design.name, detail: "\(design.priceStars) ★", gift: design.summary)
             }
-            let item: GiftSummary = try await api.get("/api/gifts/" + key)
             return CardDetails(title: item.name ?? "Подарок", detail: [item.serialNumber.map { "#\($0)" }, item.modelName, item.rarity].compactMap { $0 }.joined(separator: " · "), gift: item)
         case .auction:
             let item: Auction = try await api.get("/api/gifts/auctions/" + key)
@@ -167,7 +173,7 @@ struct GramLinkCard: View {
         Link(destination: link.url) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label(link.heading.name, systemImage: link.heading.icon)
+                    Label(item.community ? "Сообщество" : link.heading.name, systemImage: item.community ? "person.3.fill" : link.heading.icon)
                         .font(.gram(12, .bold)).foregroundStyle(color).lineLimit(1)
                     HStack(spacing: 4) {
                         Text(title ?? item.title).font(.gram(15, .semibold)).lineLimit(2)
@@ -178,7 +184,7 @@ struct GramLinkCard: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let gift = item.gift {
-                    GiftArt(gift: gift, size: 60)
+                    GiftArt(gift: gift, size: 60).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else if let path = item.picture {
                     if item.round {
                         AvatarView(url: path, name: item.title, size: 50)
@@ -213,6 +219,7 @@ struct GramLinkCard: View {
 
 struct LinkedResource: View {
     let link: GramLink
+    @State private var chat: Chat?
     @State private var post: Post?
     @State private var gift: GiftSummary?
     @State private var model: GiftModelItem?
@@ -221,7 +228,8 @@ struct LinkedResource: View {
 
     var body: some View {
         Group {
-            if let post { PostDetailView(post: post) }
+            if let chat { ChatView(chat: chat) }
+            else if let post { PostDetailView(post: post) }
             else if let gift { GiftSheet(gift: gift, owner: gift.isOwnedByMe == true) }
             else if let model {
                 VStack(spacing: 16) {
@@ -248,12 +256,13 @@ struct LinkedResource: View {
         do {
             switch link.kind {
             case .post: post = try await API.shared.get("/api/feed/" + link.key, as: Post.self)
-            case .gift where UUID(uuidString: link.key) != nil:
-                gift = try await API.shared.get("/api/gifts/" + link.key, as: GiftSummary.self)
-            case .gift: model = try await API.shared.get("/api/gifts/catalog/" + link.key, as: GiftModelItem.self)
+            case .gift:
+                do { gift = try await API.shared.get("/api/gifts/" + link.key, as: GiftSummary.self) }
+                catch let failure as API.Failure where failure.status == 404 && UUID(uuidString: link.key) == nil {
+                    model = try await API.shared.get("/api/gifts/catalog/" + link.key, as: GiftModelItem.self)
+                }
             case .chat:
-                let details: ChatDetails = try await API.shared.get("/api/chats/\(link.key)/info")
-                if !Task.isCancelled { NotificationCenter.default.post(name: .gramEnterChat, object: details.chat) }
+                chat = try await API.shared.get("/api/chats/\(link.key)/summary", as: Chat.self)
             default: break
             }
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
@@ -350,6 +359,174 @@ struct CommunityPage: View {
             if leave { community = try await API.shared.delete(path + "/leave", as: CommunityInfo.self) }
             else { community = try await API.shared.post(path + "/join", as: CommunityInfo.self) }
             await load()
+        } catch { problem = error.localizedDescription }
+    }
+}
+
+struct CommunityRow: View {
+    let slug: String
+    let title: String
+    let picture: String?
+    let count: Int
+    let verified: Bool
+    var body: some View {
+        HStack(spacing: 12) {
+            AvatarView(url: picture, name: title, size: 46)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(title).font(.gram(16, .semibold)).lineLimit(1)
+                    if verified { VerifiedMark(size: 14) }
+                }
+                Text("@\(slug) · \(count) участн.").font(.gram(14)).foregroundStyle(Theme.muted)
+            }
+        }
+        .rowLink(optional: GramLink(API.shared.url("/c/" + slug)))
+    }
+}
+
+struct CommunityDirectory: View {
+    @State private var communities: [CommunityInfo] = []
+    @State private var query = ""
+    @State private var creating = false
+    @State private var loaded = false
+    @State private var problem: String?
+    @State private var mine = false
+    @Environment(\.openURL) private var openURL
+
+    private var results: [CommunityInfo] {
+        communities.filter { item in
+            (!mine || item.isMember || item.isOwner) && (query.isEmpty ||
+                item.title.localizedCaseInsensitiveContains(query) ||
+                ("@" + item.slug).localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    var body: some View {
+        List {
+            SearchField(text: $query, prompt: "Название или адрес").plainRow()
+            Picker("Показывать", selection: $mine) {
+                Text("Все").tag(false)
+                Text("Мои").tag(true)
+            }.pickerStyle(.segmented).listRowBackground(Theme.canvas)
+            if let problem {
+                Text(problem).foregroundStyle(Theme.unread)
+                Button("Повторить") { Task { await load() } }
+            } else if !loaded { ProgressView() }
+            else if results.isEmpty { Text("Нет сообществ").foregroundStyle(Theme.muted) }
+            ForEach(results) { item in
+                CommunityRow(slug: item.slug, title: item.title, picture: item.avatarUrl,
+                             count: item.membersCount, verified: item.isVerified).listRowBackground(Theme.canvas)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Theme.canvas)
+        .navigationTitle("Сообщества")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button { creating = true } label: { Image(systemName: "plus") }
+                .accessibilityLabel("Создать сообщество")
+        }
+        .sheet(isPresented: $creating) {
+            CommunityCreator { item in
+                creating = false
+                communities.removeAll { $0.id == item.id }
+                communities.insert(item, at: 0)
+                openURL(API.shared.url("/c/" + item.slug))
+            }
+        }
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        do {
+            communities = try await API.shared.get("/api/communities")
+            problem = nil
+            loaded = true
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+}
+
+private struct CommunityCreator: View {
+    struct Request: Encodable {
+        let title: String
+        let slug: String
+        let description: String
+        let isPrivate: Bool
+    }
+    let complete: (CommunityInfo) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var address = ""
+    @State private var about = ""
+    @State private var closed = false
+    @State private var available: ChannelAvailability?
+    @State private var checkingFailed = false
+    @State private var saving = false
+    @State private var problem: String?
+    private var name: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var validSlug: Bool {
+        address.range(of: #"\A[a-z][a-z0-9_]{2,31}\z"#, options: .regularExpression) != nil
+    }
+    private var ready: Bool {
+        !saving && validSlug && !name.isEmpty && name.unicodeScalars.count <= 100 && about.unicodeScalars.count <= 500 &&
+        ((available?.slug == address && available?.available == true) || checkingFailed)
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Название", text: $title)
+                    TextField("Описание", text: $about, axis: .vertical).lineLimit(2...5)
+                } footer: {
+                    if name.unicodeScalars.count > 100 || about.unicodeScalars.count > 500 {
+                        Text("До 100 символов в названии и 500 в описании.").foregroundStyle(Theme.unread)
+                    }
+                }
+                Section {
+                    HStack(spacing: 0) {
+                        Text("imlarp.xyz/c/").foregroundStyle(Theme.muted)
+                        TextField("адрес", text: $address).keyboardType(.asciiCapable)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .onChange(of: address) { _, value in address = value.lowercased() }
+                    }
+                    Toggle("Закрытое сообщество", isOn: $closed)
+                } header: { Text("Адрес и доступ") } footer: {
+                    if !validSlug { Text("От 3 до 32 знаков. Начните с латинской буквы. Можно добавить цифры и подчёркивание.") }
+                    else if checkingFailed { Text("Сервер проверит адрес при создании.") }
+                    else if let available, available.slug == address {
+                        Text(available.available ? "Адрес свободен" : "Адрес занят").foregroundStyle(available.available ? Theme.online : Theme.unread)
+                    } else { Text("Проверяем адрес…") }
+                }
+                if let problem { Text(problem).foregroundStyle(Theme.unread) }
+            }
+            .disabled(saving)
+            .navigationTitle("Новое сообщество").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .confirmationAction) { Button("Создать") { Task { await save() } }.disabled(!ready) }
+            }
+            .task(id: address) {
+                let key = address
+                available = nil
+                checkingFailed = false
+                guard validSlug else { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(350))
+                    let value: ChannelAvailability = try await API.shared.get("/api/communities/slug-available?slug=" + key)
+                    if !Task.isCancelled && key == address { available = value }
+                } catch { if !Task.isCancelled { checkingFailed = true } }
+            }
+        }.interactiveDismissDisabled(saving)
+    }
+    private func save() async {
+        guard ready else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            let input = Request(title: name, slug: address, description: about, isPrivate: closed)
+            complete(try await API.shared.post("/api/communities", input, as: CommunityInfo.self))
         } catch { problem = error.localizedDescription }
     }
 }

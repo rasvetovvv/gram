@@ -22,7 +22,7 @@ enum Demo {
         guard enabled else { return .chats }
         switch screen {
         case "home", "forward", "viewers", "discussion": return .home
-        case "explore": return .explore
+        case "explore", "community": return .explore
         case "alerts": return .alerts
         case "contacts": return .contacts
         case "settings", "profile", "centered", "peer", "appearance", "edit", "shop", "premium", "stars", "gifts", "privacy", "folders", "design": return .settings
@@ -33,6 +33,8 @@ enum Demo {
     static var initialPaths: [AppSection: NavigationPath] {
         guard enabled else { return [:] }
         switch screen {
+        case "community":
+            if let link = GramLink(API.shared.url("/c/studio")) { return [.explore: NavigationPath([link])] }
         case "channel", "channelinfo", "reader":
             if let item = try? decoder.decode(Chat.self, from: Data(channel.utf8)) {
                 return [.chats: NavigationPath([item])]
@@ -129,6 +131,8 @@ enum Demo {
         case "/api/chats/channels/public/gram_studio/posts":
             body = #"[{"id":"a","content":"Публичная запись","created_at":"2026-12-13T09:00:00Z"}]"#
         case "/api/gifts/11111111-2222-3333-4444-555555555555": body = pepe
+        case "/api/communities":
+            body = #"[{"id":"demo-studio","slug":"studio","title":"Дизайн GRAM","is_member":true,"is_owner":false,"is_private":false,"is_paid":false,"is_verified":true,"members_count":62,"posts_count":3,"description":"Коллекция идей для интерфейса."}]"#
         case "/api/communities/studio":
             body = #"{"id":"demo-studio","slug":"studio","title":"Дизайн GRAM","is_member":true,"is_owner":false,"is_private":false,"is_paid":false,"is_verified":true,"members_count":62,"posts_count":3,"description":"Коллекция идей для интерфейса."}"#
         case "/api/communities/studio/posts": body = posts

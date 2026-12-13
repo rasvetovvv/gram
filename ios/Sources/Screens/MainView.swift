@@ -84,7 +84,7 @@ struct MainView: View {
         .environment(\.openURL, OpenURLAction { url in route(url) })
         .animation(motion.layout, value: nested)
         .onReceive(NotificationCenter.default.publisher(for: .gramChannelClosed)) { _ in
-            paths[.chats] = NavigationPath()
+            paths[section] = NavigationPath()
         }
         .onReceive(NotificationCenter.default.publisher(for: .gramEnterChat)) { event in
             if let chat = event.object as? Chat { enter(chat) }
@@ -122,7 +122,7 @@ struct MainView: View {
             if let target = tabs[link.key] {
                 paths[target] = NavigationPath()
                 page = target
-            } else if ["appearance","saved","premium","stars","gifts"].contains(link.key) {
+            } else if ["appearance","saved","premium","stars","gifts","communities"].contains(link.key) {
                 paths[section, default: NavigationPath()].append(link)
             } else { return .systemAction }
         default: paths[section, default: NavigationPath()].append(link)
@@ -138,6 +138,7 @@ struct MainView: View {
             PostListView(title: "#" + link.key, source: "/api/feed?hashtag=" + (link.key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? link.key))
         case .page:
             switch link.key {
+            case "communities": CommunityDirectory()
             case "appearance": AppearanceView()
             case "saved": PostListView(title: "Сохранённое", source: "/api/feed/bookmarks")
             case "premium": PremiumView()

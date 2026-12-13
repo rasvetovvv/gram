@@ -29,6 +29,12 @@ import Foundation
         for (sample, kind) in samples {
             precondition(GramText(sample).card?.kind == kind, "Failed link \(sample)")
         }
+        for page in GramLink.pageNames.keys {
+            let path = "/" + page
+            let link = GramText("imlarp.xyz" + path).card
+            precondition(link?.kind == .page && link?.key == page, "Full path \(path)")
+            if !page.isEmpty { precondition(GramText(path).card?.key == page, "Short path \(path)") }
+        }
         let channelJSON = #"{"id":"ch1","kind":"channel","is_group":true,"is_public":true,"channel_handle":"ch_updates","can_publish":false,"channel_reactions":true}"#
         var channel = try decoder.decode(Chat.self, from: Data(channelJSON.utf8))
         precondition(channel.isChannel && !channel.writable && channel.allowsReactions)
@@ -83,6 +89,18 @@ import Foundation
         let result = try decoder.decode(PostAudience.self, from: Data(dst.utf8))
         precondition(result.conversations[0].name == "Избранное")
         precondition(result.channels[0].destination != result.conversations[0].destination)
+        precondition(result.broadcasts == nil && result.channels[0].publishes)
+        let split = #"{"conversations":[],"people":[],"channels":[{"kind":"channel","id":"duplicate"}],"broadcasts":[{"kind":"broadcast","id":"duplicate"}]}"#
+        let destinations = try decoder.decode(PostAudience.self, from: Data(split.utf8))
+        precondition(destinations.broadcasts?.first?.publishes == true)
+        precondition(destinations.channels[0].destination != destinations.broadcasts?.first?.destination)
+        let channelDraft = ChannelDraft(title: "Studio", description: "", isPublic: true, handle: "studio", reactions: nil)
+        let channelBody = try JSONSerialization.jsonObject(with: encoder.encode(channelDraft)) as! [String: Any]
+        precondition(channelBody["is_public"] as? Bool == true && channelBody["handle"] as? String == "studio")
+        precondition(channelBody["reactions"] == nil)
+        let adminEdit = ChannelDraft(title: "Studio", description: "", isPublic: nil, handle: nil, reactions: false)
+        let editBody = try JSONSerialization.jsonObject(with: encoder.encode(adminEdit)) as! [String: Any]
+        precondition(editBody["is_public"] == nil && editBody["handle"] == nil && editBody["reactions"] as? Bool == false)
         let messages = try decoder.decode([Message].self, from: Data(#"""
         [{"id":"m1","is_mine":true,"content":"ok","pinned":true},
          {"id":"m2","is_mine":false,"content":"hi"},

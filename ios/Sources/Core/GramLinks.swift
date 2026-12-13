@@ -108,7 +108,11 @@ struct GramText {
     }
 
     private static let format = try! NSRegularExpression(pattern: #"\*\*((?:(?!\*\*)[\s\S])+)\*\*|(?<!\w)__((?:(?!__)[\s\S])+)__(?!\w)|~~((?:(?!~~)[\s\S])+)~~|\x60([^\x60]+)\x60|\*([^*\n]+)\*|\[([^\]\n]+)\]\((https?://[^\s)]+)\)"#, options: [.caseInsensitive])
-    private static let tokens = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}_@./])(?:https?://[^\s<>"«»]+|(?:[\p{L}\p{N}][\p{L}\p{N}-]{0,62}\.)+[\p{L}]{2,63}(?![\p{L}\p{N}_-])(?::\d{1,5})?(?:[/?#][^\s<>"«»]*)?|/(?:post|u|profile|communities|c|ch|join|gift|tags?|organizations|chats)(?=[/?])[^\s<>"«»]+|@[a-z][a-z0-9_]{2,31}(?![a-z0-9_])|#[\p{L}\p{M}\p{N}_]{2,50}(?![\p{L}\p{M}\p{N}_]))"#, options: [.caseInsensitive])
+    private static let pagePattern = GramLink.pageNames.keys.filter { !$0.isEmpty }
+        .sorted { $0.count > $1.count }
+        .map { NSRegularExpression.escapedPattern(for: $0) }
+        .joined(separator: "|")
+    private static let tokens = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}_@./])(?:https?://[^\s<>"«»]+|(?:[\p{L}\p{N}][\p{L}\p{N}-]{0,62}\.)+[\p{L}]{2,63}(?![\p{L}\p{N}_-])(?::\d{1,5})?(?:[/?#][^\s<>"«»]*)?|/(?:post|u|profile|communities|c|ch|join|gift|tags?|organizations|chats)(?=[/?])[^\s<>"«»]+|/(?:\#(pagePattern))(?![\p{L}\p{N}_/-])(?:[?#][^\s<>"«»]*)?|@[a-z][a-z0-9_]{2,31}(?![a-z0-9_])|#[\p{L}\p{M}\p{N}_]{2,50}(?![\p{L}\p{M}\p{N}_]))"#, options: [.caseInsensitive])
 
     private static func parse(_ text: String, styles: Styles, depth: Int) -> [Part] {
         let ns = text as NSString

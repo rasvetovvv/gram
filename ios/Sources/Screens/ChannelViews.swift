@@ -214,34 +214,19 @@ enum ChannelAddress: Hashable {
 }
 
 struct ChannelSearchResult: View {
-    let query: String
-    @State private var found: ChatInvitation?
-    @State private var checked: ChannelAddress?
+    let address: ChannelAddress
+    let found: ChatInvitation
     var body: some View {
-        let address = ChannelAddress.search(query)
-        Group {
-            if let address, checked == address, let found {
-                HStack(spacing: 12) {
-                    AvatarView(url: found.avatarUrl, name: found.title, size: 46)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label(found.title, systemImage: found.isChannel ? "megaphone.fill" : "person.2.fill").font(.headline)
-                        Text(found.isChannel ? "Канал · \(found.membersCount) подписч." : "Приглашение в группу")
-                            .font(.subheadline).foregroundStyle(Theme.muted)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(Theme.muted)
-                }.rowLink(address)
+        HStack(spacing: 12) {
+            AvatarView(url: found.avatarUrl, name: found.title, size: 46)
+            VStack(alignment: .leading, spacing: 4) {
+                Label(found.title, systemImage: found.isChannel ? "megaphone.fill" : "person.2.fill").font(.headline)
+                Text(found.isChannel ? "Канал · \(found.membersCount) подписч." : "Приглашение в группу")
+                    .font(.subheadline).foregroundStyle(Theme.muted)
             }
-        }
-        .task(id: address) {
-            checked = nil
-            guard let address else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(350))
-                let result = try await API.shared.get(address.endpoint, as: ChatInvitation.self)
-                if !Task.isCancelled { found = result; checked = address }
-            } catch { if !Task.isCancelled { found = nil } }
-        }
+            Spacer()
+            Image(systemName: "chevron.right").foregroundStyle(Theme.muted)
+        }.rowLink(address)
     }
 }
 
@@ -320,8 +305,8 @@ struct ChannelPreview: View {
         defer { busy = false }
         do {
             if item.isMember {
-                let info: ChatDetails = try await API.shared.get("/api/chats/\(item.chatId)/info")
-                open(info.chat)
+                let chat: Chat = try await API.shared.get("/api/chats/\(item.chatId)/summary")
+                open(chat)
             } else {
                 let chat: Chat = try await API.shared.post(address.endpoint)
                 open(chat)

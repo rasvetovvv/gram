@@ -54,6 +54,7 @@ struct ProfileView: View {
     @State private var playing = false
     @State private var authorMuted: Bool?
     @State private var changingMute = false
+    @State private var communityAlias: GramLink?
     @Environment(\.gramMotion) private var motion
     @Namespace private var profileSelection
 
@@ -66,6 +67,11 @@ struct ProfileView: View {
     private var centered: Bool { ["card", "centered", "telegram"].contains(user?.profileLayout ?? "classic") }
 
     var body: some View {
+        if let communityAlias { CommunityPage(slug: communityAlias.key) }
+        else { profileBody }
+    }
+
+    private var profileBody: some View {
         ScrollView {
             LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                 if let user {
@@ -618,6 +624,10 @@ struct ProfileView: View {
             problem = nil
             if fresh.isMe == true || fresh.id == session.me?.id { session.me = fresh }
         } catch {
+            if let failure = error as? API.Failure, failure.status == 404, !Task.isCancelled,
+               let match = try? await API.shared.get("/api/communities/" + username, as: CommunityInfo.self) {
+                communityAlias = GramLink(API.shared.url("/c/" + match.slug))
+            }
             if !(error is CancellationError) { problem = error.localizedDescription }
             return
         }

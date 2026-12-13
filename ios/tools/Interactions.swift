@@ -33,7 +33,7 @@ final class Interactions: XCTestCase {
         return point(app, 0, 0).withOffset(CGVector(dx: middle.x - app.frame.minX, dy: middle.y - app.frame.minY))
     }
 
-    func testChannelCreationAndReadOnlyView() {
+    func testChannelCreation() {
         let app = start("launcher")
         let create = app.buttons["channel.new"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 25))
@@ -46,6 +46,7 @@ final class Interactions: XCTestCase {
         field.tap()
         let intro = app.buttons["Continue"].firstMatch
         if intro.waitForExistence(timeout: 2), intro.isHittable { intro.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 12))
         field.typeText("GRAM Studio")
         XCTAssertTrue(save.isEnabled)
         let publicAccess = app.buttons["channel.public"].firstMatch
@@ -55,13 +56,16 @@ final class Interactions: XCTestCase {
         let handle = app.textFields["channel.handle"].firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout: 6))
         handle.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 12))
         handle.typeText("gram_studio")
         XCTAssertTrue(app.staticTexts["Адрес свободен"].firstMatch.waitForExistence(timeout: 10))
         shot("ChannelAddress")
         save.tap()
         XCTAssertTrue(app.buttons["chat.send"].firstMatch.waitForExistence(timeout: 15))
         shot("Publisher")
-        app.terminate()
+    }
+
+    func testChannelSubscriber() {
         let reader = start("reader")
         XCTAssertTrue(reader.buttons["channel.mute"].firstMatch.waitForExistence(timeout: 25))
         XCTAssertFalse(reader.buttons["chat.send"].firstMatch.exists)
@@ -79,6 +83,18 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.staticTexts["Публичная запись"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["chat.send"].firstMatch.exists)
         shot("ChannelPreview")
+    }
+
+    func testCommunityLinkOpensPostFeed() {
+        let app = start("links")
+        let card = app.descendants(matching: .any)["link.card.community"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 25))
+        center(card, in: app).tap()
+        XCTAssertTrue(app.navigationBars["Сообщество"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Дизайн GRAM"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Выйти"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["channel.mute"].firstMatch.exists)
+        shot("Community")
     }
 
     func testInputAndReply() {

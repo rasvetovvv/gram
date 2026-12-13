@@ -3,7 +3,18 @@ import PhotosUI
 import UIKit
 
 struct Trend: Codable, Hashable { var tag: String; var postsCount: Int? }
-struct SearchResults: Codable { var people: [User]?; var tags: [Trend]? }
+struct CommunityHit: Codable {
+    let slug: String
+    let title: String
+    let avatarUrl: String?
+    let membersCount: Int
+    let isVerified: Bool
+}
+struct SearchResults: Codable {
+    var people: [User]?
+    var tags: [Trend]?
+    var communities: [CommunityHit]?
+}
 
 /// A list of posts opened from a hashtag, as the website's /tag page.
 struct TagRoute: Hashable { let tag: String }
@@ -371,12 +382,16 @@ struct ExploreView: View {
     @State private var trends: [Trend] = []
     @State private var people: [User] = []
     @State private var tags: [Trend] = []
+    @State private var communities: [CommunityHit] = []
 
     var body: some View {
         List {
             RootHeader(title: "Обзор").headerRow()
             SearchField(text: $query, prompt: "Люди, сообщества, теги").plainRow()
             if query.isEmpty {
+                Label("Сообщества", systemImage: "person.3.fill")
+                    .rowLink(optional: GramLink(API.shared.url("/communities")))
+                    .listRowBackground(Theme.canvas)
                 Section("Актуальное") {
                     ForEach(trends, id: \.tag) { trend in
                         trendRow(trend).rowLink(TagRoute(tag: trend.tag)).listRowBackground(Theme.canvas)
@@ -387,6 +402,14 @@ struct ExploreView: View {
                     Section("Люди") {
                         ForEach(people) { person in
                             PersonRow(user: person).rowLink(person.username).listRowBackground(Theme.canvas)
+                        }
+                    }
+                }
+                if !communities.isEmpty {
+                    Section("Сообщества") {
+                        ForEach(communities, id: \.slug) { item in
+                            CommunityRow(slug: item.slug, title: item.title, picture: item.avatarUrl,
+                                         count: item.membersCount, verified: item.isVerified).listRowBackground(Theme.canvas)
                         }
                     }
                 }
@@ -418,10 +441,13 @@ struct ExploreView: View {
         .modifier(PostDestinations())
         .task { trends = (try? await API.shared.get("/api/trends?limit=20", as: [Trend].self)) ?? [] }
         .task(id: query) {
-            guard query.count >= 2 else { people = []; tags = []; return }
+            guard query.count >= 2 else { people = []; tags = []; communities = []; return }
             try? await Task.sleep(nanoseconds: 300_000_000)
-            let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+            guard !Task.isCancelled else { return }
+            let encoded = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? query
             let found = try? await API.shared.get("/api/search?q=\(encoded)&limit=20", as: SearchResults.self)
+            guard !Task.isCancelled else { return }
+            communities = found?.communities ?? []
             people = found?.people ?? []
             tags = found?.tags ?? []
         }

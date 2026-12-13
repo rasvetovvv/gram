@@ -48,6 +48,12 @@ struct ChatsView: View {
     @State private var problem: String?
     @State private var loaded = false
     @State private var composing = false
+    @State private var discovered: ChatInvitation?
+    @State private var checkedAddress: ChannelAddress?
+    private var lookupAddress: ChannelAddress? {
+        guard !archived && folderID == nil && (filter == .all || filter == .channels) else { return nil }
+        return ChannelAddress.search(query)
+    }
     @State private var deleting: Chat?
 
     private var mine: [Chat] { chats.filter { ($0.archived == true) == archived } }
@@ -85,10 +91,11 @@ struct ChatsView: View {
                 .rowLink(ChatsRoute.archive)
                 .listRowBackground(Theme.canvas)
             }
-            if !archived && !query.isEmpty {
-                ChannelSearchResult(query: query)
+            if let address = lookupAddress, checkedAddress == address, let discovered,
+               !visible.contains(where: { $0.id == discovered.chatId }) {
+                ChannelSearchResult(address: address, found: discovered)
             }
-            if loaded && visible.isEmpty && problem == nil {
+            if loaded && visible.isEmpty && problem == nil && (lookupAddress == nil || (checkedAddress == lookupAddress && discovered == nil)) {
                 Text(archived ? "В архиве пусто." : folderID != nil && query.isEmpty ? "Нет активных чатов в папке." : filter == .channels && query.isEmpty ? "Создайте канал через карандаш или найдите его по адресу." : query.isEmpty ? "Здесь будут ваши переписки. Нажмите карандаш, чтобы начать чат." : "Ничего не найдено.")
                     .foregroundStyle(Theme.muted).listRowBackground(Color.clear)
             }
@@ -133,15 +140,28 @@ struct ChatsView: View {
             }
             .environmentObject(session)
         }
-        .confirmationDialog("Удалить чат?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+        .confirmationDialog(deleting?.isChannel == true ? "Очистить историю у себя?" : "Удалить чат?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Удалить", role: .destructive) {
                 if let chat = deleting { Task { await remove(chat) } }
             }
         } message: {
-            Text("Переписка исчезнет из вашего списка.")
+            Text(deleting?.isChannel == true ? "Вы останетесь подписчиком. Новые публикации снова появятся в чатах." : "Переписка исчезнет из вашего списка.")
         }
         .refreshable { await load() }
         .task { await poll() }
+        .task(id: lookupAddress) {
+            checkedAddress = nil
+            discovered = nil
+            guard let address = lookupAddress else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                let result = try await API.shared.get(address.endpoint, as: ChatInvitation.self)
+                if !Task.isCancelled {
+                    discovered = result
+                    checkedAddress = address
+                }
+            } catch { if !Task.isCancelled { checkedAddress = address } }
+        }
     }
 
     private var chips: some View {
@@ -235,7 +255,7 @@ struct ChatsView: View {
             Label(archived ? "Вернуть из архива" : "В архив", systemImage: archived ? "tray.and.arrow.up" : "archivebox")
         }
         Button(role: .destructive) { deleting = chat } label: {
-            Label("Удалить", systemImage: "trash")
+            Label(chat.isChannel ? "Очистить у меня" : "Удалить", systemImage: "trash")
         }
     }
 
@@ -938,10 +958,21 @@ struct ChatView: View {
                 await load()
                 if chat.isChannel && !Demo.enabled && !Task.isCancelled && Date() >= nextRoleCheck {
                     nextRoleCheck = Date().addingTimeInterval(30)
-                    if let fresh = try? await API.shared.get("/api/chats", as: [Chat].self),
-                       !Task.isCancelled, !showingInfo, let current = fresh.first(where: { $0.id == chat.id }) {
+                    do {
+                        let current: Chat = try await API.shared.get(path + "/summary")
+                        guard !Task.isCancelled, !showingInfo else { continue }
                         chat = current
-                    }
+                        if !current.writable {
+                            typing = false
+                            replyTo = nil
+                            cancelEdit()
+                        }
+                    } catch let failure as API.Failure where failure.status == 403 || failure.status == 404 {
+                        guard !Task.isCancelled, !showingInfo else { continue }
+                        messages = []
+                        NotificationCenter.default.post(name: .gramChannelClosed, object: chat.id)
+                        return
+                    } catch { nextRoleCheck = Date().addingTimeInterval(10) }
                 }
             }
             try? await Task.sleep(for: .seconds(3))
@@ -1279,23 +1310,28 @@ struct MessageView: View {
         let rich = GramText(text)
         let tint = mine ? Color.white : Color(hex: 0x9cbcff)
         let value = rich.attributed(tint: tint)
-        return VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                if !text.contains(where: { $0.isNewline }) {
-                    HStack(alignment: .lastTextBaseline, spacing: 7) {
-                        Text(value).font(design.textFont).lineLimit(1).fixedSize()
+        return Group {
+            if let card = rich.card {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(value).font(design.textFont).fixedSize(horizontal: false, vertical: true)
+                    GramLinkCard(link: card, mine: mine)
+                    stamp(mine).frame(maxWidth: .infinity, alignment: .trailing)
+                }.frame(maxWidth: 276)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    if !text.contains(where: { $0.isNewline }) {
+                        HStack(alignment: .lastTextBaseline, spacing: 7) {
+                            Text(value).font(design.textFont).lineLimit(1).fixedSize()
+                            stamp(mine)
+                        }
+                    }
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(value).font(design.textFont).fixedSize(horizontal: false, vertical: true)
                         stamp(mine)
                     }
                 }
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(value).font(design.textFont).fixedSize(horizontal: false, vertical: true)
-                    stamp(mine)
-                }
-            }.tint(tint)
-            if let card = rich.card {
-                GramLinkCard(link: card, mine: mine).frame(maxWidth: 276)
             }
-        }
+        }.tint(tint)
     }
 
     private func stamp(_ mine: Bool) -> some View {
