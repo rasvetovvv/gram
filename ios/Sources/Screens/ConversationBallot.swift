@@ -36,6 +36,7 @@ struct ConversationBallot: View {
 struct ChatPollEditor: View {
     let chatID: String
     let replyID: String?
+    var sendAs: String?
     let posted: (Message) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
@@ -95,7 +96,7 @@ struct ChatPollEditor: View {
         defer { busy = false }
         do {
             let item = CreateChatPoll(kind: checklist ? "checklist" : "poll", question: topic,
-                                      options: options, multiple: !checklist && multiple, replyToId: replyID)
+                                      options: options, multiple: !checklist && multiple, replyToId: replyID, sendAs: sendAs)
             let message = try await API.shared.post("/api/chats/\(chatID)/polls", item, as: Message.self)
             posted(message)
             dismiss()

@@ -483,6 +483,12 @@ struct ChatView: View {
     @State private var pending = false
     @State private var revision = 0
     @State private var sendKey = UUID()
+    @State private var personalSignature = false
+    @State private var retrySignature: String?
+    private var sendAs: String? {
+        guard chat.isChannel else { return nil }
+        return personalSignature && chat.isOwner == true ? "self" : "channel"
+    }
     @State private var retryText: String?
     @State private var retryReply: String?
     @State private var changing = Set<String>()
@@ -543,7 +549,7 @@ struct ChatView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showingInfo = true } label: {
                     AvatarView(url: chat.avatar, name: chat.displayTitle, size: 36)
-                }.accessibilityLabel("О чате").disabled(chat.secret)
+                }.accessibilityLabel("О чате").accessibilityIdentifier("chat.info").disabled(chat.secret)
             }
         }
         .onChange(of: showingInfo) { _, visible in
@@ -558,7 +564,7 @@ struct ChatView: View {
         .task {
             guard Demo.enabled, !openedDemo else { return }
             openedDemo = true
-            if ["info","history","channelinfo"].contains(Demo.screen) { showingInfo = true }
+            if ["info","channelinfo"].contains(Demo.screen) { showingInfo = true }
             if Demo.screen == "voice" { makingVoice = true }
             if Demo.screen == "viewer" {
                 await load()
@@ -584,13 +590,15 @@ struct ChatView: View {
                 .gramPhotoDestination(album.items[album.start].id, in: photoZoom, reduced: motion.reduced)
         }
         .sheet(isPresented: $makingVoice) {
-            VoiceComposer(chatID: chat.id, replyID: replyTo?.id) { sent in
+            VoiceComposer(chatID: chat.id, replyID: replyTo?.id, sendAs: sendAs) { sent in
+                personalSignature = false
                 replyTo = nil
                 upsert(sent, append: true)
             }
         }
         .sheet(isPresented: $makingPoll) {
-            ChatPollEditor(chatID: chat.id, replyID: replyTo?.id) { sent in
+            ChatPollEditor(chatID: chat.id, replyID: replyTo?.id, sendAs: sendAs) { sent in
+                personalSignature = false
                 replyTo = nil
                 upsert(sent, append: true)
             }
@@ -650,7 +658,7 @@ struct ChatView: View {
                             }.disabled(loadingOlder || destination != nil).font(.gram(14, .semibold)).padding(10).glassCapsule()
                         }
                         ForEach(messages) { message in
-                            MessageView(message: message, peerName: chat.other?.name, design: currentDesign, photoZoom: photoZoom, isGroup: chat.isGroup == true && !chat.isChannel, allowsReactions: chat.allowsReactions,
+                            MessageView(message: message, peerName: chat.isChannel ? chat.displayTitle : chat.other?.name, design: currentDesign, photoZoom: photoZoom, isGroup: chat.isGroup == true && !chat.isChannel, isChannel: chat.isChannel, allowsReactions: chat.allowsReactions,
                                 quotePhoto: message.replyTo.flatMap { photoPaths[$0.id] },
                                 react: { emoji in Task { await react(message, emoji) } },
                                 claim: { Task { await claim(message) } },
@@ -881,6 +889,15 @@ struct ChatView: View {
                 }.padding(.horizontal, 12).glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .transition(motion.inset)
             }
+            if sendAs == "self" && editing == nil {
+                Button { personalSignature = false } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "person.fill")
+                        Text("Следующее сообщение от @\(account.me?.username ?? "меня")").lineLimit(1)
+                        Image(systemName: "xmark.circle.fill")
+                    }.font(.gram(13, .semibold)).padding(.horizontal, 12).frame(height: 32).glassCapsule()
+                }.buttonStyle(.plain).disabled(sending).accessibilityIdentifier("channel.personal")
+            }
             if chat.writable { input }
             else if chat.isChannel {
                 Button { Task { await toggleSound() } } label: {
@@ -896,9 +913,34 @@ struct ChatView: View {
         .animation(motion.feedback, value: receipt)
     }
 
+    private var signaturePicker: some View {
+        let personal = sendAs == "self"
+        let name = personal ? account.me?.name ?? "Мой профиль" : chat.displayTitle
+        return Menu {
+            Button { personalSignature = false } label: {
+                Label(chat.displayTitle, systemImage: personal ? "megaphone" : "checkmark")
+            }.accessibilityIdentifier("channel.asChannel")
+            Button { personalSignature = true } label: {
+                Label("От своего имени", systemImage: personal ? "checkmark" : "person")
+            }.accessibilityIdentifier("channel.asSelf")
+        } label: {
+            AvatarView(url: personal ? account.me?.avatarUrl : chat.avatar, name: name, size: 31)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: personal ? "person.fill" : "megaphone.fill")
+                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 16, height: 16).background(Theme.accent, in: Circle())
+                }.frame(width: 38, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(personal ? "От своего имени" : "От имени канала")
+        .accessibilityValue(name)
+        .accessibilityIdentifier("channel.signature")
+        .disabled(sending)
+    }
+
     private var input: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if editing == nil {
+                if chat.isChannel && chat.isOwner == true { signaturePicker }
                 Menu {
                     Button { addingPhoto = true } label: { Label("Фото", systemImage: "photo") }
                     Button { addingDocument = true } label: { Label("Файл", systemImage: "doc") }
@@ -962,6 +1004,7 @@ struct ChatView: View {
                         let current: Chat = try await API.shared.get(path + "/summary")
                         guard !Task.isCancelled, !showingInfo else { continue }
                         chat = current
+                        if current.isOwner != true { personalSignature = false }
                         if !current.writable {
                             typing = false
                             replyTo = nil
@@ -1018,14 +1061,16 @@ struct ChatView: View {
                 upsert(fresh)
                 cancelEdit()
             } else {
-                if retryText != text || retryReply != replyTo?.id {
+                if retryText != text || retryReply != replyTo?.id || retrySignature != sendAs {
+                    retrySignature = sendAs
                     sendKey = UUID()
                     retryText = text
                     retryReply = replyTo?.id
                 }
-                let payload = ReplyMessageInput(content: text, replyToId: replyTo?.id, clientMessageId: sendKey.uuidString)
+                let payload = ReplyMessageInput(content: text, replyToId: replyTo?.id, clientMessageId: sendKey.uuidString, sendAs: sendAs)
                 let fresh = try await API.shared.post(path + "/messages", payload, as: Message.self)
                 retryText = nil
+                personalSignature = false
                 if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
                 if replyTo?.id == payload.replyToId { replyTo = nil }
                 upsert(fresh, append: true)
@@ -1076,8 +1121,10 @@ struct ChatView: View {
 
     private func upload(_ data: Data, name: String, mime: String) async throws {
         var fields = ["caption": draft.trimmingCharacters(in: .whitespacesAndNewlines), "client_message_id": UUID().uuidString]
+        if let sendAs { fields["send_as"] = sendAs }
         if let reply = replyTo?.id { fields["reply_to_id"] = reply }
         let sent = try await API.shared.upload(path + "/messages/media", file: data, name: name, mime: mime, fields: fields, as: Message.self)
+        personalSignature = false
         if draft.trimmingCharacters(in: .whitespacesAndNewlines) == fields["caption"] { draft = "" }
         if replyTo?.id == fields["reply_to_id"] { replyTo = nil }
         problem = nil
@@ -1147,6 +1194,7 @@ struct MessageView: View {
     var design = ChatDesign()
     var photoZoom: Namespace.ID?
     var isGroup = false
+    var isChannel = false
     var allowsReactions = true
     var quotePhoto: String?
     var react: (String) -> Void = { _ in }
@@ -1205,7 +1253,7 @@ struct MessageView: View {
         if let media = message.mediaUrl, let url = API.shared.media(media),
            message.mediaKind == nil || message.mediaKind == "image" {
             let caption = message.content ?? ""
-            let header = (isGroup && !mine && message.sender != nil) || message.forwardedFrom != nil || message.replyTo != nil
+            let header = isChannel || (isGroup && !mine && message.sender != nil) || message.forwardedFrom != nil || message.replyTo != nil
             ChatPhotoBubble(url: url, hasText: header || !caption.isEmpty) { thumbnail in
                 VStack(alignment: .leading, spacing: 0) {
                     if header {
@@ -1248,7 +1296,19 @@ struct MessageView: View {
 
     @ViewBuilder
     private func messageHeader(_ mine: Bool) -> some View {
-        if isGroup && !mine, let sender = message.sender {
+        if isChannel {
+            let channel = message.senderKind != "user"
+            let author = channel ? peerName ?? message.sender?.name ?? "Канал" : message.sender?.name ?? "Автор"
+            HStack(spacing: 5) {
+                Image(systemName: channel ? "megaphone.fill" : "person.fill").font(.system(size: 10))
+                Text(author).lineLimit(1)
+            }
+            .font(.gram(13, .semibold))
+            .foregroundStyle(mine ? Color.white : Color(hex: 0xa2b9ff))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(channel ? "Канал \(author)" : "Автор \(author)")
+            .accessibilityIdentifier("channel.author." + message.id)
+        } else if isGroup && !mine, let sender = message.sender {
             Text(sender.name).font(.gram(13, .semibold)).foregroundStyle(Theme.palette(for: sender.name).1)
         }
         if let from = message.forwardedFrom {

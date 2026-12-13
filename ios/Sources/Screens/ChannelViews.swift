@@ -255,7 +255,7 @@ struct ChannelPreview: View {
                         Text("Последние публикации").font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.top)
                     }
                     ForEach(posts) { post in
-                        MessageView(message: post, peerName: preview.title, open: { file in
+                        MessageView(message: post, peerName: preview.title, isChannel: true, open: { file in
                             if file.kind == "image" {
                                 photos = PhotoAlbum.messages(posts, selected: post.id, title: preview.title)
                             } else { opened = file }

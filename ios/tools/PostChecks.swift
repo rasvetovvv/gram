@@ -102,6 +102,14 @@ import Foundation
         let encodedGift = GiftPurchaseInput(slug: "rose", toUsername: nil, toCommunity: "studio", message: nil, hideMyName: false, quantity: 1)
         let communityGift = try JSONSerialization.jsonObject(with: encoder.encode(encodedGift)) as! [String: Any]
         precondition(communityGift["to_community"] as? String == "studio" && communityGift["to_username"] == nil)
+        let reply = ReplyMessageInput(content: "Example", replyToId: nil, sendAs: "self")
+        let signedBody = try JSONSerialization.jsonObject(with: encoder.encode(reply)) as! [String: Any]
+        precondition(signedBody["send_as"] as? String == "self")
+        let plainReply = ReplyMessageInput(content: "Hello", replyToId: nil)
+        let plainBody = try JSONSerialization.jsonObject(with: encoder.encode(plainReply)) as! [String: Any]
+        precondition(plainBody["send_as"] == nil)
+        let signature = try decoder.decode(Message.self, from: Data(#"{"id":"test","sender_kind":"channel","sender":{"id":"bc","display_name":"News","username":""},"is_mine":true}"#.utf8))
+        precondition(signature.senderKind == "channel" && signature.sender?.name == "News" && signature.isMine == true)
         let channelDraft = ChannelDraft(title: "Studio", description: "", isPublic: true, handle: "studio", reactions: nil)
         let channelBody = try JSONSerialization.jsonObject(with: encoder.encode(channelDraft)) as! [String: Any]
         precondition(channelBody["is_public"] as? Bool == true && channelBody["handle"] as? String == "studio")

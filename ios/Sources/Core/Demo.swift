@@ -110,7 +110,7 @@ enum Demo {
         case "/api/chats/broadcast/messages":
             body = """
             [{"id":"bc1","content":"Сегодня показываем обновлённую галерею. Теперь фотографии открываются прямо из канала.","media_kind":"image","media_url":"/demo/image-wide","created_at":"2026-12-13T08:00:00Z","reactions":[{"emoji":"🔥","count":24,"mine":true},{"emoji":"❤️","count":12}]},
-             {"id":"bc2","content":"Что ещё добавить в следующий выпуск? Пишите в обсуждении.","created_at":"2026-12-13T09:00:00Z"}]
+             {"id":"bc2","sender_kind":"user","sender":\(me),"content":"Что ещё добавить в следующий выпуск? Пишите в обсуждении.","created_at":"2026-12-13T09:00:00Z"}]
             """
         case "/api/chats/folders":
             body = #"[{"id":"f1","title":"Команда","chat_ids":["c3","c2"],"unread_count":14},{"id":"f2","title":"Друзья","chat_ids":["c1","c4"],"unread_count":2}]"#
@@ -124,6 +124,10 @@ enum Demo {
             body = """
             {"chat":{"id":"c1","kind":"direct","peer":\(lena)},"members":[],"links":[],"files":[],"gifts":[],"messages_count":115,
              "media":[{"kind":"image","url":"/demo/image-wide","message_id":"old-photo","sender_name":"Лена","created_at":"2026-12-01T10:01:00Z"}]}
+            """
+        case "/api/chats/c1/info":
+            body = """
+            {"chat":{"id":"c1","kind":"direct","peer":\(lena)},"members":[{"user":\(lena),"is_owner":false}],"links":[],"files":[],"gifts":[],"messages_count":5,"media":[]}
             """
         case "/api/chats/c1/messages" where screen == "links":
             body = """

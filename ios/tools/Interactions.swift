@@ -65,10 +65,49 @@ final class Interactions: XCTestCase {
         shot("Publisher")
     }
 
+    func testProfileFromChat() {
+        let app = start("chat")
+        let info = app.buttons["chat.info"].firstMatch
+        XCTAssertTrue(info.waitForExistence(timeout: 25))
+        info.tap()
+        let profile = app.buttons["info.peer.profile"].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 15))
+        profile.tap()
+        let page = app.navigationBars["Лена"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["QR-код профиля"].firstMatch.waitForExistence(timeout: 8))
+        shot("PeerFromChat")
+        page.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(profile.waitForExistence(timeout: 12))
+        app.navigationBars["О чате"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(info.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["chat.send"].firstMatch.waitForExistence(timeout: 8))
+        shot("PeerBack")
+    }
+
+    func testChannelSignature() {
+        let app = start("channel")
+        let picker = app.buttons["channel.signature"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 25))
+        XCTAssertFalse(app.buttons["channel.personal"].firstMatch.exists)
+        picker.tap()
+        let personal = app.buttons["От своего имени"].firstMatch
+        XCTAssertTrue(personal.waitForExistence(timeout: 10))
+        shot("SenderIdentity")
+        personal.tap()
+        let reset = app.buttons["channel.personal"].firstMatch
+        XCTAssertTrue(reset.waitForExistence(timeout: 10))
+        shot("PersonalPost")
+        reset.tap()
+        XCTAssertTrue(reset.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(picker.exists)
+    }
+
     func testChannelSubscriber() {
         let reader = start("reader")
         XCTAssertTrue(reader.buttons["channel.mute"].firstMatch.waitForExistence(timeout: 25))
         XCTAssertFalse(reader.buttons["chat.send"].firstMatch.exists)
+        XCTAssertFalse(reader.buttons["channel.signature"].firstMatch.exists)
         XCTAssertFalse(reader.textFields["chat.composer"].firstMatch.exists)
         shot("Subscriber")
     }
@@ -176,6 +215,9 @@ final class Interactions: XCTestCase {
 
     func testOldPhotoLocation() {
         let app = start("history")
+        let info = app.buttons["chat.info"].firstMatch
+        XCTAssertTrue(info.waitForExistence(timeout: 25))
+        info.tap()
         let tile = app.buttons["info.media.old-photo"].firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 25))
         shot("Shelf")

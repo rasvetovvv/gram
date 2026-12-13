@@ -195,6 +195,8 @@ struct ConversationInfo: View {
     let changed: (Chat) -> Void
     let locate: (String) -> Void
     @State private var pendingLocation: String?
+    @State private var profile: User?
+    @State private var initialFetch: Task<Void, Never>?
     @State private var info: ChatDetails?
     @State private var problem: String?
     @State private var tab = 0
@@ -238,7 +240,10 @@ struct ConversationInfo: View {
                 }
             }
             .frame(maxWidth: .infinity).listRowBackground(Color.clear)
-            if let problem { Text(problem).foregroundStyle(Theme.unread) }
+            if let problem {
+                Text(problem).foregroundStyle(Theme.unread)
+                if info == nil { Button("Повторить") { Task { await load() } } }
+            }
             if let info {
                 if chat.isChannel { channelControls }
                 controls(info)
@@ -256,10 +261,14 @@ struct ConversationInfo: View {
         }
         .disabled(busy)
         .navigationTitle(chat.isChannel ? "О канале" : "О чате").navigationBarTitleDisplayMode(.inline)
-        .task {
+        .navigationDestination(item: $profile) { user in ProfileView(username: user.username) }
+        .onAppear {
             if (chat.isChannel && chat.canPublish != true) || (Demo.enabled && Demo.screen == "history") { tab = 1 }
-            await load()
-        }.refreshable { await load() }
+            initialFetch?.cancel()
+            initialFetch = Task { await load() }
+        }
+        .onDisappear { initialFetch?.cancel(); initialFetch = nil }
+        .refreshable { await load() }
         .confirmationDialog("Закрыть группу?", isPresented: $closingGroup, titleVisibility: .visible) {
             Button("Закрыть доступ по ссылке", role: .destructive) { update("/access", Access(isPublic: false)) }
         } message: { Text("Приглашение перестанет действовать. Текущие участники останутся в группе.") }
@@ -389,7 +398,13 @@ struct ConversationInfo: View {
     @ViewBuilder private func controls(_ details: ChatDetails) -> some View {
         Section {
             if chat.kind == "direct", let user = chat.other {
-                NavigationLink(value: user.username) { Label("Профиль", systemImage: "person") }
+                Button { profile = user } label: {
+                    HStack {
+                        Label("Профиль", systemImage: "person")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
+                    }.contentShape(Rectangle())
+                }.accessibilityIdentifier("info.peer.profile")
                 NavigationLink { GiftShopView(recipient: user.username) } label: { Label("Подарить", systemImage: "gift") }
             }
             Button { update("/state", ChatStateInput(muted: chat.muted != true)) } label: {
@@ -439,8 +454,10 @@ struct ConversationInfo: View {
         case 0:
             ForEach(details.members) { member in
                 HStack {
-                    PersonRow(user: member.user, subtitle: member.isOwner ? "Владелец" : member.isChannelAdmin == true ? "Администратор" : "@\(member.user.username)")
-                        .rowLink(member.user.username)
+                    Button { profile = member.user } label: {
+                        PersonRow(user: member.user, subtitle: member.isOwner ? "Владелец" : member.isChannelAdmin == true ? "Администратор" : "@\(member.user.username)")
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                     if chat.isChannel && chat.isOwner == true && !member.isOwner {
                         Menu {
                             Button(member.isChannelAdmin == true ? "Снять права" : "Назначить администратором") {

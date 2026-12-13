@@ -199,6 +199,7 @@ struct Message: Codable, Identifiable, Hashable {
     let id: String
     var chatId: String?
     var senderId: String?
+    var senderKind: String?
     var sender: User?
     var content: String?
     var mediaUrl: String?
@@ -264,6 +265,7 @@ struct ReplyMessageInput: Encodable {
     let content: String
     let replyToId: String?
     var clientMessageId: String?
+    var sendAs: String?
 }
 
 struct ReactionInput: Encodable { let emoji: String }

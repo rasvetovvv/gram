@@ -5,6 +5,7 @@ import AVFoundation
 struct VoiceComposer: View {
     let chatID: String
     let replyID: String?
+    var sendAs: String?
     let posted: (Message) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
@@ -134,6 +135,7 @@ struct VoiceComposer: View {
         do {
             var fields = ["client_message_id": clientID.uuidString, "duration_ms": String(duration),
                           "peaks": bars.map(String.init).joined(separator: ",")]
+            if let sendAs { fields["send_as"] = sendAs }
             if let replyID { fields["reply_to_id"] = replyID }
             let data = try Data(contentsOf: file, options: .mappedIfSafe)
             let message = try await API.shared.upload("/api/chats/\(chatID)/voice", file: data, name: "voice.m4a",

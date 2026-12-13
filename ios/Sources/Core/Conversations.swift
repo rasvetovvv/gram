@@ -36,6 +36,7 @@ struct CreateChatPoll: Encodable {
     let options: [String]
     let multiple: Bool
     let replyToId: String?
+    var sendAs: String?
 }
 struct ChatFolder: Decodable, Identifiable {
     let id: String
