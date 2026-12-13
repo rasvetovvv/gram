@@ -1,0 +1,355 @@
+import SwiftUI
+
+extension GramText {
+    func attributed(tint: Color = Theme.accent) -> AttributedString {
+        var result = AttributedString()
+        for part in parts {
+            var run = AttributedString(part.text)
+            var intent: InlinePresentationIntent = []
+            if part.styles.contains(.bold) { intent.insert(.stronglyEmphasized) }
+            if part.styles.contains(.italic) { intent.insert(.emphasized) }
+            if part.styles.contains(.code) { intent.insert(.code); run.font = .system(.callout, design: .monospaced) }
+            if !intent.isEmpty { run.inlinePresentationIntent = intent }
+            if part.styles.contains(.underline) { run.underlineStyle = .single }
+            if part.styles.contains(.strike) { run.strikethroughStyle = .single }
+            if let url = part.url {
+                run.link = url
+                run.foregroundColor = tint
+                run.underlineStyle = .single
+            }
+            result += run
+        }
+        return result
+    }
+}
+
+struct CommunityInfo: Decodable, Identifiable {
+    let id: String
+    let slug: String
+    let title: String
+    let description: String
+    let avatarUrl: String?
+    let isVerified: Bool
+    let isMember: Bool
+    let isOwner: Bool
+    let isPrivate: Bool
+    let role: String?
+    let isPaid: Bool
+    let membersCount: Int
+    let postsCount: Int
+}
+
+private struct CardDetails {
+    var title: String
+    var detail: String
+    var picture: String?
+    var gift: GiftSummary?
+    var round = false
+    var verified = false
+}
+
+private struct Auction: Decodable {
+    struct Lot: Decodable {
+        let giftId: String
+        let name: String
+        let serialNumber: Int
+        let imageUrl: String?
+        let designSlug: String?
+        let model: String?
+        let accent: String?
+    }
+    let lot: Lot
+    let nextMinBid: Int
+    let bidsCount: Int
+    let status: String
+}
+private struct ReleaseInfo: Decodable {
+    let design: GiftModelItem
+    let title: String
+    let giftsLeft: Int
+    let totalGifts: Int
+}
+private struct OrganizationInfo: Decodable {
+    struct Badge: Decodable { let name: String }
+    let organization: Badge
+    let membersCount: Int
+}
+
+extension GramLink {
+    fileprivate var heading: (name: String, icon: String) {
+        switch kind {
+        case .post: ("Публикация", "text.bubble.fill")
+        case .profile: ("Профиль", "person.fill")
+        case .community: ("Сообщество", "person.3.fill")
+        case .channel: ("Канал", "megaphone.fill")
+        case .invite: ("Приглашение", "person.badge.plus")
+        case .tag: ("Хештег", "number")
+        case .gift: ("Подарок", "gift.fill")
+        case .auction: ("Аукцион", "hammer.fill")
+        case .release: ("Выпуск подарков", "sparkles")
+        case .organization: ("Организация", "building.2.fill")
+        case .chat: ("Чат", "bubble.left.and.bubble.right.fill")
+        case .archive: ("Архив", "archivebox.fill")
+        case .page: ("GRAM", "link")
+        case .external: ("Ссылка", "globe")
+        }
+    }
+
+    fileprivate var fallback: CardDetails {
+        let title: String
+        switch kind {
+        case .tag: title = "#" + key
+        case .profile, .channel, .community: title = "@" + key
+        case .page: title = Self.pageNames[key] ?? "GRAM"
+        case .external: title = key
+        default: title = heading.name
+        }
+        return CardDetails(title: title, detail: kind == .external ? url.path : "imlarp.xyz")
+    }
+
+    /// Reading a card must never register a profile visit, join a group,
+    /// mark a chat read, or request a URL from a third party.
+    fileprivate func details() async throws -> CardDetails {
+        let api = API.shared
+        switch kind {
+        case .post:
+            let post: Post = try await api.get("/api/feed/" + key)
+            let title = post.communityTitle ?? post.author?.name ?? "Публикация"
+            if post.sensitive == true { return CardDetails(title: title, detail: "Материал 18+") }
+            let caption = post.content.flatMap { $0.isEmpty ? nil : $0 }
+            return CardDetails(title: title, detail: caption ?? post.fileName ?? (post.videoUrl != nil ? "Видео" : "Фото"),
+                               picture: post.picture, verified: post.communityVerified ?? post.author?.verified ?? false)
+        case .community:
+            let value: CommunityInfo = try await api.get("/api/communities/" + key)
+            return CardDetails(title: value.title, detail: "\(value.membersCount) участн. · \(value.postsCount) публ.",
+                               picture: value.avatarUrl, round: true, verified: value.isVerified)
+        case .channel, .invite:
+            let route: ChannelAddress = kind == .channel ? .handle(key) : .invitation(key)
+            let value: ChatInvitation = try await api.get(route.endpoint)
+            let count = value.isChannel ? "подписч." : "участн."
+            return CardDetails(title: value.title, detail: "\(value.isChannel ? "Канал" : "Группа") · \(value.membersCount) \(count)",
+                               picture: value.avatarUrl, round: true)
+        case .profile:
+            let result: SearchResults = try await api.get("/api/search?q=" + key + "&limit=6")
+            guard let user = result.people?.first(where: { $0.username.lowercased() == key }) else { return fallback }
+            return CardDetails(title: user.name, detail: "@" + key, picture: user.avatarUrl, round: true, verified: user.verified)
+        case .gift:
+            if UUID(uuidString: key) == nil {
+                let item: GiftModelItem = try await api.get("/api/gifts/catalog/" + key)
+                return CardDetails(title: item.name, detail: "\(item.priceStars) ★", gift: item.summary)
+            }
+            let item: GiftSummary = try await api.get("/api/gifts/" + key)
+            return CardDetails(title: item.name ?? "Подарок", detail: [item.serialNumber.map { "#\($0)" }, item.modelName, item.rarity].compactMap { $0 }.joined(separator: " · "), gift: item)
+        case .auction:
+            let item: Auction = try await api.get("/api/gifts/auctions/" + key)
+            let lot = item.lot
+            let gift = GiftSummary(id: lot.giftId, name: lot.name, imageUrl: lot.imageUrl, accent: lot.accent, designSlug: lot.designSlug, model: lot.model)
+            return CardDetails(title: "\(lot.name) #\(lot.serialNumber)", detail: item.status == "active" ? "От \(item.nextMinBid) ★ · ставок \(item.bidsCount)" : "Аукцион завершён", gift: gift)
+        case .release:
+            let item: ReleaseInfo = try await api.get("/api/gifts/releases/" + key)
+            return CardDetails(title: item.title, detail: "Осталось \(item.giftsLeft) из \(item.totalGifts)", gift: item.design.summary)
+        case .organization:
+            let org: OrganizationInfo = try await api.get("/api/organizations/\(key)/card")
+            return CardDetails(title: org.organization.name, detail: "\(org.membersCount) участн.")
+        default: return fallback
+        }
+    }
+}
+
+struct GramLinkCard: View {
+    let link: GramLink
+    var mine = false
+    var title: String?
+    @State private var content: CardDetails?
+    private var color: Color { mine ? .white : Color(hex: 0x9caaff) }
+    var body: some View {
+        let item = content ?? link.fallback
+        Link(destination: link.url) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(link.heading.name, systemImage: link.heading.icon)
+                        .font(.gram(12, .bold)).foregroundStyle(color).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(title ?? item.title).font(.gram(15, .semibold)).lineLimit(2)
+                        if item.verified { VerifiedMark(size: 13) }
+                    }
+                    if !item.detail.isEmpty {
+                        Text(item.detail).font(.gram(13)).foregroundStyle(.white.opacity(0.78)).lineLimit(2)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if let gift = item.gift {
+                    GiftArt(gift: gift, size: 60)
+                } else if let path = item.picture {
+                    if item.round {
+                        AvatarView(url: path, name: item.title, size: 50)
+                    } else {
+                        SharedPhotoTile(path: path).frame(width: 60, height: 60)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                } else if item.round {
+                    AvatarView(url: nil, name: item.title, size: 46)
+                } else {
+                    Image(systemName: link.kind == .external ? "arrow.up.right" : "chevron.right")
+                        .font(.caption.bold()).foregroundStyle(color.opacity(0.74))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(mine ? Color.black.opacity(0.15) : Theme.accent.opacity(0.12))
+            .overlay(alignment: .leading) { Rectangle().fill(color).frame(width: 3) }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("link.card." + String(describing: link.kind))
+        .task(id: link) {
+            content = nil
+            let value = try? await link.details()
+            if !Task.isCancelled { content = value }
+        }
+        .contextMenu { Button("Копировать ссылку") { UIPasteboard.general.url = link.url } }
+    }
+}
+
+struct LinkedResource: View {
+    let link: GramLink
+    @State private var post: Post?
+    @State private var gift: GiftSummary?
+    @State private var model: GiftModelItem?
+    @State private var problem: String?
+    @State private var showPurchase = false
+
+    var body: some View {
+        Group {
+            if let post { PostDetailView(post: post) }
+            else if let gift { GiftSheet(gift: gift, owner: gift.isOwnedByMe == true) }
+            else if let model {
+                VStack(spacing: 16) {
+                    GiftArt(gift: model.summary, size: 160)
+                    Text(model.name).font(.title2.bold())
+                    if let note = model.description { Text(note).multilineTextAlignment(.center) }
+                    Button("Выбрать получателя · \(model.priceStars) ★") { showPurchase = true }
+                        .buttonStyle(.borderedProminent).disabled(model.soldOut == true)
+                }.padding().sheet(isPresented: $showPurchase) { GiftBuySheet(model: model, recipient: "") }
+            } else if let problem {
+                ContentUnavailableView {
+                    Label("Не удалось открыть", systemImage: "link")
+                } description: { Text(problem) } actions: {
+                    Button("Повторить") { Task { await load() } }
+                    Button("Открыть на сайте") { UIApplication.shared.open(link.url) }
+                }
+            } else { ProgressView() }
+        }
+        .task(id: link) { await load() }
+    }
+
+    private func load() async {
+        problem = nil
+        do {
+            switch link.kind {
+            case .post: post = try await API.shared.get("/api/feed/" + link.key, as: Post.self)
+            case .gift where UUID(uuidString: link.key) != nil:
+                gift = try await API.shared.get("/api/gifts/" + link.key, as: GiftSummary.self)
+            case .gift: model = try await API.shared.get("/api/gifts/catalog/" + link.key, as: GiftModelItem.self)
+            case .chat:
+                let details: ChatDetails = try await API.shared.get("/api/chats/\(link.key)/info")
+                if !Task.isCancelled { NotificationCenter.default.post(name: .gramEnterChat, object: details.chat) }
+            default: break
+            }
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+}
+
+struct CommunityPage: View {
+    let slug: String
+    @State private var community: CommunityInfo?
+    @State private var posts: [Post] = []
+    @State private var composing = false
+    @State private var busy = false
+    @State private var leaving = false
+    @State private var problem: String?
+    private var path: String { "/api/communities/" + slug }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                if let info = community {
+                    VStack(spacing: 10) {
+                        AvatarView(url: info.avatarUrl, name: info.title, size: 96)
+                        HStack(spacing: 5) {
+                            Text(info.title).font(.gram(24, .bold))
+                            if info.isVerified { VerifiedMark(size: 18) }
+                        }
+                        Text("@\(info.slug) · \(info.membersCount) участн. · \(info.postsCount) публ.")
+                            .font(.subheadline).foregroundStyle(Theme.muted)
+                        if !info.description.isEmpty { RichText(text: info.description) }
+                        HStack {
+                            if info.isOwner || info.role == "admin" {
+                                Button("Написать пост") { composing = true }.buttonStyle(.borderedProminent)
+                            }
+                            if !info.isOwner {
+                                if info.isMember {
+                                    Button("Выйти") { leaving = true }.buttonStyle(.bordered)
+                                } else if info.isPaid || info.isPrivate {
+                                    Button("Условия вступления") { UIApplication.shared.open(API.shared.url("/c/" + slug)) }
+                                } else {
+                                    Button("Вступить") { Task { await changeMembership(false) } }.buttonStyle(.borderedProminent)
+                                }
+                            }
+                            ShareLink(item: API.shared.url("/c/" + info.slug)) { Image(systemName: "square.and.arrow.up").padding(8) }
+                        }.disabled(busy)
+                    }.padding().multilineTextAlignment(.center)
+                    Divider()
+                    if info.isPrivate && !info.isMember {
+                        Label("Закрытое сообщество", systemImage: "lock").padding()
+                    } else if posts.isEmpty && problem == nil {
+                        Text("Пока нет публикаций").foregroundStyle(Theme.muted).padding()
+                    }
+                    ForEach(posts) { item in PostView(post: item) }
+                } else if problem == nil { ProgressView().padding() }
+                if let problem {
+                    Text(problem).foregroundStyle(Theme.unread).padding()
+                    Button("Повторить") { Task { await load() } }
+                }
+            }
+        }
+        .background(Theme.canvas)
+        .navigationTitle("Сообщество").navigationBarTitleDisplayMode(.inline)
+        .task(id: slug) { await load() }
+        .refreshable { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: PostChange.notification)) { event in
+            (event.object as? PostChange)?.apply(to: &posts, in: .other)
+        }
+        .confirmationDialog("Выйти из сообщества?", isPresented: $leaving, titleVisibility: .visible) {
+            Button("Выйти", role: .destructive) { Task { await changeMembership(true) } }
+        }
+        .sheet(isPresented: $composing) {
+            ComposeView(communitySlug: slug) { post in
+                posts.removeAll { $0.id == post.id }
+                posts.insert(post, at: 0)
+                Task { await load() }
+            }
+        }
+    }
+
+    private func load() async {
+        do {
+            let item: CommunityInfo = try await API.shared.get(path)
+            if item.isPrivate && !item.isMember { posts = [] }
+            else { posts = try await API.shared.get(path + "/posts") }
+            community = item
+            problem = nil
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+
+    private func changeMembership(_ leave: Bool) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            if leave { community = try await API.shared.delete(path + "/leave", as: CommunityInfo.self) }
+            else { community = try await API.shared.post(path + "/join", as: CommunityInfo.self) }
+            await load()
+        } catch { problem = error.localizedDescription }
+    }
+}

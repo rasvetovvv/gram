@@ -69,6 +69,18 @@ final class Interactions: XCTestCase {
         shot("Subscriber")
     }
 
+    func testChannelLinkPreview() {
+        let app = start("links")
+        let card = app.descendants(matching: .any)["link.card.channel"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 25))
+        shot("Cards")
+        center(card, in: app).tap()
+        XCTAssertTrue(app.buttons["Подписаться"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Публичная запись"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["chat.send"].firstMatch.exists)
+        shot("ChannelPreview")
+    }
+
     func testInputAndReply() {
         let app = start("keyboard")
         let send = app.buttons["chat.send"].firstMatch

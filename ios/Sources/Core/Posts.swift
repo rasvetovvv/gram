@@ -31,7 +31,8 @@ struct PostComplaint: Encodable {
 struct PostAudience: Decodable {
     let conversations: [Target]
     let people: [Target]
-    let channels: [Target]
+    let channels: [Target] // Communities in the original API.
+    let broadcasts: [Target]?
 
     struct Target: Decodable, Identifiable {
         let kind: String
@@ -41,6 +42,7 @@ struct PostAudience: Decodable {
         let avatarUrl: String?
         let isSelf: Bool?
 
+        var publishes: Bool { kind == "channel" || kind == "broadcast" }
         var destination: PostDelivery.Address { .init(kind: kind, id: id) }
         var name: String {
             if isSelf == true { return "Избранное" }

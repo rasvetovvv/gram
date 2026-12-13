@@ -195,29 +195,7 @@ struct RichText: View {
     var size: CGFloat = 16
 
     var body: some View {
-        Text(attributed)
-            .font(.gram(size))
-            .tint(Theme.accent)
-    }
-
-    private var attributed: AttributedString {
-        var result = AttributedString()
-        let words = text.split(separator: " ", omittingEmptySubsequences: false)
-        for (index, word) in words.enumerated() {
-            var piece = AttributedString(String(word))
-            let clean = word.trimmingCharacters(in: .punctuationCharacters.subtracting(CharacterSet(charactersIn: "#@_")))
-            if clean.count > 1, clean.hasPrefix("#") || clean.hasPrefix("@") {
-                let name = String(clean.dropFirst())
-                let path = clean.hasPrefix("#") ? "/tag/\(name)" : "/u/\(name)"
-                if let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), !encoded.isEmpty {
-                    piece.link = API.shared.url(path.replacingOccurrences(of: name, with: encoded))
-                    piece.foregroundColor = Theme.accent
-                }
-            }
-            result += piece
-            if index < words.count - 1 { result += AttributedString(" ") }
-        }
-        return result
+        Text(GramText(text).attributed()).font(.gram(size)).tint(Theme.accent)
     }
 }
 
@@ -225,6 +203,7 @@ struct RichText: View {
 struct ComposeView: View {
     /// Set to write on this person's wall instead of the feed.
     var wallUsername: String? = nil
+    var communitySlug: String? = nil
     let posted: (Post) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -378,7 +357,8 @@ struct ComposeView: View {
             if let previousPayload, previousPayload != payload { publicationKey = UUID().uuidString }
             previousPayload = payload
             payload.clientPostId = publicationKey
-            let post = try await API.shared.post("/api/feed", payload, as: Post.self)
+            let path = communitySlug.map { "/api/communities/\($0)/posts" } ?? "/api/feed"
+            let post = try await API.shared.post(path, payload, as: Post.self)
             posted(post)
             dismiss()
         } catch { problem = error.localizedDescription }

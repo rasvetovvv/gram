@@ -5,6 +5,30 @@ import Foundation
     static func main() throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let rich = GramText("**Всем *привет***, @Lena! #Дизайн\n[Канал](https://imlarp.xyz/ch/gram_studio) \u{60}@ignored\u{60}")
+        precondition(rich.parts.compactMap(\.url).count == 3)
+        precondition(rich.card?.kind == .channel)
+        precondition(GramText("a@b.test").card == nil)
+        precondition(GramText("https://imlarp.xyz.bad.test/c/demo").card?.kind == .external)
+        precondition(GramText("(imlarp.xyz/c/demo).").card?.kind == .community)
+        precondition(GramText("https://imlarp.xyz/profile/@Lena").card?.key == "lena")
+        precondition(GramText("@Lena").card?.kind == .profile)
+        precondition(GramText("#Подарки").card?.key == "подарки")
+        precondition(GramText("/tags/Подарки").card?.kind == .tag)
+        precondition(GramText("https://imlarp.xyz/post/one?x=1#here").card?.url.fragment == "here")
+        precondition(GramText("https://test.com/a(b)").card?.url.path == "/a(b)")
+        precondition(GramText("__подчёркнуто__ ~~зачёркнуто~~ *курсив*").parts.first?.styles.contains(.underline) == true)
+        precondition(GramText("**жирный *курсив* текст**").parts.contains { $0.styles.contains([.bold,.italic]) })
+        precondition(GramText("\u{60}https://imlarp.xyz/post/abc\u{60}").card == nil)
+        let samples: [(String, GramLink.Kind)] = [
+            ("/chats?chat=ab-12",.chat), ("/chats?filter=archived",.archive), ("/join/a_B-2",.invite),
+            ("/gift/ab",.gift), ("/gift/auction/ab",.auction), ("/gift/release/ab",.release),
+            ("/communities/demo",.community), ("/organizations/id",.organization), ("/post/id",.post),
+            ("/u/lena",.profile), ("/c/demo",.community), ("/ch/studio",.channel)
+        ]
+        for (sample, kind) in samples {
+            precondition(GramText(sample).card?.kind == kind, "Failed link \(sample)")
+        }
         let channelJSON = #"{"id":"ch1","kind":"channel","is_group":true,"is_public":true,"channel_handle":"ch_updates","can_publish":false,"channel_reactions":true}"#
         var channel = try decoder.decode(Chat.self, from: Data(channelJSON.utf8))
         precondition(channel.isChannel && !channel.writable && channel.allowsReactions)

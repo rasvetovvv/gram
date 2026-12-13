@@ -172,7 +172,7 @@ struct PostForward: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 10) {
-                SearchField(text: $query, prompt: "Чат, имя или канал").padding(.horizontal, 16)
+                SearchField(text: $query, prompt: "Чат, имя, канал или сообщество").padding(.horizontal, 16)
                 if !selected.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -199,10 +199,10 @@ struct PostForward: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() }.disabled(sending) } }
             .task(id: query) { await search() }
-            .confirmationDialog("Опубликовать ссылку в выбранных каналах?", isPresented: $confirmChannel, titleVisibility: .visible) {
+            .confirmationDialog("Опубликовать ссылку?", isPresented: $confirmChannel, titleVisibility: .visible) {
                 Button("Отправить всем выбранным") { Task { await send() } }
             } message: {
-                Text(selected.filter { $0.kind == "channel" }.map(\.name).joined(separator: ", "))
+                Text(selected.filter(\.publishes).map { ($0.kind == "broadcast" ? "Канал · " : "Сообщество · ") + $0.name }.joined(separator: "\n"))
             }
         }
         .interactiveDismissDisabled(sending)
@@ -210,14 +210,15 @@ struct PostForward: View {
 
     @ViewBuilder private var results: some View {
         if let matches {
-            if matches.channels.isEmpty && matches.people.isEmpty && matches.conversations.isEmpty {
+            if matches.channels.isEmpty && (matches.broadcasts ?? []).isEmpty && matches.people.isEmpty && matches.conversations.isEmpty {
                 ContentUnavailableView("Никого не найдено", systemImage: "magnifyingglass",
                                        description: Text("Попробуйте другое имя или ник."))
             } else {
                 List {
                     section("Чаты", matches.conversations)
                     section("Люди", matches.people)
-                    section("Каналы", matches.channels)
+                    section("Каналы", matches.broadcasts ?? [])
+                    section("Сообщества", matches.channels)
                 }
                 .listStyle(.plain).scrollDismissesKeyboard(.interactively)
             }
@@ -261,7 +262,7 @@ struct PostForward: View {
                 TextField("Комментарий", text: $comment, axis: .vertical)
                     .lineLimit(1...4).padding(12).background(Theme.surface, in: RoundedRectangle(cornerRadius: 21))
                 Button {
-                    if selected.contains(where: { $0.kind == "channel" }) { confirmChannel = true }
+                    if selected.contains(where: \.publishes) { confirmChannel = true }
                     else { Task { await send() } }
                 } label: {
                     Group {

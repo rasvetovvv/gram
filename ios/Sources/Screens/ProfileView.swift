@@ -790,7 +790,7 @@ struct GiftSheet: View {
                     action("В шапку", "sparkles") { await showcase(ShowcaseInput(featuredGiftId: gift.id)) }
                     action("У имени", "textformat") { await showcase(ShowcaseInput(nameGiftId: gift.id)) }
                 }
-                ShareLink(item: API.shared.url("/gift/\(gift.slug ?? gift.id)")) {
+                ShareLink(item: API.shared.url("/gift/\(gift.id)")) {
                     label("Поделиться", "square.and.arrow.up")
                 }
                 .buttonStyle(.plain)

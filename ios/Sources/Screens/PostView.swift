@@ -14,6 +14,7 @@ struct PostView: View {
     @State private var receipt: String?
     @State private var revealed = false
     @State private var pictureIndex = 0
+    @State private var ratio: CGFloat = 1.65
     @State private var photoAlbum: PhotoAlbum?
     @Environment(\.gramMotion) private var motion
     @Namespace private var postZoom
@@ -24,7 +25,7 @@ struct PostView: View {
     private var liked: Bool { post.isLiked ?? post.likedByMe ?? false }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             if let by = post.repostedBy {
                 Label("Репост · \(by.name)", systemImage: "arrow.2.squarepath")
                     .font(.gram(13, .medium)).foregroundStyle(Theme.muted).padding(.horizontal, 16)
@@ -44,9 +45,15 @@ struct PostView: View {
                 .disabled(busy)
             }.padding(.leading, 16).padding(.trailing, 8)
             if let text = post.content, !text.isEmpty {
-                let content = RichText(text: text).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
-                if linked { NavigationLink(value: post) { content }.buttonStyle(.plain) }
-                else { content.textSelection(.enabled) }
+                let rich = GramText(text)
+                let content = Text(rich.attributed()).font(.gram(16)).lineSpacing(3).tint(Theme.accent)
+                    .padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
+                if linked && !rich.parts.contains(where: { $0.url != nil }) {
+                    NavigationLink(value: post) { content }.buttonStyle(.plain)
+                } else { content.textSelection(.enabled) }
+                if post.linkUrl == nil, post.pictures.isEmpty, post.sensitive != true, let link = rich.card {
+                    GramLinkCard(link: link).padding(.horizontal, 16)
+                }
             }
             attachments
             if let poll = post.poll {
@@ -97,7 +104,7 @@ struct PostView: View {
     @ViewBuilder private var header: some View {
         if let channel = post.communityTitle {
             HStack(spacing: 10) {
-                AvatarView(url: post.communityAvatarUrl, name: channel, size: 38)
+                AvatarView(url: post.communityAvatarUrl, name: channel, size: 42)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(channel).font(.gram(15, .semibold))
@@ -106,10 +113,12 @@ struct PostView: View {
                     subtitle(post.communitySlug)
                 }
             }
+            .contentShape(Rectangle())
+            .rowLink(optional: post.communitySlug.flatMap { GramLink(API.shared.url("/c/" + $0)) })
         } else if let author = post.author {
             NavigationLink(value: author.username) {
                 HStack(spacing: 10) {
-                    AvatarView(url: author.avatarUrl, name: author.name, size: 38)
+                    AvatarView(url: author.avatarUrl, name: author.name, size: 42)
                     VStack(alignment: .leading, spacing: 2) {
                         NameLine(user: author, size: 15, weight: .semibold)
                         subtitle(author.username)
@@ -190,23 +199,29 @@ struct PostView: View {
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20))
             }.buttonStyle(.plain).padding(.horizontal, 12)
         } else if !post.pictures.isEmpty {
-            TabView(selection: $pictureIndex) {
-                ForEach(Array(post.pictures.enumerated()), id: \.offset) { index, item in
-                    AsyncImage(url: API.shared.media(item)) { phase in
-                        if let image = phase.image { image.resizable().scaledToFit() }
-                        else if phase.error != nil { Image(systemName: "photo").foregroundStyle(Theme.muted) }
-                        else { ProgressView() }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gramPhotoSource(String(index), in: postZoom)
-                    .onTapGesture { showPicture(index) }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel("Открыть фото \(index + 1)")
-                    .tag(index)
+            Color.clear.aspectRatio(ratio, contentMode: .fit)
+                .overlay {
+                    TabView(selection: $pictureIndex) {
+                        ForEach(Array(post.pictures.enumerated()), id: \.offset) { index, item in
+                            PostPicture(path: item)
+                                .contentShape(Rectangle())
+                                .gramPhotoSource(String(index), in: postZoom)
+                                .onTapGesture { showPicture(index) }
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityLabel("Открыть фото \(index + 1)")
+                                .tag(index)
+                        }
+                    }.tabViewStyle(.page(indexDisplayMode: .never))
                 }
-            }.tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 300).background(Theme.surface)
+                .background(Theme.surface)
+                .task(id: post.pictures) {
+                    if !post.pictures.indices.contains(pictureIndex) { pictureIndex = 0 }
+                    guard let path = post.pictures.first, let url = API.shared.media(path),
+                          let picture = try? await PhotoStore.shared.image(url, maxPixel: 1440),
+                          picture.size.height > 0, !Task.isCancelled else { return }
+                    let aspect = picture.size.width / picture.size.height
+                    withAnimation(motion.layout) { ratio = min(3.2, max(0.74, aspect)) }
+                }
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 if post.pictures.count > 1 {
@@ -220,8 +235,8 @@ struct PostView: View {
         if let file = API.shared.media(post.fileUrl), ["http", "https"].contains(file.scheme?.lowercased() ?? "") {
             Link(destination: file) { Label(post.fileName ?? "Документ", systemImage: "doc") }.padding(.horizontal, 16)
         }
-        if let value = post.linkUrl, let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-            Link(destination: url) { Label(post.linkTitle ?? value, systemImage: "link").lineLimit(2) }.padding(.horizontal, 16)
+        if let value = post.linkUrl, let url = URL(string: value), let card = GramLink(url), post.sensitive != true || revealed {
+            GramLinkCard(link: card, title: post.linkTitle).padding(.horizontal, 16)
         }
     }
 
@@ -237,6 +252,9 @@ struct PostView: View {
             Button { run(.repost) } label: {
                 chip(post.repostsCount ?? 0, "arrow.2.squarepath", tint: post.isReposted == true ? Theme.online : .white)
             }.accessibilityLabel("Репосты: \(post.repostsCount ?? 0)")
+            Button { panel = .send } label: {
+                Image(systemName: "paperplane").font(.gram(16, .medium)).frame(width: 34, height: 40)
+            }.accessibilityLabel("Отправить в чат")
             Spacer(minLength: 0)
             if let views = post.viewsCount, views > 0 {
                 let count = Label(views.formatted(.number.notation(.compactName)), systemImage: "eye")
@@ -247,7 +265,7 @@ struct PostView: View {
             Button { run(.bookmark) } label: {
                 Image(systemName: post.isBookmarked == true ? "bookmark.fill" : "bookmark")
                     .font(.gram(15, .semibold)).foregroundStyle(post.isBookmarked == true ? Theme.accent : .white)
-                    .frame(width: 38, height: 38).glassCircle()
+                    .frame(width: 34, height: 40).contentShape(Rectangle())
                     .contentTransition(motion.reduced ? .opacity : .symbolEffect(.replace))
                     .animation(motion.feedback, value: post.isBookmarked)
             }.accessibilityLabel(post.isBookmarked == true ? "Убрать из сохранённого" : "Сохранить")
@@ -264,7 +282,7 @@ struct PostView: View {
                 .contentTransition(motion.reduced ? .opacity : .numericText(value: Double(value)))
         }
         .font(.gram(14, .semibold)).foregroundStyle(tint)
-        .padding(.horizontal, 10).frame(height: 36).glassCapsule(interactive: true)
+        .padding(.horizontal, 5).frame(minWidth: 40, minHeight: 40).contentShape(Rectangle())
         .animation(motion.feedback, value: value)
         .animation(motion.feedback, value: icon)
     }
@@ -375,6 +393,29 @@ private struct PostPollView: View {
                 }
                 .font(.gram(13)).foregroundStyle(Theme.muted)
             }
+        }
+    }
+}
+
+private struct PostPicture: View {
+    let path: String
+    @State private var picture: UIImage?
+    @State private var failed = false
+    var body: some View {
+        Group {
+            if let picture { Image(uiImage: picture).resizable().scaledToFit() }
+            else if failed { Image(systemName: "photo").foregroundStyle(Theme.muted) }
+            else { ProgressView() }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: path) {
+            picture = nil
+            failed = false
+            guard let url = API.shared.media(path) else { failed = true; return }
+            do {
+                let image = try await PhotoStore.shared.image(url, maxPixel: 1440)
+                if !Task.isCancelled { picture = image }
+            } catch { if !Task.isCancelled { failed = true } }
         }
     }
 }

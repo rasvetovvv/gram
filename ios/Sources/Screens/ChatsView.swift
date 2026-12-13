@@ -1276,16 +1276,24 @@ struct MessageView: View {
     }
 
     private func messageText(_ text: String, mine: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            if !text.contains(where: { $0.isNewline }) {
-                HStack(alignment: .lastTextBaseline, spacing: 7) {
-                    Text(text).font(design.textFont).lineLimit(1).fixedSize()
+        let rich = GramText(text)
+        let tint = mine ? Color.white : Color(hex: 0x9cbcff)
+        let value = rich.attributed(tint: tint)
+        return VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                if !text.contains(where: { $0.isNewline }) {
+                    HStack(alignment: .lastTextBaseline, spacing: 7) {
+                        Text(value).font(design.textFont).lineLimit(1).fixedSize()
+                        stamp(mine)
+                    }
+                }
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(value).font(design.textFont).fixedSize(horizontal: false, vertical: true)
                     stamp(mine)
                 }
-            }
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(text).font(design.textFont).fixedSize(horizontal: false, vertical: true)
-                stamp(mine)
+            }.tint(tint)
+            if let card = rich.card {
+                GramLinkCard(link: card, mine: mine).frame(maxWidth: 276)
             }
         }
     }

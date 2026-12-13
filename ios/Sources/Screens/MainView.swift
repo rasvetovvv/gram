@@ -55,6 +55,9 @@ struct MainView: View {
                         ForEach(AppSection.allCases) { item in
                             NavigationStack(path: path(item)) {
                                 screen(item)
+                                    .navigationDestination(for: GramLink.self) { link in
+                                        destination(link)
+                                    }
                                     .navigationDestination(for: ChannelAddress.self) { address in
                                         ChannelPreview(address: address) { enter($0) }
                                     }
@@ -78,6 +81,7 @@ struct MainView: View {
                 tabBar.transition(motion.inset)
             }
         }
+        .environment(\.openURL, OpenURLAction { url in route(url) })
         .animation(motion.layout, value: nested)
         .onReceive(NotificationCenter.default.publisher(for: .gramChannelClosed)) { _ in
             paths[.chats] = NavigationPath()
@@ -99,6 +103,48 @@ struct MainView: View {
         case .chats: ChatsView(path: path(.chats))
         case .contacts: ContactsView()
         case .settings: SettingsView()
+        }
+    }
+
+    private func route(_ url: URL) -> OpenURLAction.Result {
+        guard let link = GramLink(url) else { return .systemAction }
+        switch link.kind {
+        case .external, .auction, .organization, .release: return .systemAction
+        case .channel: paths[section, default: NavigationPath()].append(ChannelAddress.handle(link.key))
+        case .invite: paths[section, default: NavigationPath()].append(ChannelAddress.invitation(link.key))
+        case .archive:
+            paths[.chats] = NavigationPath([ChatsRoute.archive])
+            page = .chats
+        case .page:
+            guard url.query == nil && url.fragment == nil else { return .systemAction }
+            let tabs: [String: AppSection] = ["":.home, "discover":.explore, "notifications":.alerts,
+                                               "contacts":.contacts, "settings":.settings, "chats":.chats]
+            if let target = tabs[link.key] {
+                paths[target] = NavigationPath()
+                page = target
+            } else if ["appearance","saved","premium","stars","gifts"].contains(link.key) {
+                paths[section, default: NavigationPath()].append(link)
+            } else { return .systemAction }
+        default: paths[section, default: NavigationPath()].append(link)
+        }
+        return .handled
+    }
+
+    @ViewBuilder private func destination(_ link: GramLink) -> some View {
+        switch link.kind {
+        case .profile: ProfileView(username: link.key)
+        case .community: CommunityPage(slug: link.key)
+        case .tag:
+            PostListView(title: "#" + link.key, source: "/api/feed?hashtag=" + (link.key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? link.key))
+        case .page:
+            switch link.key {
+            case "appearance": AppearanceView()
+            case "saved": PostListView(title: "Сохранённое", source: "/api/feed/bookmarks")
+            case "premium": PremiumView()
+            case "stars": StarsView()
+            default: GiftShopView()
+            }
+        default: LinkedResource(link: link)
         }
     }
 

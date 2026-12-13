@@ -41,7 +41,7 @@ enum Demo {
             if let first = try? decoder.decode([Post].self, from: Data(posts.utf8)).first {
                 return [.home: NavigationPath([first])]
             }
-        case "chat", "info", "group", "transfer", "voice", "keyboard", "photos", "viewer", "history":
+        case "links", "chat", "info", "group", "transfer", "voice", "keyboard", "photos", "viewer", "history":
             if let list = try? decoder.decode([Chat].self, from: Data(chats.utf8)),
                let item = list.first(where: { $0.id == (screen == "group" || screen == "info" ? "c3" : "c1") }) {
                 return [.chats: NavigationPath([item])]
@@ -117,6 +117,25 @@ enum Demo {
             {"chat":{"id":"c1","kind":"direct","peer":\(lena)},"members":[],"links":[],"files":[],"gifts":[],"messages_count":115,
              "media":[{"kind":"image","url":"/demo/image-wide","message_id":"old-photo","sender_name":"Лена","created_at":"2026-12-01T10:01:00Z"}]}
             """
+        case "/api/chats/c1/messages" where screen == "links":
+            body = """
+            [{"id":"link1","content":"**Новое** от @lena · #дизайн\\n[Читать пост](https://imlarp.xyz/post/p1)","created_at":"2026-12-13T09:00:00Z"},
+             {"id":"link2","is_mine":true,"content":"[Мой подарок](https://imlarp.xyz/gift/11111111-2222-3333-4444-555555555555)","created_at":"2026-12-13T09:01:00Z"},
+             {"id":"link3","content":"imlarp.xyz/c/studio","created_at":"2026-12-13T09:03:00Z"},
+             {"id":"link4","content":"imlarp.xyz/ch/gram_studio","created_at":"2026-12-13T09:04:00Z"}]
+            """
+        case "/api/chats/channels/public/gram_studio":
+            body = #"{"chat_id":"broadcast","title":"GRAM Studio","members_count":248,"is_member":false,"is_channel":true,"description":"Новости команды и приложения."}"#
+        case "/api/chats/channels/public/gram_studio/posts":
+            body = #"[{"id":"a","content":"Публичная запись","created_at":"2026-12-13T09:00:00Z"}]"#
+        case "/api/gifts/11111111-2222-3333-4444-555555555555": body = pepe
+        case "/api/communities/studio":
+            body = #"{"id":"demo-studio","slug":"studio","title":"Дизайн GRAM","is_member":true,"is_owner":false,"is_private":false,"is_paid":false,"is_verified":true,"members_count":62,"posts_count":3,"description":"Коллекция идей для интерфейса."}"#
+        case "/api/communities/studio/posts": body = posts
+        case "/api/feed/p1":
+            body = """
+            {"id":"p1","author":\(me),"content":"Новая версия GRAM для iPhone","image_url":"/demo/image-wide","likes_count":128,"comments_count":14}
+            """
         case "/api/chats/c1/messages" where screen == "history":
             if path.contains("before=h0") && path.contains("mark_read=false") {
                 let earlier = (1...12).map { n in
@@ -174,6 +193,7 @@ enum Demo {
             body = #"""
             {"conversations":[{"kind":"conversation","id":"c0","is_self":true},{"kind":"conversation","id":"c1","title":"Лена","username":"lena"}],
              "people":[{"kind":"user","id":"u-mark","username":"mark","title":"Марк"}],
+             "broadcasts":[{"kind":"broadcast","id":"broadcast","title":"GRAM Studio","username":"gram_studio"}],
              "channels":[{"kind":"channel","id":"n1","title":"Новости GRAM","username":"gramnews"}]}
             """#
         case "/api/notifications": body = notifications
@@ -245,7 +265,7 @@ enum Demo {
     """
 
     static let posts = """
-    [{"id":"p1","author":\(me),"content":"Новая версия GRAM для iPhone: свайпы между разделами, истории и магазин подарков #gram","created_at":"2026-12-09T08:00:00Z","likes_count":128,"comments_count":14,"reposts_count":6,"views_count":2400,"is_liked":true,"can_edit":true,"can_delete":true,"is_pinned":true},
+    [{"id":"p1","author":\(me),"content":"Новая версия GRAM для iPhone: свайпы между разделами, истории и магазин подарков #gram","created_at":"2026-12-09T08:00:00Z","image_url":"/demo/image-wide","likes_count":128,"comments_count":14,"reposts_count":6,"views_count":2400,"is_liked":true,"can_edit":true,"can_delete":true,"is_pinned":true},
      {"id":"p2","author":\(lena),"content":"Какой раздел открыть первым?","can_edit":false,"poll":{"options":[{"index":0,"text":"Лента","votes":27},{"index":1,"text":"Чаты","votes":73}],"total_votes":100,"my_choice":1,"is_expired":false},"created_at":"2026-12-08T17:30:00Z","likes_count":56,"comments_count":4,"views_count":800},
      {"id":"p3","author":\(mark),"content":"Кто тоже собирает коллекцию Plush Pepe? Покажите свои модели 👇 #подарки","created_at":"2026-12-08T12:10:00Z","likes_count":31,"comments_count":22,"views_count":640}]
     """
