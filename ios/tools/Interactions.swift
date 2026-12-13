@@ -72,6 +72,26 @@ final class Interactions: XCTestCase {
         shot("Reply")
     }
 
+    func testOldPhotoLocation() {
+        let app = start("history")
+        let tile = app.buttons["info.media.old-photo"].firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 25))
+        shot("Shelf")
+        center(tile, in: app).tap()
+        let menu = app.buttons["Действия с фото"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 12))
+        menu.tap()
+        let jump = app.buttons["Перейти к сообщению"].firstMatch
+        XCTAssertTrue(jump.waitForExistence(timeout: 8))
+        jump.tap()
+        let photo = app.buttons["chat.media.old-photo"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Помню!"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.frame.contains(photo.frame))
+        XCTAssertLessThan(photo.frame.maxY, app.buttons["chat.send"].firstMatch.frame.minY)
+        shot("Located")
+    }
+
     func testViewerGestures() {
         let app = start("photos")
         let thumb = app.buttons["chat.media.f2"].firstMatch

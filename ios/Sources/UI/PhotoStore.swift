@@ -58,6 +58,35 @@ actor PhotoStore {
     }
 }
 
+/// Only small square cells and quotation previews crop. The bubble and viewer always fit.
+struct SharedPhotoTile: View {
+    let path: String
+    @State private var picture: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            Theme.tile
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFill()
+            } else if failed {
+                Image(systemName: "photo").foregroundStyle(Theme.muted)
+            } else { ProgressView() }
+        }
+        .clipped()
+        .task(id: path) {
+            picture = nil
+            failed = false
+            guard let url = API.shared.media(path) else { failed = true; return }
+            do {
+                let image = try await PhotoStore.shared.image(url, maxPixel: 384)
+                try Task.checkCancellation()
+                picture = image
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+}
+
 private struct InlinePhotoLayout: Layout {
     let naturalSize: CGSize
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

@@ -181,6 +181,8 @@ struct MessageForwardSheet: View {
 struct ConversationInfo: View {
     let initial: Chat
     let changed: (Chat) -> Void
+    let locate: (String) -> Void
+    @State private var pendingLocation: String?
     @State private var info: ChatDetails?
     @State private var problem: String?
     @State private var tab = 0
@@ -233,7 +235,10 @@ struct ConversationInfo: View {
         }
         .disabled(busy)
         .navigationTitle("О чате").navigationBarTitleDisplayMode(.inline)
-        .task { await load() }.refreshable { await load() }
+        .task {
+            if Demo.enabled && Demo.screen == "history" { tab = 1 }
+            await load()
+        }.refreshable { await load() }
         .navigationDestination(isPresented: $adding) {
             if let info {
                 GroupEditor(existing: info) { value in
@@ -245,7 +250,13 @@ struct ConversationInfo: View {
         }
         .sheet(item: $gift) { GiftSheet(gift: $0).presentationDetents([.medium, .large]) }
         .sheet(item: $selectedMedia) { file in SharedMedia(file: file) }
-        .fullScreenCover(item: $album) { PhotoViewer(album: $0) }
+        .fullScreenCover(item: $album, onDismiss: {
+            if let id = pendingLocation { pendingLocation = nil; locate(id) }
+        }) { photos in
+            PhotoViewer(album: photos, jumpOnly: true) { action in
+                if case .jump(let id) = action { pendingLocation = id }
+            }
+        }
         .alert("Название группы", isPresented: $renaming) {
             TextField("Название", text: $newName)
             Button("Отмена", role: .cancel) {}
@@ -298,33 +309,61 @@ struct ConversationInfo: View {
                     }
                 }
             }
-        case 1, 2:
-            let rows = tab == 1 ? details.media : details.files
-            if rows.isEmpty { Text(tab == 1 ? "Медиа пока нет" : "Файлов пока нет").foregroundStyle(Theme.muted) }
-            ForEach(rows) { file in
-                Button {
-                    if file.kind == "image" {
-                        let items = details.media.reversed().compactMap { item -> GalleryPhoto? in
-                            guard item.kind == "image", let url = API.shared.media(item.url) else { return nil }
-                            return GalleryPhoto(id: item.messageId, url: url, title: chat.displayTitle)
+        case 1:
+            if details.media.isEmpty { Text("Медиа пока нет").foregroundStyle(Theme.muted) }
+            else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
+                    ForEach(details.media) { file in
+                        Button {
+                            if file.kind == "image" {
+                                let items = details.media.reversed().compactMap { item -> GalleryPhoto? in
+                                    guard item.kind == "image", let url = API.shared.media(item.url) else { return nil }
+                                    return GalleryPhoto(id: item.messageId, url: url,
+                                                        title: item.senderName ?? chat.displayTitle, date: item.createdAt)
+                                }
+                                album = PhotoAlbum(items, selected: file.messageId)
+                            } else { selectedMedia = file }
+                        } label: {
+                            Color.clear.aspectRatio(1, contentMode: .fit)
+                                .overlay {
+                                    if file.kind == "image" {
+                                        SharedPhotoTile(path: file.url)
+                                    } else {
+                                        ZStack { Theme.tile; Image(systemName: "play.circle.fill").font(.title2) }
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .contentShape(Rectangle())
                         }
-                        album = PhotoAlbum(items, selected: file.messageId)
-                    } else { selectedMedia = file }
-                } label: {
-                    HStack {
-                        if file.kind == "image" {
-                            AsyncImage(url: API.shared.media(file.url)) { image in image.resizable().scaledToFill() } placeholder: { Color.clear }
-                                .frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 9))
-                        }
-                        Label(file.name ?? (file.kind == "image" ? "Фотография" : "Видео"), systemImage: file.kind == "file" ? "doc" : file.kind == "image" ? "photo" : "video")
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(file.kind == "image" ? "Фотография" : "Видео")
+                        .accessibilityIdentifier("info.media." + file.messageId)
+                        .contextMenu { jumpAction(file.messageId) }
                     }
                 }
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+            }
+        case 2:
+            if details.files.isEmpty { Text("Файлов пока нет").foregroundStyle(Theme.muted) }
+            ForEach(details.files) { file in
+                HStack {
+                    Button { selectedMedia = file } label: {
+                        Label(file.name ?? "Документ", systemImage: "doc").lineLimit(2)
+                    }
+                    Spacer()
+                    locationButton(file.messageId)
+                }.buttonStyle(.borderless)
             }
         case 3:
             if details.links.isEmpty { Text("Ссылок пока нет").foregroundStyle(Theme.muted) }
             ForEach(Array(details.links.enumerated()), id: \.offset) { _, item in
-                if let url = URL(string: item.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                    Link(item.url, destination: url).lineLimit(2)
+                let raw = item.url.contains("://") ? item.url : "https://" + item.url
+                if let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
+                    HStack {
+                        Link(item.url, destination: url).lineLimit(2)
+                        Spacer()
+                        locationButton(item.messageId)
+                    }.buttonStyle(.borderless)
                 }
             }
         default:
@@ -352,6 +391,16 @@ struct ConversationInfo: View {
             do { changed(try await API.shared.patch(path + route, body, as: Chat.self)); await load() }
             catch { problem = error.localizedDescription }
         }
+    }
+
+    private func jumpAction(_ id: String) -> some View {
+        Button { locate(id) } label: { Label("Перейти к сообщению", systemImage: "bubble.left") }
+    }
+
+    private func locationButton(_ id: String) -> some View {
+        Button { locate(id) } label: {
+            Image(systemName: "bubble.left").frame(width: 44, height: 44)
+        }.accessibilityLabel("Перейти к сообщению")
     }
 
     private func remove(_ user: User) async {

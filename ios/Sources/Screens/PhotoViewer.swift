@@ -37,6 +37,7 @@ enum GalleryCommand { case forward(String), remove(String), jump(String) }
 
 struct PhotoViewer: View {
     let album: PhotoAlbum
+    let jumpOnly: Bool
     let command: ((GalleryCommand) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.gramMotion) private var motion
@@ -48,8 +49,9 @@ struct PhotoViewer: View {
     @State private var notice: String?
     @State private var sharing: SharePhoto?
 
-    init(album: PhotoAlbum, command: ((GalleryCommand) -> Void)? = nil) {
+    init(album: PhotoAlbum, jumpOnly: Bool = false, command: ((GalleryCommand) -> Void)? = nil) {
         self.album = album
+        self.jumpOnly = jumpOnly
         self.command = command
         _selection = State(initialValue: album.start)
     }
@@ -159,7 +161,7 @@ struct PhotoViewer: View {
             }
             if album.items.count > 1 { strip }
             HStack(spacing: 14) {
-                if command != nil && current.canForward {
+                if command != nil && !jumpOnly && current.canForward {
                     GlassIconButton(systemName: "arrowshape.turn.up.right", label: "Переслать") { send(.forward(current.id)) }
                 }
                 GlassIconButton(systemName: "square.and.arrow.up", label: "Поделиться") { export(.share) }
@@ -170,7 +172,7 @@ struct PhotoViewer: View {
                     .foregroundStyle(.white.opacity(0.82))
                 Spacer(minLength: 0)
                 GlassIconButton(systemName: "arrow.down.to.line", label: "Сохранить в Фото") { export(.save) }
-                if command != nil {
+                if command != nil && !jumpOnly {
                     GlassIconButton(systemName: "trash", label: "Удалить сообщение") { send(.remove(current.id)) }
                 }
             }.disabled(work)

@@ -67,6 +67,18 @@ import Foundation
         let page = (0...100).map { Message(id: String($0)) }
         precondition(ConversationHistory.merge(page, tail: Array(page.dropFirst())) == page)
         precondition(ConversationHistory.merge(page, tail: messages) == messages)
+        var lookup = ConversationHistory.Lookup(target: "0", before: "101")
+        lookup.receive(Array(page.dropFirst()))
+        precondition(!lookup.found && lookup.hasOlder && lookup.cursor == "1")
+        lookup.receive([page[0]])
+        precondition(lookup.found && !lookup.hasOlder && lookup.count == 101)
+        let visible = lookup.applying(to: [page.last!, Message(id: "101")])
+        precondition(visible.map(\.id) == (0...101).map { String($0) })
+        var missing = ConversationHistory.Lookup(target: "missing", before: "101")
+        missing.receive(Array(page.dropFirst()))
+        missing.receive(Array(page.dropFirst()))
+        precondition(!missing.found && !missing.hasOlder && missing.count == 100)
+        print("History checks passed: two pages, exact message, duplicate ID, missing target and stalled cursor")
         let retry = ReplyMessageInput(content: "T", replyToId: "m", clientMessageId: "id")
         let outgoing = try JSONSerialization.jsonObject(with: encoder.encode(retry)) as! [String: Any]
         precondition(outgoing["client_message_id"] as? String == "id" && outgoing["reply_to_id"] as? String == "m")

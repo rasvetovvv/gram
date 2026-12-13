@@ -56,6 +56,8 @@ struct ChatDetails: Decodable {
         let messageId: String
         let name: String?
         let size: Int?
+        var senderName: String? = nil
+        var createdAt: String? = nil
     }
     let chat: Chat
     let members: [Member]
@@ -69,6 +71,41 @@ struct ChatDetails: Decodable {
 /// The tail is refreshed from the server. Older pages remain in memory while reading upwards.
 enum ConversationHistory {
     static let pageSize = 100
+
+    /// Read contiguous history towards an exact message ID. The server sends
+    /// ascending rows per page. Never spin on an ignored or repeated cursor.
+    struct Lookup {
+        let target: String
+        private(set) var cursor: String
+        private(set) var found = false
+        private(set) var hasOlder = true
+        private(set) var count = 0
+        private var visited = Set<String>()
+        private var pages = [[Message]]()
+
+        init(target: String, before cursor: String) {
+            self.target = target
+            self.cursor = cursor
+        }
+
+        mutating func receive(_ page: [Message]) {
+            guard !found && hasOlder else { return }
+            visited.insert(cursor)
+            guard let next = page.first?.id, !visited.contains(next) else {
+                hasOlder = false
+                return
+            }
+            cursor = next
+            pages.append(page)
+            count += page.count
+            found = page.contains { $0.id == target }
+            hasOlder = page.count == ConversationHistory.pageSize
+        }
+
+        func applying(to current: [Message]) -> [Message] {
+            ConversationHistory.prepend(Array(pages.reversed().joined()), to: current)
+        }
+    }
 
     static func merge(_ existing: [Message], tail: [Message]) -> [Message] {
         guard tail.count >= pageSize, let start = tail.first else { return tail }

@@ -426,6 +426,9 @@ struct ChatView: View {
     @State private var photos: PhotoAlbum?
     @State private var galleryCommand: GalleryCommand?
     @State private var jumpTo: String?
+    @State private var destination: String?
+    @State private var scanned = 0
+    @State private var highlighted: String?
     @State private var searching = false
     @State private var query = ""
     @State private var match = 0
@@ -502,11 +505,14 @@ struct ChatView: View {
             if !visible { Task { await load() } }
         }
         .navigationDestination(isPresented: $showingInfo) {
-            ConversationInfo(initial: chat) { chat = $0 }
+            ConversationInfo(initial: chat, changed: { chat = $0 }) { id in
+                showingInfo = false
+                locate(id)
+            }
         }
         .task {
             guard Demo.enabled else { return }
-            if Demo.screen == "info" { showingInfo = true }
+            if Demo.screen == "info" || Demo.screen == "history" { showingInfo = true }
             if Demo.screen == "voice" { makingVoice = true }
             if Demo.screen == "viewer" {
                 await load()
@@ -562,10 +568,22 @@ struct ChatView: View {
     private var history: some View {
         let ids = found
         let currentDesign = design
-        let hit = ids.indices.contains(match) ? ids[match] : nil
+        let hit = searching ? (ids.indices.contains(match) ? ids[match] : nil) : highlighted
+        let photoPaths = Dictionary(messages.compactMap { row -> (String, String)? in
+            guard let url = row.mediaUrl, row.mediaKind == nil || row.mediaKind == "image" else { return nil }
+            return (row.id, url)
+        }, uniquingKeysWith: { first, _ in first })
         return ScrollViewReader { proxy in
             VStack(spacing: 0) {
                 if searching { searchBar(proxy).transition(motion.inset) }
+                if destination != nil {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(scanned == 0 ? "Ищу сообщение…" : "Проверено сообщений · \(scanned)").font(.gram(13))
+                        Spacer()
+                        Button("Отмена") { destination = nil }
+                    }.padding(.horizontal, 14).frame(minHeight: 44).background(.ultraThinMaterial)
+                }
                 if let pin = messages.last(where: { $0.pinned == true }), !searching {
                     Button { withAnimation(motion.travel) { proxy.scrollTo(pin.id, anchor: .center) } } label: {
                         HStack(spacing: 10) {
@@ -583,18 +601,16 @@ struct ChatView: View {
                         if olderAvailable {
                             Button { Task { await more(proxy) } } label: {
                                 if loadingOlder { ProgressView() } else { Text("Предыдущие сообщения") }
-                            }.disabled(loadingOlder).font(.gram(14, .semibold)).padding(10).glassCapsule()
+                            }.disabled(loadingOlder || destination != nil).font(.gram(14, .semibold)).padding(10).glassCapsule()
                         }
                         ForEach(messages) { message in
                             MessageView(message: message, peerName: chat.other?.name, design: currentDesign, photoZoom: photoZoom, isGroup: chat.isGroup == true,
+                                quotePhoto: message.replyTo.flatMap { photoPaths[$0.id] },
                                 react: { emoji in Task { await react(message, emoji) } },
                                 claim: { Task { await claim(message) } },
                                 open: openAttachment,
                                 vote: { index in Task { await vote(message, index) } },
-                                quote: { id in
-                                    if messages.contains(where: { $0.id == id }) { withAnimation(motion.travel) { proxy.scrollTo(id, anchor: .center) } }
-                                    else { receipt = "Исходного сообщения нет среди загруженных" }
-                                })
+                                quote: locate)
                                 .background((hit == message.id) ? Color.yellow.opacity(0.24) : Color.clear, in: RoundedRectangle(cornerRadius: 18))
                                 .modifier(ReplyDrag(enabled: chat.writable && message.service != true && !sending && !searching) {
                                     startReply(message)
@@ -614,20 +630,31 @@ struct ChatView: View {
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
                 }
-                .onChange(of: jumpTo) { _, id in
-                    guard let id else { return }
+                .task(id: showingInfo ? nil : destination) {
+                    if !showingInfo, let destination { await resolve(destination) }
+                }
+                .task(id: jumpTo) {
+                    guard let id = jumpTo else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, jumpTo == id else { return }
                     withAnimation(motion.travel) { proxy.scrollTo(id, anchor: .center) }
+                    highlighted = id
                     jumpTo = nil
                 }
+                .task(id: highlighted) {
+                    guard highlighted != nil else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    if !Task.isCancelled { withAnimation(motion.feedback) { highlighted = nil } }
+                }
                 .onChange(of: messages.last?.id) { old, id in
-                    guard id != nil && !searching else { return }
+                    guard id != nil && !searching && destination == nil && jumpTo == nil else { return }
                     if tailVisible || old == nil || messages.last?.isMine == true {
                         withAnimation(old == nil ? nil : motion.travel) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                     else { pending = true }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if pending && !searching {
+                    if (pending || (!tailVisible && messages.count > ConversationHistory.pageSize)) && !searching {
                         GlassIconButton(systemName: "arrow.down", label: "К новым сообщениям") {
                             withAnimation(motion.travel) { proxy.scrollTo("bottom", anchor: .bottom) }
                         }.padding(12)
@@ -655,8 +682,44 @@ struct ChatView: View {
         case .remove(let id):
             deleting = messages.first { $0.id == id }
         case .jump(let id):
-            jumpTo = id
+            locate(id)
         }
+    }
+
+    private func locate(_ id: String) {
+        typing = false
+        searching = false
+        highlighted = nil
+        scanned = 0
+        destination = id
+    }
+
+    /// Keep a continuous history between the current view and the requested
+    /// message. The in-flight pages stay off screen until the target is found.
+    private func resolve(_ id: String) async {
+        defer { if !Task.isCancelled && destination == id { destination = nil } }
+        if messages.isEmpty { await load() }
+        guard !Task.isCancelled && destination == id else { return }
+        if messages.contains(where: { $0.id == id }) { jumpTo = id; return }
+        guard let cursor = messages.first?.id, olderAvailable else {
+            if problem == nil { receipt = "Сообщение больше недоступно" }
+            return
+        }
+        var lookup = ConversationHistory.Lookup(target: id, before: cursor)
+        do {
+            while lookup.hasOlder && !lookup.found {
+                try Task.checkCancellation()
+                let page = try await API.shared.get(path + "/messages?before=\(lookup.cursor)&mark_read=false", as: [Message].self)
+                guard !Task.isCancelled, destination == id else { return }
+                lookup.receive(page)
+                scanned = lookup.count
+            }
+            guard lookup.found else { receipt = "Сообщение больше недоступно"; return }
+            revision += 1
+            olderAvailable = lookup.hasOlder
+            messages = lookup.applying(to: messages)
+            jumpTo = id
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 
     private func searchBar(_ proxy: ScrollViewProxy) -> some View {
@@ -753,6 +816,10 @@ struct ChatView: View {
             if let context = editing ?? replyTo {
                 HStack(spacing: 10) {
                     Image(systemName: editing == nil ? "arrowshape.turn.up.left" : "pencil")
+                    if let image = context.mediaUrl, context.mediaKind == nil || context.mediaKind == "image" {
+                        SharedPhotoTile(path: image).frame(width: 32, height: 32)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(editing == nil ? context.sender?.name ?? "Ответ" : "Изменение сообщения")
                             .font(.gram(13, .semibold)).foregroundStyle(Theme.accent)
@@ -851,11 +918,12 @@ struct ChatView: View {
     }
 
     private func more(_ proxy: ScrollViewProxy) async {
-        guard !loadingOlder, let id = messages.first?.id else { return }
+        guard !loadingOlder, destination == nil, let id = messages.first?.id else { return }
         loadingOlder = true
         defer { loadingOlder = false }
         do {
             let older = try await API.shared.get(path + "/messages?before=\(id)&mark_read=false", as: [Message].self)
+            guard !Task.isCancelled, destination == nil, messages.first?.id == id else { return }
             olderAvailable = older.count == ConversationHistory.pageSize && older.first?.id != id
             revision += 1
             messages = ConversationHistory.prepend(older, to: messages)
@@ -995,6 +1063,7 @@ struct MessageView: View {
     var design = ChatDesign()
     var photoZoom: Namespace.ID?
     var isGroup = false
+    var quotePhoto: String?
     var react: (String) -> Void = { _ in }
     var claim: () -> Void = {}
     var open: (ChatDetails.Attachment) -> Void = { _ in }
@@ -1103,10 +1172,15 @@ struct MessageView: View {
         if let quote = message.replyTo {
             HStack(spacing: 6) {
                 Rectangle().fill(mine ? Color.white : Theme.accent).frame(width: 2.5)
+                if let quotePhoto {
+                    SharedPhotoTile(path: quotePhoto).frame(width: 32, height: 32)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(quote.senderName ?? "").font(.gram(13, .semibold))
                         .foregroundStyle(mine ? Color.white : Theme.accent)
-                    Text(quote.content ?? "").font(.gram(13)).lineLimit(1).foregroundStyle(.white.opacity(0.75))
+                    Text(quote.content.flatMap { $0.isEmpty ? nil : $0 } ?? (quotePhoto == nil ? "Сообщение" : "Фотография"))
+                        .font(.gram(13)).lineLimit(1).foregroundStyle(.white.opacity(0.75))
                 }
             }
             .padding(.vertical, 3).padding(.trailing, 8)

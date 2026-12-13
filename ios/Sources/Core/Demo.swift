@@ -37,7 +37,7 @@ enum Demo {
             if let first = try? decoder.decode([Post].self, from: Data(posts.utf8)).first {
                 return [.home: NavigationPath([first])]
             }
-        case "chat", "info", "group", "transfer", "voice", "keyboard", "photos", "viewer":
+        case "chat", "info", "group", "transfer", "voice", "keyboard", "photos", "viewer", "history":
             if let list = try? decoder.decode([Chat].self, from: Data(chats.utf8)),
                let item = list.first(where: { $0.id == (screen == "group" || screen == "info" ? "c3" : "c1") }) {
                 return [.chats: NavigationPath([item])]
@@ -89,6 +89,28 @@ enum Demo {
              "members":[{"user":\(me),"is_owner":true},{"user":\(lena),"is_owner":false},{"user":\(mark),"is_owner":false}],
              "links":[],"files":[],"media":[],"gifts":[\(pepe)],"messages_count":48}
             """
+        case "/api/chats/c1/info" where screen == "history":
+            body = """
+            {"chat":{"id":"c1","kind":"direct","peer":\(lena)},"members":[],"links":[],"files":[],"gifts":[],"messages_count":115,
+             "media":[{"kind":"image","url":"/demo/image-wide","message_id":"old-photo","sender_name":"Лена","created_at":"2026-12-01T10:01:00Z"}]}
+            """
+        case "/api/chats/c1/messages" where screen == "history":
+            if path.contains("before=h0") && path.contains("mark_read=false") {
+                let earlier = (1...12).map { n in
+                    #"{"id":"prior\#(n)","is_mine":false,"content":"Запись \#(n)","created_at":"2026-12-01T09:00:00Z"}"#
+                }.joined(separator: ",")
+                body = """
+                [\(earlier),{"id":"then","sender":\(lena),"content":"Помнишь тот декабрь?","created_at":"2026-12-01T10:00:00Z"},
+                 {"id":"old-photo","sender":\(lena),"content":"Первый снег","media_url":"/demo/image-wide","media_kind":"image","created_at":"2026-12-01T10:01:00Z"},
+                 {"id":"after","sender":\(me),"is_mine":true,"content":"Помню!","created_at":"2026-12-01T10:02:00Z"}]
+                """
+            } else if path.contains("before=") { body = "[]" }
+            else {
+                let rows = (0..<100).map { n in
+                    #"{"id":"h\#(n)","is_mine":\#(n % 2 == 0),"content":"Сообщение \#(n+1)","created_at":"2026-12-12T08:01:00Z"}"#
+                }
+                body = "[" + rows.joined(separator: ",") + "]"
+            }
         case "/api/chats/c1/messages" where screen == "keyboard":
             body = """
             [{"id":"k0","sender":\(lena),"is_mine":false,"content":"Мы уже выезжаем. Встретимся на набережной у маяка?","created_at":"2026-12-12T08:40:00Z"},
