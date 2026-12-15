@@ -711,19 +711,7 @@ struct ProfileView: View {
                 Button("Повторить") { Task { await load() } }
             } else if !giftsLoaded { ProgressView().padding() }
             else if gifts.isEmpty { empty(isMe ? "Здесь будут подарки, которые вам подарят." : "Подарков пока нет.") } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                    ForEach(gifts) { gift in
-                        Button { openedGift = gift } label: {
-                            GiftTile(gift: gift).overlay(alignment: .topLeading) {
-                                if gift.hiddenInProfile == true || gift.isPinned == true {
-                                    Image(systemName: gift.hiddenInProfile == true ? "eye.slash.fill" : "pin.fill")
-                                        .font(.caption).padding(6).background(.black.opacity(0.52), in: Circle()).padding(6)
-                                }
-                            }
-                        }.buttonStyle(.plain)
-                    }
-                }
-                .padding(12)
+                GiftCollectionGrid(gifts: gifts, mine: isMe) { openedGift = $0 }
             }
         }
     }

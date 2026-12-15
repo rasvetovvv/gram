@@ -1189,6 +1189,7 @@ struct ChatView: View {
 
 struct MessageView: View {
     @State private var showingGift = false
+    @State private var showingOffer = false
     @Environment(\.gramMotion) private var motion
     let message: Message
     let peerName: String?
@@ -1216,6 +1217,18 @@ struct MessageView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("chat.gift." + message.id)
                     .sheet(isPresented: $showingGift) { GiftSheet(gift: gift) }
+                    if let offer = message.giftOffer {
+                        Button { showingOffer = true } label: {
+                            Label("Предложение \(offer.amountStars) ★ · \(offer.statusLabel)", systemImage: "tag")
+                                .font(.gram(14, .semibold)).padding(.horizontal, 14).frame(minHeight: 44)
+                                .glassCapsule()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("chat.offer." + message.id)
+                        .sheet(isPresented: $showingOffer) {
+                            GiftOffersView(outgoing: mine, focused: offer.id)
+                        }
+                    }
                     if message.giftClaimable == true {
                         Button(action: claim) {
                             Text("Забрать подарок").font(.gram(15, .semibold))

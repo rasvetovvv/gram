@@ -15,6 +15,7 @@ struct SettingsView: View {
     @EnvironmentObject private var session: Session
     @State private var confirmSignOut = false
     @State private var showingQR = false
+    @State private var openedGift: GiftSummary?
 
     private let general: [SettingItem] = [
         SettingItem(title: "Аккаунт", subtitle: "Имя, ник и «О себе»", icon: "person.circle", value: nil, route: .account),
@@ -56,6 +57,14 @@ struct SettingsView: View {
             }
         }
         .background(Theme.canvas)
+        .sheet(item: $openedGift) { gift in
+            GiftSheet(gift: gift) {
+                Task {
+                    if let me = session.me, let fresh = try? await API.shared.get("/api/users/" + me.username, as: User.self),
+                       session.me?.id == fresh.id { session.me = fresh }
+                }
+            }
+        }
         .sheet(isPresented: $showingQR) {
             ProfileQRView(user: session.me).presentationDetents([.medium, .large]).preferredColorScheme(.dark)
         }
@@ -90,15 +99,31 @@ struct SettingsView: View {
         return VStack(spacing: 5) {
             ZStack {
                 ForEach(Array((me?.coverGifts ?? []).prefix(6).enumerated()), id: \.offset) { index, gift in
-                    GiftArt(gift: gift, size: 38, bare: true)
-                        .shadow(color: accent.opacity(0.21), radius: 6, y: 4)
-                        .offset(coverOffset(index))
+                    Button { openedGift = gift } label: {
+                        GiftArt(gift: gift, size: 38, bare: true)
+                            .shadow(color: accent.opacity(0.21), radius: 6, y: 4)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.cover." + gift.id)
+                    .offset(coverOffset(index))
                 }
                 RingedAvatar(url: me?.avatarUrl, name: me?.name ?? "G", size: 104, ring: me?.avatarRing, color: me?.profileColor, decoration: me?.profileDecoration, customAccent: accent)
             }
             .frame(height: 148)
-            NameLine(user: me, size: 22, weight: .bold)
-                .padding(.horizontal, 16).minimumScaleFactor(0.78)
+            HStack(spacing: 0) {
+                NameLine(user: me, size: 22, weight: .bold, showsGift: false).minimumScaleFactor(0.78)
+                if let gift = me?.nameGift ?? me?.featuredGift {
+                    Button { openedGift = gift } label: {
+                        GiftArt(gift: gift, size: 28, bare: true)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Открыть подарок у имени")
+                    .accessibilityIdentifier("settings.nameGift")
+                }
+            }
+            .padding(.horizontal, 16)
             Text(me?.presenceHidden == true ? "был(а) недавно" : "В сети")
                 .foregroundStyle(accent).font(.gram(14, .medium))
             Text("@\(me?.username ?? "")").foregroundStyle(Theme.muted).font(.gram(14))

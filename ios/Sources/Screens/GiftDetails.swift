@@ -65,6 +65,7 @@ private struct GiftItemDetails: View {
     private var owner: Bool { gift.isOwnedByMe == true }
     @State private var operation: GiftOperation?
     @State private var result: GiftReceipt?
+    @State private var offersOpen = false
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
     @State private var problem: String?
@@ -85,6 +86,12 @@ private struct GiftItemDetails: View {
                 }
             }
             .padding(.top, 10).padding(.bottom, 24)
+        }
+        .sheet(isPresented: $offersOpen) {
+            GiftOffersView(gift: gift) { sold in
+                if sold { result = GiftReceipt(title: "Подарок продан") }
+                changed()
+            }
         }
         .sheet(item: $operation) { action in
             GiftOperationView(gift: gift, action: action, requesting: $saving) { receipt in
@@ -152,6 +159,13 @@ private struct GiftItemDetails: View {
             ProgressView("Загружаем сведения…")
         } else {
             GiftInfo(gift: gift) { operation = $0 }
+            if owner && gift.canUpgrade == true {
+                Button { offersOpen = true } label: {
+                    Label("Предложения покупателей", systemImage: "tray.full")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("gift.offers")
+            }
         }
     }
 
@@ -266,7 +280,11 @@ private struct GiftInfo: View {
 
     private var operations: [GiftOperation] {
         guard gift.isOwnedByMe == true else {
-            return gift.isOwnedByMe == false && gift.canTrade && gift.salePriceStars != nil ? [.buy] : []
+            guard gift.isOwnedByMe == false && gift.canTrade else { return [] }
+            var options = [GiftOperation]()
+            if gift.salePriceStars != nil { options.append(.buy) }
+            if gift.offersDisabled == false { options.append(.offer) }
+            return options
         }
         if gift.canDiscard == true {
             if gift.exchangeStars != nil, let until = DateText.date(gift.exchangeUntil), until > Date() {

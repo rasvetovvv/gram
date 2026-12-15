@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum GiftOperation: String, Identifiable {
-    case upgrade, transfer, sell, withdraw, buy, craft, exchange, discard, allowOffers, refuseOffers
+    case upgrade, transfer, sell, withdraw, buy, craft, exchange, discard, allowOffers, refuseOffers, offer
     var id: String { rawValue }
 
     var title: String {
@@ -11,6 +11,7 @@ enum GiftOperation: String, Identifiable {
         case .sell: "Выставить на продажу"
         case .withdraw: "Снять с продажи"
         case .buy: "Купить"
+        case .offer: "Предложить цену"
         case .craft: "Крафт"
         case .exchange: "Обменять на звёзды"
         case .discard: "Удалить подарок"
@@ -26,6 +27,7 @@ enum GiftOperation: String, Identifiable {
         case .sell: "tag"
         case .withdraw: "tag.slash"
         case .buy: "bag"
+        case .offer: "bubble.left.and.bubble.right"
         case .craft: "hammer"
         case .exchange: "star.circle"
         case .discard: "trash"
@@ -78,6 +80,7 @@ struct GiftOperationView: View {
     @State private var recipient = ""
     @State private var note = ""
     @State private var price = ""
+    @State private var hours = 24
     @State private var keepDetails = true
     @State private var candidates: [GiftSummary] = []
     @State private var selected: [String] = []
@@ -94,7 +97,7 @@ struct GiftOperationView: View {
     private var canSubmit: Bool {
         guard !requesting, !needsRefresh else { return false }
         switch action {
-        case .sell: return (1...1_000_000).contains(Int(price) ?? 0)
+        case .sell, .offer: return (1...1_000_000).contains(Int(price) ?? 0)
         case .transfer:
             return handle.range(of: "^[a-z][a-z0-9_]{2,31}$", options: .regularExpression) != nil
                 && handle != session.me?.username.lowercased() && note.unicodeScalars.count <= 200
@@ -108,6 +111,7 @@ struct GiftOperationView: View {
         switch action {
         case .upgrade: return "Спишется \(amount) ★. Модель, фон и символ выпадут случайно. Повторное улучшение невозможно."
         case .transfer: return "Подарок перейдёт к @\(handle). Комиссия \(amount) ★. В чате появится сообщение о передаче."
+        case .offer: return "На балансе зарезервируется \(price) ★ на \(hours) ч. Если владелец согласится, подарок перейдёт вам. При отказе, отмене или истечении срока звёзды вернутся."
         case .sell: return "Любой пользователь сможет сразу купить этот подарок за \(price) ★."
         case .withdraw: return "Подарок исчезнет с рынка и останется в вашей коллекции."
         case .buy: return "Со счёта спишется \(amount) ★. Если цена изменится, покупка отменится."
@@ -173,10 +177,15 @@ struct GiftOperationView: View {
 
     @ViewBuilder private var fields: some View {
         switch action {
-        case .sell:
+        case .sell, .offer:
             Section("Стоимость в Stars") {
                 TextField("От 1 до 1 000 000", text: $price).keyboardType(.numberPad)
                     .accessibilityIdentifier("gift.price")
+                if action == .offer {
+                    Picker("Срок", selection: $hours) {
+                        ForEach([6, 12, 24, 36, 48, 72], id: \.self) { Text("\($0) ч").tag($0) }
+                    }
+                }
             }
         case .transfer:
             Section("Получатель") {
@@ -256,6 +265,7 @@ struct GiftOperationView: View {
         }
     }
 
+    private struct Offer: Encodable { let amountStars: Int; let hours: Int }
     private struct Transfer: Encodable { let toUsername: String; let note: String? }
     private struct Upgrade: Encodable { let keepOriginalDetails: Bool }
     private struct Buy: Encodable { let expectedPriceStars: Int }
@@ -268,12 +278,17 @@ struct GiftOperationView: View {
         let stale = API.Failure(status: 409, message: "Условия операции изменились.")
         // Reconfirm ownership and server prices before spending or consuming an item.
         let current = try await api.get(path, as: GiftSummary.self)
-        guard current.id == gift.id, current.isOwnedByMe == (action != .buy),
+        guard current.id == gift.id, current.isOwnedByMe == (action != .buy && action != .offer),
               current.ownerUsername == gift.ownerUsername, current.auctionId == nil,
               current.isForSale == gift.isForSale, current.salePriceStars == gift.salePriceStars,
               current.isUpgraded == gift.isUpgraded, current.canUpgrade == gift.canUpgrade,
               action.displayPrice(current) == action.displayPrice(gift) else { throw stale }
         switch action {
+        case .offer:
+            guard current.offersDisabled == false, let value = Int(price) else { throw stale }
+            let offer = try await api.post(path + "/offers", Offer(amountStars: value, hours: hours), as: GiftOffer.self)
+            return GiftReceipt(title: "Предложение отправлено", gift: current,
+                               detail: "Зарезервировано \(offer.heldStars ?? offer.amountStars) ★. Отозвать можно в исходящих предложениях.")
         case .sell, .withdraw:
             let value = action == .sell ? Int(price) : nil
             guard action != .sell || value != nil else { throw stale }

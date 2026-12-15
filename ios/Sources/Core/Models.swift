@@ -223,6 +223,33 @@ struct GiftPerson: Codable, Hashable {
     var displayName: String?
 }
 
+/// A chat embeds just the price and status. The private inbox adds the parties and gift ID.
+struct GiftOffer: Codable, Identifiable, Hashable {
+    let id: String
+    let amountStars: Int
+    let status: String
+    var expiresAt: String?
+    var giftId: String?
+    var buyer: GiftPerson?
+    var seller: GiftPerson?
+    var heldStars: Int?
+
+    var pending: Bool {
+        status == "pending" && (DateText.date(expiresAt).map { $0 > Date() } ?? true)
+    }
+
+    var statusLabel: String {
+        switch status {
+        case "accepted": "Принято"
+        case "declined": "Отклонено"
+        case "cancelled", "canceled": "Отозвано"
+        case "expired": "Срок истёк"
+        case "pending": pending ? "Ждёт ответа" : "Срок истёк"
+        default: "Закрыто"
+        }
+    }
+}
+
 struct GiftEvent: Codable, Hashable {
     let event: String
     var fromUser: GiftPerson?
@@ -395,6 +422,7 @@ struct Message: Codable, Identifiable, Hashable {
     var gift: GiftSummary?
     var giftClaimable: Bool?
     var giftClaimedBy: User?
+    var giftOffer: GiftOffer?
     var sticker: String?
     var read: Bool?
     var editedAt: String?

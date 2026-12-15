@@ -87,6 +87,7 @@ enum Demo {
         let route = path.components(separatedBy: "?")[0]
         if method != "GET" {
             if route == "/api/users/me/badges" || route.contains("/stickers/") { return Data(me.utf8) }
+            if route == "/api/gifts/offers/offer-1/decline" { return Data(#"{"id":"offer-1","amount_stars":4500,"status":"declined"}"#.utf8) }
             if route == "/api/gifts/g1/offers" { return Data(pepe.replacingOccurrences(of: #""offers_disabled":false"#, with: #""offers_disabled":true"#).utf8) }
             if route == "/api/chats/channels" { return Data(channel.utf8) }
             if route == "/api/communities" { return Data(club.utf8) }
@@ -156,6 +157,14 @@ enum Demo {
             body = #"[{"id":"a","content":"Публичная запись","created_at":"2026-12-13T09:00:00Z"}]"#
         case "/api/gifts/11111111-2222-3333-4444-555555555555":
             body = pepe.replacingOccurrences(of: #""is_owned_by_me":true,"owner_username":"gram""#, with: #""is_owned_by_me":false,"owner_username":"lena","sale_price_stars":7500"#)
+        case "/api/gifts/offers/incoming", "/api/gifts/g1/offers":
+            body = """
+            [{"id":"offer-1","gift_id":"g1","amount_stars":4500,"held_stars":4500,"buyer":\(lena),"seller":\(me),"status":"pending"}]
+            """
+        case "/api/gifts/offers/outgoing":
+            body = """
+            [{"id":"offer-2","gift_id":"g3","amount_stars":150,"held_stars":150,"buyer":\(me),"seller":\(lena),"status":"pending"}]
+            """
         case "/api/gifts/g1": body = pepe
         case "/api/gifts/g2": body = cap
         case "/api/gifts/g3": body = bunny

@@ -77,6 +77,7 @@ struct NameLine: View {
     let user: User?
     var size: CGFloat = 16
     var weight: Font.Weight = .semibold
+    var showsGift = true
     var body: some View {
         HStack(spacing: 4) {
             if user?.isAdmin == true { AdminMark(size: size * 0.95) }
@@ -84,7 +85,7 @@ struct NameLine: View {
             if user?.verified == true { VerifiedMark(size: size * 0.95) }
             NameMarks(marks: user?.nameMarks, size: size * 0.95)
             if user?.isPremium == true { PremiumMark(size: size * 0.95, color: user?.profileColor) }
-            if let gift = user?.nameGift ?? user?.featuredGift { GiftArt(gift: gift, size: size * 1.15, bare: true) }
+            if showsGift, let gift = user?.nameGift ?? user?.featuredGift { GiftArt(gift: gift, size: size * 1.15, bare: true) }
         }
     }
 }

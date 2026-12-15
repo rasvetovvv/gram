@@ -373,6 +373,7 @@ struct GiftsView: View {
     @State private var loaded = false
     @State private var opened: GiftSummary?
     @State private var giftIssue: String?
+    @State private var offers = false
 
     var body: some View {
         ScrollView {
@@ -384,23 +385,26 @@ struct GiftsView: View {
             } else if gifts.isEmpty {
                 Text("Подарков пока нет.").foregroundStyle(Theme.muted).padding(32)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(gifts) { gift in
-                    Button { opened = gift } label: { GiftTile(gift: gift) }.buttonStyle(.plain)
-                        .accessibilityIdentifier("collection.gift." + gift.id)
-                }
+            if !gifts.isEmpty {
+                GiftCollectionGrid(gifts: gifts, mine: username == session.me?.username) { opened = $0 }
             }
-            .padding(16)
         }
         .background(Theme.canvas)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if username == session.me?.username {
+                    Button { offers = true } label: { Label("Предложения", systemImage: "tray.full") }
+                        .accessibilityIdentifier("collection.offers")
+                }
                 NavigationLink { GiftShopView(recipient: username == session.me?.username ? nil : username) } label: {
                     Label("Магазин", systemImage: "bag")
                 }
             }
+        }
+        .sheet(isPresented: $offers) {
+            GiftOffersView { _ in Task { await load() } }
         }
         .sheet(item: $opened) { gift in
             GiftSheet(gift: gift) { Task { await load() } }

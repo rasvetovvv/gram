@@ -132,6 +132,39 @@ final class Interactions: XCTestCase {
         closeGift(app, returningTo: source, shotName: "GiftReopened")
     }
 
+    func testGiftsInSettings() {
+        let app = start("settings")
+        let badge = app.buttons["settings.nameGift"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 25))
+        center(badge, in: app).tap()
+        closeGift(app, returningTo: badge, shotName: "SettingsNameGift")
+        let cover = app.buttons["settings.cover.g2"].firstMatch
+        XCTAssertTrue(cover.waitForExistence(timeout: 10))
+        center(cover, in: app).tap()
+        closeGift(app, returningTo: cover, shotName: "SettingsCoverGift")
+    }
+
+    func testGiftOffersInbox() {
+        let app = start("gifts")
+        let offers = app.buttons["collection.offers"].firstMatch
+        XCTAssertTrue(offers.waitForExistence(timeout: 25))
+        shot("Collection")
+        offers.tap()
+        let accept = app.buttons["offers.accept"].firstMatch
+        XCTAssertTrue(accept.waitForExistence(timeout: 12))
+        shot("IncomingOffers")
+        accept.tap()
+        let cancel = app.buttons["Отмена"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        app.buttons["Исходящие"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["offers.cancel"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(accept.exists)
+        shot("OutgoingOffers")
+        app.buttons["offers.close"].firstMatch.tap()
+        XCTAssertTrue(offers.waitForExistence(timeout: 10))
+    }
+
     func testGiftShopExit() {
         let app = start("shop")
         let shop = app.buttons["shop.gift.d1"].firstMatch

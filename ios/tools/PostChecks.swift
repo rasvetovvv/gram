@@ -25,6 +25,12 @@ import Foundation
         precondition(listing["price_stars"] is NSNull)
         let craft = try JSONSerialization.jsonObject(with: requests.encode(GiftCraftInput(giftIds: ids, target: "pepe"))) as! [String:Any]
         precondition(craft["gift_ids"] as? [String] == ids)
+        let offerJSON = #"{"id":"o1","gift_id":"g1","buyer":{"username":"buyer"},"amount_stars":58,"held_stars":58,"status":"pending","expires_at":"2000-01-01T10:00:00Z"}"#
+        let pendingOffer = try decoder.decode(GiftOffer.self, from: Data(offerJSON.utf8))
+        precondition(pendingOffer.heldStars == 58 && !pendingOffer.pending && pendingOffer.statusLabel == "Срок истёк")
+        let bidJSON = #"{"id":"m1","gift_offer":{"id":"a","amount_stars":15,"status":"accepted"}}"#
+        let messageOffer = try decoder.decode(Message.self, from: Data(bidJSON.utf8))
+        precondition(messageOffer.giftOffer?.amountStars == 15 && messageOffer.giftOffer?.pending == false)
         let shelfJSON = #"{"limit":1,"slots":[],"badges":[{"badge":{"id":"b1","slug":"author","title":"Автор","qualification":"Первая запись","points":10},"earned":true},{"badge":{"id":"b2","slug":"og","title":"OG"},"earned":false},{"badge":{"id":"b3","slug":"writer","title":"Писатель"},"earned":true}]}"#
         let shelf = try decoder.decode(BadgeShelf.self, from: Data(shelfJSON.utf8))
         precondition(shelf.toggling("og", in: []).isEmpty)
