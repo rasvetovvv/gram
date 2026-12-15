@@ -217,6 +217,19 @@ struct ProfileReply: Codable, Hashable, Identifiable {
     var parentPost: ParentPost?
 }
 
+/// Keep the short form independent from User, which may itself contain a gift.
+struct GiftPerson: Codable, Hashable {
+    let username: String
+    var displayName: String?
+}
+
+struct GiftEvent: Codable, Hashable {
+    let event: String
+    var fromUser: GiftPerson?
+    var toUser: GiftPerson?
+    var occurredAt: String?
+}
+
 struct GiftSummary: Codable, Identifiable, Hashable {
     let id: String
     var name: String?
@@ -243,8 +256,78 @@ struct GiftSummary: Codable, Identifiable, Hashable {
     var hiddenInProfile: Bool?
     var isPinned: Bool?
 
+    // These are only populated by GiftOut. A chat preview cannot grant ownership.
+    var ownerUsername: String?
+    var sender: GiftPerson?
+    var senderHidden: Bool?
+    var sentByMe: Bool?
+    var receivedAt: String?
+    var editionSize: Int?
+    var backdrop: String?
+    var provenance: [GiftEvent]?
+    var communityTitle: String?
+    var communitySlug: String?
+    var canUpgrade: Bool?
+    var upgradePriceStars: Int?
+    var transferFeeStars: Int?
+    var canDiscard: Bool?
+    var exchangeStars: Int?
+    var exchangeUntil: String?
+    var salePriceStars: Int?
+    var isListed: Bool?
+    var auctionId: String?
+    var offersDisabled: Bool?
+
+    var senderLabel: String? {
+        if sentByMe == true { return senderHidden == true ? "Вы · анонимно" : "Вы" }
+        if senderHidden == true { return "Анонимно" }
+        return sender.map { "@" + $0.username }
+    }
+
+    var isForSale: Bool { isListed == true || salePriceStars != nil }
+    var canTrade: Bool { canUpgrade == true && auctionId == nil }
+    var canUseInCraft: Bool {
+        isOwnedByMe == true && canTrade && !isForSale && designSlug?.isEmpty == false
+    }
+    func craftCandidates(in collection: [GiftSummary]) -> [GiftSummary] {
+        guard canUseInCraft else { return [] }
+        var ids = Set<String>()
+        return ([self] + collection).filter {
+            $0.canUseInCraft && $0.designSlug == designSlug && ids.insert($0.id).inserted
+        }
+    }
+
     /// A chat's GiftCompact says `upgraded`; a collection's GiftOut says when it was upgraded.
     var isUpgraded: Bool { upgraded == true || upgradedAt != nil }
+}
+
+struct GiftListing: Encodable {
+    let priceStars: Int?
+    enum CodingKeys: String, CodingKey { case priceStars }
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(priceStars, forKey: .priceStars)
+    }
+}
+
+struct GiftCraftInput: Encodable {
+    let giftIds: [String]
+    let target: String
+    static func chance(for count: Int) -> Int {
+        switch count {
+        case 1: 20
+        case 2: 45
+        case 3: 70
+        case 4: 95
+        default: 0
+        }
+    }
+}
+
+struct GiftCraftResult: Decodable {
+    let success: Bool
+    let burned: [String]
+    var gift: GiftSummary?
 }
 
 struct Chat: Codable, Identifiable, Hashable {

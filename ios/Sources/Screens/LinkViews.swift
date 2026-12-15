@@ -214,7 +214,7 @@ struct LinkedResource: View {
         Group {
             if let chat { ChatView(chat: chat) }
             else if let post { PostDetailView(post: post) }
-            else if let gift { GiftSheet(gift: gift, owner: gift.isOwnedByMe == true) }
+            else if let gift { GiftSheet(gift: gift) }
             else if let model {
                 GiftDetailContainer {
                     VStack(spacing: 16) {

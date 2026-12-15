@@ -372,10 +372,16 @@ struct GiftsView: View {
     @State private var gifts: [GiftSummary] = []
     @State private var loaded = false
     @State private var opened: GiftSummary?
+    @State private var giftIssue: String?
 
     var body: some View {
         ScrollView {
-            if loaded && gifts.isEmpty {
+            if let giftIssue {
+                Text(giftIssue).font(.footnote).foregroundStyle(Theme.unread).padding(.top, 24)
+                Button("Повторить") { Task { await load() } }
+            } else if !loaded {
+                ProgressView().padding(32)
+            } else if gifts.isEmpty {
                 Text("Подарков пока нет.").foregroundStyle(Theme.muted).padding(32)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
@@ -397,7 +403,7 @@ struct GiftsView: View {
             }
         }
         .sheet(item: $opened) { gift in
-            GiftSheet(gift: gift, owner: username == session.me?.username) { Task { await load() } }
+            GiftSheet(gift: gift) { Task { await load() } }
                 .environmentObject(session).preferredColorScheme(.dark)
         }
         .task { await load() }
@@ -405,7 +411,12 @@ struct GiftsView: View {
     }
 
     private func load() async {
-        gifts = (try? await API.shared.get("/api/gifts?owner=\(username)", as: [GiftSummary].self)) ?? gifts
-        loaded = true
+        giftIssue = nil
+        do {
+            gifts = try await API.shared.get("/api/gifts?owner=\(username)", as: [GiftSummary].self)
+            loaded = true
+        } catch {
+            if !Task.isCancelled { giftIssue = error.localizedDescription }
+        }
     }
 }

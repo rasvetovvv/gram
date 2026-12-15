@@ -132,11 +132,51 @@ final class Interactions: XCTestCase {
         closeGift(app, returningTo: source, shotName: "GiftReopened")
     }
 
+    func testGiftShopExit() {
+        let app = start("shop")
+        let shop = app.buttons["shop.gift.d1"].firstMatch
+        XCTAssertTrue(shop.waitForExistence(timeout: 25))
+        center(shop, in: app).tap()
+        let close = app.buttons["gift.buy.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 12))
+        shot("GiftPurchase")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(shop.waitForExistence(timeout: 10))
+    }
+
+    func testGiftTradeReview() {
+        let app = start("gifts")
+        let tile = app.buttons["collection.gift.g1"].firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 25))
+        center(tile, in: app).tap()
+        let close = app.buttons["gift.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 12))
+        let startY = close.frame.midY
+        point(app, 0.5, startY / app.frame.height).press(forDuration: 0.15, thenDragTo: point(app, 0.5, 0.08))
+        let craft = app.buttons["gift.action.craft"].firstMatch
+        XCTAssertTrue(craft.waitForExistence(timeout: 12))
+        shot("GiftDetails")
+        craft.tap()
+        let review = app.buttons["gift.review"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 12))
+        XCTAssertTrue(review.isEnabled)
+        shot("GiftCraft")
+        review.tap()
+        let cancel = app.buttons["Отмена"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        shot("GiftWarning")
+        cancel.tap()
+        app.buttons["gift.operation.close"].firstMatch.tap()
+        closeGift(app, returningTo: tile, shotName: "GiftCancel")
+    }
+
     func testGiftCloseFromMessage() {
         let app = start("chat")
         let card = app.buttons["chat.gift.m3"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 25))
         center(card, in: app).tap()
+        XCTAssertTrue(app.buttons["gift.slots"].firstMatch.waitForExistence(timeout: 12))
         closeGift(app, returningTo: card, shotName: "ChatGift")
         XCTAssertTrue(app.buttons["chat.send"].firstMatch.waitForExistence(timeout: 10))
     }
@@ -146,6 +186,8 @@ final class Interactions: XCTestCase {
         let card = app.descendants(matching: .any)["link.card.gift"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 25))
         center(card, in: app).tap()
+        XCTAssertTrue(app.buttons["gift.action.buy"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["gift.slots"].firstMatch.exists)
         closeGift(app, returningTo: card, shotName: "LinkGift")
         XCTAssertTrue(app.buttons["chat.send"].firstMatch.waitForExistence(timeout: 10))
     }

@@ -87,6 +87,7 @@ enum Demo {
         let route = path.components(separatedBy: "?")[0]
         if method != "GET" {
             if route == "/api/users/me/badges" || route.contains("/stickers/") { return Data(me.utf8) }
+            if route == "/api/gifts/g1/offers" { return Data(pepe.replacingOccurrences(of: #""offers_disabled":false"#, with: #""offers_disabled":true"#).utf8) }
             if route == "/api/chats/channels" { return Data(channel.utf8) }
             if route == "/api/communities" { return Data(club.utf8) }
             if route.hasSuffix("/messages") { return Data(#"{"id":"m-new","content":"…","created_at":"2026-12-09T10:00:00Z","is_mine":true}"#.utf8) }
@@ -153,7 +154,14 @@ enum Demo {
             body = #"{"chat_id":"broadcast","title":"GRAM Studio","members_count":248,"is_member":false,"is_channel":true,"description":"Новости команды и приложения."}"#
         case "/api/chats/channels/public/gram_studio/posts":
             body = #"[{"id":"a","content":"Публичная запись","created_at":"2026-12-13T09:00:00Z"}]"#
-        case "/api/gifts/11111111-2222-3333-4444-555555555555": body = pepe
+        case "/api/gifts/11111111-2222-3333-4444-555555555555":
+            body = pepe.replacingOccurrences(of: #""is_owned_by_me":true,"owner_username":"gram""#, with: #""is_owned_by_me":false,"owner_username":"lena","sale_price_stars":7500"#)
+        case "/api/gifts/g1": body = pepe
+        case "/api/gifts/g2": body = cap
+        case "/api/gifts/g3": body = bunny
+        case "/api/gifts/g4": body = potion
+        case "/api/gifts/g5": body = ring
+        case "/api/gifts/g6": body = rose
         case "/api/communities": body = path.contains("mine=true") ? "[\(club)]" : "[\(studio),\(club)]"
         case "/api/communities/slug-available": body = #"{"slug":"gram_club","available":true}"#
         case "/api/communities/studio": body = screen == "communityowner" ? club : studio
@@ -259,12 +267,12 @@ enum Demo {
 
     // MARK: Fixtures
 
-    static let pepe = ##"{"id":"g1","slug":"plush-pepe-42","design_slug":"plush-pepe","name":"Plush Pepe","serial_number":42,"rarity":"legendary","accent":"#b186bb","backdrop_edge":"#875a91","pattern":"gear","symbol":"Gear","pattern_color":"#54225f","model":"Ninja Mike","model_name":"Ninja Mike","upgraded":true,"value_stars":12000}"##
-    static let cap = ##"{"id":"g2","slug":"durovs-cap-7","design_slug":"durovs-cap","name":"Durov's Cap","serial_number":7,"rarity":"epic","accent":"#aeb85a","backdrop_edge":"#559345","pattern":"key","symbol":"Key","pattern_color":"#466a07","model":"Asterix","model_name":"Asterix","upgraded":true}"##
-    static let bunny = ##"{"id":"g3","slug":"jelly-bunny-318","design_slug":"jelly-bunny","name":"Jelly Bunny","serial_number":318,"rarity":"rare","accent":"#5c6985","backdrop_edge":"#354057","pattern":"carrot","symbol":"Carrot","pattern_color":"#030a18","model":"Sticky Red","model_name":"Sticky Red","upgraded":true}"##
-    static let potion = ##"{"id":"g4","slug":"magic-potion-90","design_slug":"magic-potion","name":"Magic Potion","serial_number":90,"rarity":"epic","accent":"#78c585","backdrop_edge":"#42a171","pattern":"piggy-bank","symbol":"Piggy Bank","pattern_color":"#006532","model":"Deep Freeze","model_name":"Deep Freeze","upgraded":true}"##
-    static let ring = ##"{"id":"g5","slug":"signet-ring-12","design_slug":"signet-ring","name":"Signet Ring","serial_number":12,"rarity":"legendary","accent":"#d08656","backdrop_edge":"#9d6531","pattern":"strawberry","symbol":"Strawberry","pattern_color":"#602901","model":"Skibidi","model_name":"Skibidi","upgraded":true}"##
-    static let rose = ##"{"id":"g6","slug":"eternal-rose","design_slug":"eternal-rose","name":"Eternal Rose","serial_number":1,"rarity":"rare","accent":"#1c1c26","backdrop_edge":"#08080a","upgraded":false,"message":"С днём рождения!"}"##
+    static let pepe = ##"{"id":"g1","slug":"plush-pepe-42","design_slug":"plush-pepe","name":"Plush Pepe","serial_number":42,"rarity":"legendary","accent":"#b186bb","backdrop_edge":"#875a91","pattern":"gear","symbol":"Gear","pattern_color":"#54225f","model":"Ninja Mike","model_name":"Ninja Mike","upgraded":true,"value_stars":12000,"is_owned_by_me":true,"owner_username":"gram","sender_hidden":true,"received_at":"2026-12-09T09:30:00Z","edition_size":5000,"backdrop":"Plum","can_upgrade":true,"transfer_fee_stars":25,"offers_disabled":false,"provenance":[{"event":"minted","occurred_at":"2026-12-09T09:30:00Z"}]}"##
+    static let cap = ##"{"id":"g2","is_owned_by_me":true,"owner_username":"gram","can_upgrade":true,"upgrade_price_stars":25,"transfer_fee_stars":25,"slug":"durovs-cap-7","design_slug":"durovs-cap","name":"Durov's Cap","serial_number":7,"rarity":"epic","accent":"#aeb85a","backdrop_edge":"#559345","pattern":"key","symbol":"Key","pattern_color":"#466a07","model":"Asterix","model_name":"Asterix","upgraded":true}"##
+    static let bunny = ##"{"id":"g3","is_owned_by_me":true,"owner_username":"gram","can_upgrade":true,"upgrade_price_stars":25,"transfer_fee_stars":25,"slug":"jelly-bunny-318","design_slug":"jelly-bunny","name":"Jelly Bunny","serial_number":318,"rarity":"rare","accent":"#5c6985","backdrop_edge":"#354057","pattern":"carrot","symbol":"Carrot","pattern_color":"#030a18","model":"Sticky Red","model_name":"Sticky Red","upgraded":true}"##
+    static let potion = ##"{"id":"g4","is_owned_by_me":true,"owner_username":"gram","can_upgrade":true,"upgrade_price_stars":25,"transfer_fee_stars":25,"slug":"magic-potion-90","design_slug":"magic-potion","name":"Magic Potion","serial_number":90,"rarity":"epic","accent":"#78c585","backdrop_edge":"#42a171","pattern":"piggy-bank","symbol":"Piggy Bank","pattern_color":"#006532","model":"Deep Freeze","model_name":"Deep Freeze","upgraded":true}"##
+    static let ring = ##"{"id":"g5","is_owned_by_me":true,"owner_username":"gram","can_upgrade":true,"upgrade_price_stars":25,"transfer_fee_stars":25,"slug":"signet-ring-12","design_slug":"signet-ring","name":"Signet Ring","serial_number":12,"rarity":"legendary","accent":"#d08656","backdrop_edge":"#9d6531","pattern":"strawberry","symbol":"Strawberry","pattern_color":"#602901","model":"Skibidi","model_name":"Skibidi","upgraded":true}"##
+    static let rose = ##"{"id":"g6","is_owned_by_me":true,"owner_username":"gram","can_upgrade":true,"upgrade_price_stars":25,"transfer_fee_stars":25,"slug":"eternal-rose","design_slug":"eternal-rose","name":"Eternal Rose","serial_number":1,"rarity":"rare","accent":"#1c1c26","backdrop_edge":"#08080a","upgraded":false,"message":"С днём рождения!"}"##
 
     static let sampleBadges: [String] = [
         ("official", "Официальный", "legendary"), ("og", "Первопроходец", "rare"),
@@ -303,7 +311,7 @@ enum Demo {
     static let messages = """
     [{"id":"m1","chat_id":"c1","sender":\(lena),"content":"Привет! Как дела с приложением?","created_at":"2026-12-09T09:20:00Z","is_mine":false},
      {"id":"m2","chat_id":"c1","sender":\(me),"content":"Почти готово — сегодня собираю новую версию для iPhone","created_at":"2026-12-09T09:24:00Z","is_mine":true,"read":true},
-     {"id":"m3","chat_id":"c1","sender":\(me),"content":"","created_at":"2026-12-09T09:30:00Z","is_mine":true,"read":true,"gift":\(pepe)},
+     {"id":"m3","chat_id":"c1","sender":\(me),"content":"","created_at":"2026-12-09T09:30:00Z","is_mine":true,"read":true,"gift":{"id":"g1","slug":"plush-pepe-42","name":"Plush Pepe","serial_number":42,"pattern":"gear","model_name":"Ninja Mike","accent":"#b186bb","upgraded":true}},
      {"id":"m4","chat_id":"c1","sender":\(lena),"content":"Спасибо за подарок! 🐸","created_at":"2026-12-09T09:41:00Z","is_mine":false,
       "reply_to":{"id":"m2","sender_name":"Вадим","content":"Почти готово — сегодня собираю новую версию"},"reactions":[{"emoji":"❤️","count":2,"mine":true},{"emoji":"🔥","count":1,"mine":false}]}]
     """

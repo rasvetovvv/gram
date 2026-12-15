@@ -421,6 +421,7 @@ struct GiftShopView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(model.soldOut == true)
+                        .accessibilityIdentifier("shop.gift." + model.id)
                     }
                 }
                 TabBarClearance()

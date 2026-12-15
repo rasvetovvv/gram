@@ -5,6 +5,26 @@ import Foundation
     static func main() throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let detail = #"{"id":"1","design_slug":"pepe","is_owned_by_me":true,"can_upgrade":true,"sender_hidden":true,"sender":{"username":"secret"},"owner_username":"me","provenance":[{"event":"minted","from_user":null}],"transfer_fee_stars":25,"auction_id":null}"#
+        let collectible = try decoder.decode(GiftSummary.self, from: Data(detail.utf8))
+        precondition(collectible.senderLabel == "Анонимно" && collectible.transferFeeStars == 25)
+        precondition(collectible.provenance?.first?.event == "minted" && collectible.canUseInCraft)
+        let candidates = [
+            GiftSummary(id: "2", isOwnedByMe: true, designSlug: "pepe", canUpgrade: true),
+            GiftSummary(id: "3", isOwnedByMe: false, designSlug: "pepe", canUpgrade: true),
+            GiftSummary(id: "4", isOwnedByMe: true, designSlug: "cap", canUpgrade: true),
+            GiftSummary(id: "5", isOwnedByMe: true, designSlug: "pepe", canUpgrade: true, auctionId: "a"),
+            GiftSummary(id: "6", isOwnedByMe: true, designSlug: "pepe", canUpgrade: true, salePriceStars: 1),
+            collectible
+        ]
+        let ids = collectible.craftCandidates(in: candidates).map(\.id)
+        precondition(ids == ["1", "2"] && (0...5).map { GiftCraftInput.chance(for: $0) } == [0,20,45,70,95,0])
+        let requests = JSONEncoder()
+        requests.keyEncodingStrategy = .convertToSnakeCase
+        let listing = try JSONSerialization.jsonObject(with: requests.encode(GiftListing(priceStars: nil))) as! [String:Any]
+        precondition(listing["price_stars"] is NSNull)
+        let craft = try JSONSerialization.jsonObject(with: requests.encode(GiftCraftInput(giftIds: ids, target: "pepe"))) as! [String:Any]
+        precondition(craft["gift_ids"] as? [String] == ids)
         let shelfJSON = #"{"limit":1,"slots":[],"badges":[{"badge":{"id":"b1","slug":"author","title":"Автор","qualification":"Первая запись","points":10},"earned":true},{"badge":{"id":"b2","slug":"og","title":"OG"},"earned":false},{"badge":{"id":"b3","slug":"writer","title":"Писатель"},"earned":true}]}"#
         let shelf = try decoder.decode(BadgeShelf.self, from: Data(shelfJSON.utf8))
         precondition(shelf.toggling("og", in: []).isEmpty)
