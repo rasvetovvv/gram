@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum GiftOperation: String, Identifiable {
-    case upgrade, transfer, sell, withdraw, buy, craft, exchange, discard, allowOffers, refuseOffers, offer
+    case upgrade, transfer, sell, withdraw, buy, craft, exchange, discard, allowOffers, refuseOffers, offer, auction
     var id: String { rawValue }
 
     var title: String {
@@ -12,6 +12,7 @@ enum GiftOperation: String, Identifiable {
         case .withdraw: "Снять с продажи"
         case .buy: "Купить"
         case .offer: "Предложить цену"
+        case .auction: "Выставить на аукцион"
         case .craft: "Крафт"
         case .exchange: "Обменять на звёзды"
         case .discard: "Удалить подарок"
@@ -28,6 +29,7 @@ enum GiftOperation: String, Identifiable {
         case .withdraw: "tag.slash"
         case .buy: "bag"
         case .offer: "bubble.left.and.bubble.right"
+        case .auction: "timer"
         case .craft: "hammer"
         case .exchange: "star.circle"
         case .discard: "trash"
@@ -97,7 +99,7 @@ struct GiftOperationView: View {
     private var canSubmit: Bool {
         guard !requesting, !needsRefresh else { return false }
         switch action {
-        case .sell, .offer: return (1...1_000_000).contains(Int(price) ?? 0)
+        case .sell, .offer, .auction: return (1...1_000_000).contains(Int(price) ?? 0)
         case .transfer:
             return handle.range(of: "^[a-z][a-z0-9_]{2,31}$", options: .regularExpression) != nil
                 && handle != session.me?.username.lowercased() && note.unicodeScalars.count <= 200
@@ -111,6 +113,7 @@ struct GiftOperationView: View {
         switch action {
         case .upgrade: return "Спишется \(amount) ★. Модель, фон и символ выпадут случайно. Повторное улучшение невозможно."
         case .transfer: return "Подарок перейдёт к @\(handle). Комиссия \(amount) ★. В чате появится сообщение о передаче."
+        case .auction: return "Начальная цена \(price) ★, срок \(hours) ч. После первой ставки отменить аукцион нельзя. Ставка в последнюю минуту продлевает торги."
         case .offer: return "На балансе зарезервируется \(price) ★ на \(hours) ч. Если владелец согласится, подарок перейдёт вам. При отказе, отмене или истечении срока звёзды вернутся."
         case .sell: return "Любой пользователь сможет сразу купить этот подарок за \(price) ★."
         case .withdraw: return "Подарок исчезнет с рынка и останется в вашей коллекции."
@@ -130,7 +133,7 @@ struct GiftOperationView: View {
             Form {
                 Section {
                     HStack(spacing: 14) {
-                        GiftTile(gift: gift).frame(width: 68)
+                        GiftTile(gift: gift).frame(width: 68, height: 68)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(gift.name ?? "Подарок").font(.headline)
                             if let serial = gift.serialNumber { Text("#\(serial)").foregroundStyle(Theme.muted) }
@@ -177,13 +180,13 @@ struct GiftOperationView: View {
 
     @ViewBuilder private var fields: some View {
         switch action {
-        case .sell, .offer:
+        case .sell, .offer, .auction:
             Section("Стоимость в Stars") {
                 TextField("От 1 до 1 000 000", text: $price).keyboardType(.numberPad)
                     .accessibilityIdentifier("gift.price")
-                if action == .offer {
+                if action == .offer || action == .auction {
                     Picker("Срок", selection: $hours) {
-                        ForEach([6, 12, 24, 36, 48, 72], id: \.self) { Text("\($0) ч").tag($0) }
+                        ForEach(action == .auction ? [1, 6, 12, 24, 48, 72] : [6, 12, 24, 36, 48, 72], id: \.self) { Text("\($0) ч").tag($0) }
                     }
                 }
             }
@@ -212,13 +215,15 @@ struct GiftOperationView: View {
                         else if selected.count < 4 { selected.append(item.id) }
                     } label: {
                         HStack {
-                            GiftTile(gift: item).frame(width: 44)
+                            GiftTile(gift: item).frame(width: 44, height: 44)
                             Text("#\(item.serialNumber ?? 0) · \(item.wornModel ?? item.name ?? "Подарок")")
                             Spacer()
                             Image(systemName: included ? "checkmark.circle.fill" : "circle")
                         }
                     }
+                    .buttonStyle(.plain)
                     .disabled(item.id == gift.id || (!included && selected.count >= 4))
+                    .accessibilityAddTraits(included ? .isSelected : [])
                 }
             }
         default: EmptyView()
@@ -265,6 +270,7 @@ struct GiftOperationView: View {
         }
     }
 
+    private struct StartAuction: Encodable { let startPrice: Int; let hours: Int }
     private struct Offer: Encodable { let amountStars: Int; let hours: Int }
     private struct Transfer: Encodable { let toUsername: String; let note: String? }
     private struct Upgrade: Encodable { let keepOriginalDetails: Bool }
@@ -284,6 +290,10 @@ struct GiftOperationView: View {
               current.isUpgraded == gift.isUpgraded, current.canUpgrade == gift.canUpgrade,
               action.displayPrice(current) == action.displayPrice(gift) else { throw stale }
         switch action {
+        case .auction:
+            guard current.isUpgraded, !current.isForSale, let value = Int(price) else { throw stale }
+            let lot = try await api.post(path + "/auction", StartAuction(startPrice: value, hours: hours), as: AuctionLot.self)
+            return GiftReceipt(title: "Аукцион начался", gift: lot.lot.preview, detail: "Начальная цена \(lot.nextMinBid) ★")
         case .offer:
             guard current.offersDisabled == false, let value = Int(price) else { throw stale }
             let offer = try await api.post(path + "/offers", Offer(amountStars: value, hours: hours), as: GiftOffer.self)

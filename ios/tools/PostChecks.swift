@@ -25,6 +25,10 @@ import Foundation
         precondition(listing["price_stars"] is NSNull)
         let craft = try JSONSerialization.jsonObject(with: requests.encode(GiftCraftInput(giftIds: ids, target: "pepe"))) as! [String:Any]
         precondition(craft["gift_ids"] as? [String] == ids)
+        let lotJSON = #"{"id":"lot","lot":{"gift_id":"g1","name":"Ring","serial_number":10,"price_stars":75,"owner":{"username":"seller"},"design_slug":"ring"},"seller":{"username":"seller"},"next_min_bid":79,"bids_count":1,"status":"active","ends_at":"2030-01-03T11:00:00Z","is_mine":false,"leading":false,"bids":[]}"#
+        let exampleAuction = try decoder.decode(AuctionLot.self, from: Data(lotJSON.utf8))
+        precondition(!exampleAuction.mayBid(78) && exampleAuction.mayBid(79) && !exampleAuction.cancellable)
+        precondition(exampleAuction.lot.preview.salePriceStars == nil)
         let offerJSON = #"{"id":"o1","gift_id":"g1","buyer":{"username":"buyer"},"amount_stars":58,"held_stars":58,"status":"pending","expires_at":"2000-01-01T10:00:00Z"}"#
         let pendingOffer = try decoder.decode(GiftOffer.self, from: Data(offerJSON.utf8))
         precondition(pendingOffer.heldStars == 58 && !pendingOffer.pending && pendingOffer.statusLabel == "Срок истёк")

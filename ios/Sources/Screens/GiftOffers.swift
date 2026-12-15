@@ -105,7 +105,7 @@ struct GiftOffersView: View {
         let name = (item?.name ?? "Подарок") + serial
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                if let item { GiftTile(gift: item).frame(width: 58) }
+                if let item { GiftTile(gift: item).frame(width: 58, height: 58) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name).font(.headline)
                     if let username = outgoing ? (item?.ownerUsername ?? offer.seller?.username) : offer.buyer?.username {

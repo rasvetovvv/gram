@@ -45,11 +45,13 @@ struct GiftSheet: View {
         GiftItemDetails(gift: full ?? gift, loadError: loadError, retry: { retry += 1 }, changed: changed)
             .task(id: retry) {
                 // Chat messages, cover decorations and stickers contain only GiftCompact.
-                guard gift.isOwnedByMe == nil else { return }
+                guard gift.isOwnedByMe == nil || retry > 0 else { return }
                 loadError = nil
                 do {
                     let result = try await API.shared.get("/api/gifts/" + gift.id, as: GiftSummary.self)
-                    if !Task.isCancelled, result.id == gift.id { full = result }
+                    guard !Task.isCancelled else { return }
+                    if result.id == gift.id { full = result }
+                    else { loadError = "Не удалось сверить подарок." }
                 } catch {
                     if !Task.isCancelled { loadError = error.localizedDescription }
                 }
@@ -66,6 +68,7 @@ private struct GiftItemDetails: View {
     @State private var operation: GiftOperation?
     @State private var result: GiftReceipt?
     @State private var offersOpen = false
+    @State private var auctionOpen = false
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
     @State private var problem: String?
@@ -86,6 +89,21 @@ private struct GiftItemDetails: View {
                 }
             }
             .padding(.top, 10).padding(.bottom, 24)
+        }
+        .sheet(isPresented: $auctionOpen) {
+            if let key = gift.auctionId {
+                NavigationStack {
+                    AuctionDetail(key: key) {
+                        changed()
+                        retry()
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Закрыть") { auctionOpen = false }
+                        }
+                    }
+                }
+            }
         }
         .sheet(isPresented: $offersOpen) {
             GiftOffersView(gift: gift) { sold in
@@ -158,6 +176,9 @@ private struct GiftItemDetails: View {
         } else if gift.isOwnedByMe == nil {
             ProgressView("Загружаем сведения…")
         } else {
+            if gift.auctionId != nil {
+                Button("Открыть аукцион") { auctionOpen = true }.buttonStyle(.borderedProminent)
+            }
             GiftInfo(gift: gift) { operation = $0 }
             if owner && gift.canUpgrade == true {
                 Button { offersOpen = true } label: {
@@ -297,6 +318,7 @@ private struct GiftInfo: View {
         if !gift.isForSale {
             if !gift.isUpgraded && gift.upgradePriceStars != nil { list.append(.upgrade) }
             if gift.isUpgraded && gift.transferFeeStars != nil { list.append(.transfer) }
+            if gift.isUpgraded { list.append(.auction) }
         }
         list.append(gift.isForSale ? .withdraw : .sell)
         if gift.canUseInCraft { list.append(.craft) }

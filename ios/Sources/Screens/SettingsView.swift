@@ -194,15 +194,21 @@ struct SettingsView: View {
 struct GiftTile: View {
     let gift: GiftSummary
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.clear.overlay { GiftArt(gift: gift, size: 112, fill: true) }
-            if gift.isUpgraded, let serial = gift.serialNumber {
-                Text("#\(serial)").font(.gram(9.5, .bold)).foregroundStyle(.black)
-                    .frame(width: 92).padding(.vertical, 2).background(.white.opacity(0.92))
-                    .rotationEffect(.degrees(45)).offset(x: 24, y: 14)
+        Color.clear.aspectRatio(1, contentMode: .fit)
+            .overlay {
+                GeometryReader { proxy in
+                    let side = min(proxy.size.width, proxy.size.height)
+                    GiftArt(gift: gift, size: side)
+                        .overlay(alignment: .topTrailing) {
+                            if side >= 94, gift.isUpgraded, let serial = gift.serialNumber {
+                                Text("#\(serial)").font(.gram(9.5, .bold)).foregroundStyle(.black)
+                                    .frame(width: 92).padding(.vertical, 2).background(.white.opacity(0.92))
+                                    .rotationEffect(.degrees(45)).offset(x: 24, y: 14)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: min(side * 0.2, 18), style: .continuous))
+                }
             }
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(Rectangle())
     }
 }

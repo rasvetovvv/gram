@@ -493,6 +493,7 @@ struct NotificationsView: View {
     @State private var more = false
     @State private var loaded = false
     @State private var generation = 0
+    @State private var openedGift: GiftSummary?
     @State private var destinationChat: Chat?
     @State private var destinationPost: Post?
     @State private var profile: String?
@@ -531,6 +532,7 @@ struct NotificationsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { Task { await open(item) } }
+                .accessibilityIdentifier("alert." + item.id)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { Task { await open(item) } }
                 .listRowBackground(item.isRead == false ? Theme.accent.opacity(0.08) : Theme.canvas)
@@ -562,6 +564,7 @@ struct NotificationsView: View {
         .navigationDestination(for: String.self) { ProfileView(username: $0) }
         .navigationDestination(item: $profile) { ProfileView(username: $0) }
         .navigationDestination(item: $destinationPost) { PostDetailView(post: $0) }
+        .sheet(item: $openedGift) { GiftSheet(gift: $0) }
         .navigationDestination(item: $destinationChat) { ChatView(chat: $0) }
         .onReceive(NotificationCenter.default.publisher(for: .gramNotificationMute)) { _ in
             generation += 1
@@ -641,7 +644,9 @@ struct NotificationsView: View {
         defer { opening = false }
         if item.isRead != true { await read(item) }
         do {
-            if let id = item.entityId, item.kind == "message" {
+            if let id = item.entityId, item.kind == "gift", UUID(uuidString: id) != nil || Demo.enabled {
+                openedGift = GiftSummary(id: id)
+            } else if let id = item.entityId, item.kind == "message" {
                 let chats = try await API.shared.get("/api/chats", as: [Chat].self)
                 destinationChat = chats.first { $0.id == id }
                 if destinationChat == nil { problem = "Чат больше недоступен" }

@@ -328,6 +328,56 @@ struct GiftSummary: Codable, Identifiable, Hashable {
     var isUpgraded: Bool { upgraded == true || upgradedAt != nil }
 }
 
+struct MarketGift: Decodable, Identifiable {
+    let giftId: String
+    let name: String
+    let serialNumber: Int
+    let priceStars: Int
+    let owner: GiftPerson
+    let designSlug: String
+    var imageUrl: String?
+    var accent: String?
+    var pattern: String?
+    var backdropEdge: String?
+    var model: String?
+    var symbol: String?
+    var upgraded: Bool?
+    var isMine: Bool?
+    var id: String { giftId }
+    var preview: GiftSummary {
+        // A listing price and a bid aren't interchangeable. Get current sale terms on open.
+        GiftSummary(id: giftId, name: name, serialNumber: serialNumber, imageUrl: imageUrl,
+                    accent: accent, pattern: pattern, backdropEdge: backdropEdge, upgraded: upgraded,
+                    designSlug: designSlug, model: model, symbol: symbol)
+    }
+}
+
+struct AuctionLot: Decodable, Identifiable {
+    struct Bid: Decodable, Identifiable {
+        let id: String
+        let bidder: GiftPerson
+        let amount: Int
+        let createdAt: String
+    }
+    let id: String
+    let lot: MarketGift
+    let seller: GiftPerson
+    let nextMinBid: Int
+    let bidsCount: Int
+    let status: String
+    let endsAt: String
+    let isMine: Bool
+    let leading: Bool
+    let bids: [Bid]
+    var winner: GiftPerson?
+    var currentBid: Int?
+    var active: Bool { status == "active" }
+    var cancellable: Bool { active && isMine && bidsCount == 0 }
+    func mayBid(_ amount: Int) -> Bool {
+        active && !isMine && !leading && amount >= nextMinBid && amount <= 10_000_000
+    }
+}
+
 struct GiftListing: Encodable {
     let priceStars: Int?
     enum CodingKeys: String, CodingKey { case priceStars }

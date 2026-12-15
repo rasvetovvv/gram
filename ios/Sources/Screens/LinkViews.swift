@@ -33,21 +33,6 @@ private struct CardDetails {
     var community = false
 }
 
-private struct Auction: Decodable {
-    struct Lot: Decodable {
-        let giftId: String
-        let name: String
-        let serialNumber: Int
-        let imageUrl: String?
-        let designSlug: String?
-        let model: String?
-        let accent: String?
-    }
-    let lot: Lot
-    let nextMinBid: Int
-    let bidsCount: Int
-    let status: String
-}
 private struct ReleaseInfo: Decodable {
     let design: GiftModelItem
     let title: String
@@ -131,9 +116,9 @@ extension GramLink {
             }
             return CardDetails(title: item.name ?? "Подарок", detail: [item.serialNumber.map { "#\($0)" }, item.modelName, item.rarity].compactMap { $0 }.joined(separator: " · "), gift: item)
         case .auction:
-            let item: Auction = try await api.get("/api/gifts/auctions/" + key)
+            let item: AuctionLot = try await api.get("/api/gifts/auctions/" + key)
             let lot = item.lot
-            let gift = GiftSummary(id: lot.giftId, name: lot.name, imageUrl: lot.imageUrl, accent: lot.accent, designSlug: lot.designSlug, model: lot.model)
+            let gift = lot.preview
             return CardDetails(title: "\(lot.name) #\(lot.serialNumber)", detail: item.status == "active" ? "От \(item.nextMinBid) ★ · ставок \(item.bidsCount)" : "Аукцион завершён", gift: gift)
         case .release:
             let item: ReleaseInfo = try await api.get("/api/gifts/releases/" + key)

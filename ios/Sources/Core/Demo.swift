@@ -165,6 +165,9 @@ enum Demo {
             body = """
             [{"id":"offer-2","gift_id":"g3","amount_stars":150,"held_stars":150,"buyer":\(me),"seller":\(lena),"status":"pending"}]
             """
+        case "/api/gifts/market": body = "[\(market)]"
+        case "/api/gifts/auctions": body = "[\(auction)]"
+        case "/api/gifts/auctions/lot1": body = auction
         case "/api/gifts/g1": body = pepe
         case "/api/gifts/g2": body = cap
         case "/api/gifts/g3": body = bunny
@@ -276,6 +279,11 @@ enum Demo {
 
     // MARK: Fixtures
 
+    static let market = ##"{"gift_id":"g1","name":"Plush Pepe","serial_number":42,"price_stars":4500,"owner":{"username":"lena"},"design_slug":"plush-pepe","model":"Ninja Mike","upgraded":true,"accent":"#b186bb","backdrop_edge":"#875a91","pattern":"gear","symbol":"Gear"}"##
+    static let auction = """
+    {"id":"lot1","lot":\(market),"seller":{"username":"lena"},"next_min_bid":4725,"current_bid":4500,"bids_count":1,"status":"active","is_mine":false,"leading":false,"ends_at":"2030-12-15T12:00:00Z","bids":[{"id":"bid1","bidder":{"username":"mark"},"amount":4500,"created_at":"2026-12-15T12:00:00Z"}]}
+    """
+
     static let pepe = ##"{"id":"g1","slug":"plush-pepe-42","design_slug":"plush-pepe","name":"Plush Pepe","serial_number":42,"rarity":"legendary","accent":"#b186bb","backdrop_edge":"#875a91","pattern":"gear","symbol":"Gear","pattern_color":"#54225f","model":"Ninja Mike","model_name":"Ninja Mike","upgraded":true,"value_stars":12000,"is_owned_by_me":true,"owner_username":"gram","sender_hidden":true,"received_at":"2026-12-09T09:30:00Z","edition_size":5000,"backdrop":"Plum","can_upgrade":true,"transfer_fee_stars":25,"offers_disabled":false,"provenance":[{"event":"minted","occurred_at":"2026-12-09T09:30:00Z"}]}"##
     static let cap = ##"{"id":"g2","is_owned_by_me":true,"owner_username":"gram","can_upgrade":true,"upgrade_price_stars":25,"transfer_fee_stars":25,"slug":"durovs-cap-7","design_slug":"durovs-cap","name":"Durov's Cap","serial_number":7,"rarity":"epic","accent":"#aeb85a","backdrop_edge":"#559345","pattern":"key","symbol":"Key","pattern_color":"#466a07","model":"Asterix","model_name":"Asterix","upgraded":true}"##
     static let bunny = ##"{"id":"g3","is_owned_by_me":true,"owner_username":"gram","can_upgrade":true,"upgrade_price_stars":25,"transfer_fee_stars":25,"slug":"jelly-bunny-318","design_slug":"jelly-bunny","name":"Jelly Bunny","serial_number":318,"rarity":"rare","accent":"#5c6985","backdrop_edge":"#354057","pattern":"carrot","symbol":"Carrot","pattern_color":"#030a18","model":"Sticky Red","model_name":"Sticky Red","upgraded":true}"##
@@ -332,7 +340,7 @@ enum Demo {
     """
 
     static let notifications = """
-    [{"id":"n1","kind":"gift","actor":\(lena),"text":"Лена подарила вам «Jelly Bunny»","created_at":"2026-12-09T09:00:00Z","is_read":false},
+    [{"id":"n1","kind":"gift","entity_id":"g3","actor":\(lena),"text":"Лена подарила вам «Jelly Bunny»","created_at":"2026-12-09T09:00:00Z","is_read":false},
      {"id":"n2","kind":"like","entity_id":"p1","actor":\(mark),"text":"Марку понравилась ваша публикация","created_at":"2026-12-08T20:00:00Z","is_read":false},
      {"id":"n3","kind":"follow","actor":\(alisa),"text":"Алиса подписалась на вас","created_at":"2026-12-08T10:00:00Z","is_read":true}]
     """

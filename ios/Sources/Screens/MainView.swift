@@ -109,7 +109,7 @@ struct MainView: View {
     private func route(_ url: URL) -> OpenURLAction.Result {
         guard let link = GramLink(url) else { return .systemAction }
         switch link.kind {
-        case .external, .auction, .organization, .release: return .systemAction
+        case .external, .organization, .release: return .systemAction
         case .channel: paths[section, default: NavigationPath()].append(ChannelAddress.handle(link.key))
         case .invite: paths[section, default: NavigationPath()].append(ChannelAddress.invitation(link.key))
         case .archive:
@@ -122,7 +122,7 @@ struct MainView: View {
             if let target = tabs[link.key] {
                 paths[target] = NavigationPath()
                 page = target
-            } else if ["appearance","saved","premium","stars","gifts","communities"].contains(link.key) {
+            } else if ["appearance","saved","premium","stars","gifts","communities","market"].contains(link.key) {
                 paths[section, default: NavigationPath()].append(link)
             } else { return .systemAction }
         default: paths[section, default: NavigationPath()].append(link)
@@ -134,11 +134,13 @@ struct MainView: View {
         switch link.kind {
         case .profile: ProfileView(username: link.key)
         case .community: CommunityPage(slug: link.key)
+        case .auction: AuctionDetail(key: link.key)
         case .tag:
             PostListView(title: "#" + link.key, source: "/api/feed?hashtag=" + (link.key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? link.key))
         case .page:
             switch link.key {
             case "communities": CommunityDirectory()
+            case "market": GiftMarketView()
             case "appearance": AppearanceView()
             case "saved": PostListView(title: "Сохранённое", source: "/api/feed/bookmarks")
             case "premium": PremiumView()

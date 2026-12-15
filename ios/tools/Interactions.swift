@@ -165,6 +165,35 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(offers.waitForExistence(timeout: 10))
     }
 
+    func testGiftAlertExit() {
+        let app = start("alerts")
+        let alert = app.descendants(matching: .any)["alert.n1"].firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 25))
+        center(alert, in: app).tap()
+        XCTAssertTrue(app.staticTexts["Jelly Bunny"].firstMatch.waitForExistence(timeout: 12))
+        closeGift(app, returningTo: alert, shotName: "GiftNotification")
+    }
+
+    func testGiftMarket() {
+        let app = start("shop")
+        let market = app.buttons["shop.market"].firstMatch
+        XCTAssertTrue(market.waitForExistence(timeout: 25))
+        market.tap()
+        let first = app.buttons["market.gift.g1"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        shot("Market")
+        center(first, in: app).tap()
+        closeGift(app, returningTo: first, shotName: "MarketGift")
+        app.buttons["Аукционы"].firstMatch.tap()
+        let lot = app.buttons["market.auction.lot1"].firstMatch
+        XCTAssertTrue(lot.waitForExistence(timeout: 12))
+        lot.tap()
+        let bid = app.buttons["auction.bid"].firstMatch
+        XCTAssertTrue(bid.waitForExistence(timeout: 12))
+        XCTAssertFalse(bid.isEnabled)
+        shot("Auction")
+    }
+
     func testGiftShopExit() {
         let app = start("shop")
         let shop = app.buttons["shop.gift.d1"].firstMatch

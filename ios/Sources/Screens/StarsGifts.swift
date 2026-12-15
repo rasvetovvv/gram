@@ -431,6 +431,14 @@ struct GiftShopView: View {
         .background(Theme.canvas)
         .navigationTitle(community.map { "Подарок для «\($0.title)»" } ?? recipient.map { "Подарок для @\($0)" } ?? "Магазин подарков")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if recipient == nil && community == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink { GiftMarketView() } label: { Label("Маркет", systemImage: "storefront") }
+                        .accessibilityIdentifier("shop.market")
+                }
+            }
+        }
         .sheet(item: $opened) { model in
             GiftBuySheet(model: model, recipient: recipient ?? "", community: community) { Task { await loadBalance() } }
                 .environmentObject(session)
