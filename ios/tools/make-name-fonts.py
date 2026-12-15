@@ -28,11 +28,26 @@ FACES = {
     "caveat": ("caveat", 700),
     "stalinist": ("stalinist-one", None),
     "wetpaint": ("rubik-wet-paint", None),
+    "onest": ("onest", 700),
+    "golos": ("golos-text", 700),
+    "geologica": ("geologica", 700),
+    "manrope": ("manrope", 800),
+    "montserrat_alt": ("montserrat-alternates", None),
+    "cormorant": ("cormorant-garamond", 700),
+    "playfair": ("playfair-display", 700),
+    "yeseva": ("yeseva-one", None),
+    "russo": ("russo-one", None),
+    "oswald": ("oswald", 600),
+    "poiret": ("poiret-one", None),
+    "lobster": ("lobster", None),
+    "marck": ("marck-script", None),
+    "bad_script": ("bad-script", None),
 }
 
 
 def subset(src: str, prefix: str, script: str, weight: int | None, scratch: str) -> str:
-    name = f"{prefix}-{script}-{'wght' if weight else '400'}-normal.woff2"
+    variant = "wght" if weight else "700" if prefix == "montserrat-alternates" else "400"
+    name = f"{prefix}-{script}-{variant}-normal.woff2"
     font = TTFont(os.path.join(src, name))
     font.flavor = None
     if "fvar" in font:
@@ -63,6 +78,11 @@ def main() -> int:
             try:
                 parts = [subset(src, prefix, script, weight, scratch) for script in ("latin", "cyrillic")]
                 merged = Merger().merge(parts)
+                if slug == "pixel":
+                    # Pixelify lacks Ukrainian uppercase І. Reuse its identical Latin capital I.
+                    for table in merged["cmap"].tables:
+                        if table.isUnicode() and 0x49 in table.cmap:
+                            table.cmap.setdefault(0x0406, table.cmap[0x49])
                 rename(merged, slug)
                 target = os.path.join(out, f"name_{slug}.ttf")
                 merged.save(target)

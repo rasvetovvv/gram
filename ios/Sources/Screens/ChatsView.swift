@@ -1188,6 +1188,7 @@ struct ChatView: View {
 }
 
 struct MessageView: View {
+    @State private var showingGift = false
     @Environment(\.gramMotion) private var motion
     let message: Message
     let peerName: String?
@@ -1208,7 +1209,13 @@ struct MessageView: View {
         Group {
             if let gift = message.gift {
                 VStack(spacing: 8) {
-                    GiftCard(gift: gift, fromName: message.sender?.name ?? peerName, mine: mine, time: DateText.time(message.createdAt))
+                    Button { showingGift = true } label: {
+                        GiftCard(gift: gift, fromName: message.sender?.name ?? peerName, mine: mine, time: DateText.time(message.createdAt))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat.gift." + message.id)
+                    .sheet(isPresented: $showingGift) { GiftSheet(gift: gift) }
                     if message.giftClaimable == true {
                         Button(action: claim) {
                             Text("Забрать подарок").font(.gram(15, .semibold))

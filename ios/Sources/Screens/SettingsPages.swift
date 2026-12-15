@@ -381,6 +381,7 @@ struct GiftsView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(gifts) { gift in
                     Button { opened = gift } label: { GiftTile(gift: gift) }.buttonStyle(.plain)
+                        .accessibilityIdentifier("collection.gift." + gift.id)
                 }
             }
             .padding(16)
@@ -396,11 +397,15 @@ struct GiftsView: View {
             }
         }
         .sheet(item: $opened) { gift in
-            GiftSheet(gift: gift, owner: username == session.me?.username).environmentObject(session).presentationDetents([.medium]).preferredColorScheme(.dark)
+            GiftSheet(gift: gift, owner: username == session.me?.username) { Task { await load() } }
+                .environmentObject(session).preferredColorScheme(.dark)
         }
-        .task {
-            gifts = (try? await API.shared.get("/api/gifts?owner=\(username)", as: [GiftSummary].self)) ?? gifts
-            loaded = true
-        }
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        gifts = (try? await API.shared.get("/api/gifts?owner=\(username)", as: [GiftSummary].self)) ?? gifts
+        loaded = true
     }
 }

@@ -58,7 +58,21 @@ enum Looks {
         LookOption(slug: "default", label: "Rubik"), LookOption(slug: "literata", label: "Literata"),
         LookOption(slug: "comfortaa", label: "Comfortaa"), LookOption(slug: "pixel", label: "Pixel"),
         LookOption(slug: "unbounded", label: "Unbounded"), LookOption(slug: "caveat", label: "Caveat"),
-        LookOption(slug: "stalinist", label: "Stalinist"), LookOption(slug: "wetpaint", label: "Wet Paint")
+        LookOption(slug: "stalinist", label: "Stalinist"), LookOption(slug: "wetpaint", label: "Wet Paint"),
+        LookOption(slug: "onest", label: "Onest"),
+        LookOption(slug: "golos", label: "Golos"),
+        LookOption(slug: "geologica", label: "Geologica"),
+        LookOption(slug: "manrope", label: "Manrope"),
+        LookOption(slug: "montserrat_alt", label: "Montserrat Alt"),
+        LookOption(slug: "cormorant", label: "Cormorant"),
+        LookOption(slug: "playfair", label: "Playfair"),
+        LookOption(slug: "yeseva", label: "Yeseva One"),
+        LookOption(slug: "russo", label: "Russo One"),
+        LookOption(slug: "oswald", label: "Oswald"),
+        LookOption(slug: "poiret", label: "Poiret One"),
+        LookOption(slug: "lobster", label: "Lobster"),
+        LookOption(slug: "marck", label: "Marck Script"),
+        LookOption(slug: "bad_script", label: "Bad Script")
     ]
     static let effects = [
         LookOption(slug: "none", label: "Нет"), LookOption(slug: "glow", label: "Свечение"),

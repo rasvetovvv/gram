@@ -112,7 +112,7 @@ struct ProfileView: View {
         .sheet(item: $openedGift) { gift in
             GiftSheet(gift: gifts.first { $0.id == gift.id } ?? gift, owner: isMe) { Task { await load() } }
                 .environmentObject(session)
-                .presentationDetents([.large]).preferredColorScheme(.dark)
+                .preferredColorScheme(.dark)
         }
         .sheet(item: $panel) { item in
             if let user { panelView(item, user).preferredColorScheme(.dark) }
@@ -326,8 +326,13 @@ struct ProfileView: View {
                 NavigationLink { PremiumView() } label: { PremiumMark(size: 20, color: user.profileColor) }.buttonStyle(.plain)
             }
             if let gift = user.identityGift(in: gifts) {
-                Button { openedGift = gift } label: { GiftArt(gift: gift, size: 28, bare: true) }
-                    .buttonStyle(.plain).accessibilityIdentifier("profile.nameGift")
+                Button { openedGift = gift } label: {
+                    GiftArt(gift: gift, size: 28, bare: true)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Открыть подарок у имени")
+                .accessibilityIdentifier("profile.nameGift")
             }
         }
         return ViewThatFits(in: .horizontal) {
@@ -917,6 +922,40 @@ struct ProfileQRView: View {
 
 /// A gift opened from a grid: its art on the backdrop, its name, number and note; the owner can
 /// put it in the header or next to the name, as the website's gift menu does.
+/// Keep the exit outside the scrolling artwork, including when the sheet fills the screen.
+struct GiftDetailContainer<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    var busy = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("Подарок").font(.headline)
+                Spacer()
+                if busy { ProgressView() }
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 34, height: 34).background(Theme.tile, in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Закрыть подарок")
+                .accessibilityIdentifier("gift.close")
+            }
+            .padding(.leading, 20).padding(.trailing, 10).padding(.top, 8)
+            ScrollView {
+                content().frame(maxWidth: .infinity)
+            }
+            .disabled(busy)
+        }
+        .background(Theme.canvas)
+        .presentationDetents([.height(470), .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
 struct GiftSheet: View {
     let gift: GiftSummary
     var owner = false
@@ -926,62 +965,64 @@ struct GiftSheet: View {
     @State private var problem: String?
     @State private var saving = false
     @State private var confirmingHide = false
+    @State private var visible = false
     private let slots = ["featured", "cover2", "cover3", "cover4", "name"]
     private struct Slot: Encodable { let slot: String }
     private struct Visibility: Encodable { let hidden: Bool }
 
     var body: some View {
-        ScrollView {
-        VStack(spacing: 12) {
-            GiftTile(gift: gift).frame(width: 150)
-            Text(gift.name ?? "Подарок").font(.gram(22, .bold))
-            HStack(spacing: 10) {
-                if let serial = gift.serialNumber { Text("#\(serial)") }
-                if let model = gift.modelName, !model.isEmpty { Text("· \(model)") }
-                if let value = gift.valueStars, value > 0 { Label("\(value)", systemImage: "star.fill").foregroundStyle(Color(hex: 0xffd24b)) }
-            }
-            .font(.gram(15, .semibold)).foregroundStyle(Theme.muted)
-            if let note = gift.message, !note.isEmpty {
-                Text("«\(note)»").font(.gram(15)).multilineTextAlignment(.center).padding(.horizontal, 24)
-            }
-            if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.unread) }
-            HStack(spacing: 8) {
-                if owner {
-                    if gift.hiddenInProfile != true {
-                        Menu {
-                            ForEach(Array(slots.enumerated()), id: \.element) { index, slot in
-                                let locked = index > 0 && session.me?.isPremium != true
-                                let selected = gift.showcasedAs == slot
-                                Button { Task { await update(slot) } } label: {
-                                    Label(index == 4 ? "У имени" : "На обложке · \(index + 1)",
-                                          systemImage: selected ? "checkmark" : locked ? "lock" : "sparkles")
-                                }.disabled(selected || locked)
-                            }
-                            if let slot = gift.showcasedAs, slots.contains(slot) {
-                                Button("Убрать с витрины", role: .destructive) { Task { await update("clear") } }
-                            }
-                        } label: { label("Витрина", "sparkles") }
-                            .accessibilityIdentifier("gift.slots")
-                    }
-                    Menu {
-                        if gift.hiddenInProfile == true {
-                            Button("Показать в профиле") { Task { await update("show") } }
-                        } else {
-                            Button(gift.isPinned == true ? "Открепить" : "Закрепить") { Task { await update("pin") } }
-                            Button("Скрыть из профиля", role: .destructive) { confirmingHide = true }
+        GiftDetailContainer(busy: saving) {
+            VStack(spacing: 12) {
+                GiftTile(gift: gift).frame(width: 150)
+                Text(gift.name ?? "Подарок").font(.gram(22, .bold))
+                HStack(spacing: 10) {
+                    if let serial = gift.serialNumber { Text("#\(serial)") }
+                    if let model = gift.modelName, !model.isEmpty { Text("· \(model)") }
+                    if let value = gift.valueStars, value > 0 { Label("\(value)", systemImage: "star.fill").foregroundStyle(Color(hex: 0xffd24b)) }
+                }
+                .font(.gram(15, .semibold)).foregroundStyle(Theme.muted)
+                if let note = gift.message, !note.isEmpty {
+                    Text("«\(note)»").font(.gram(15)).multilineTextAlignment(.center).padding(.horizontal, 24)
+                }
+                if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.unread) }
+                HStack(spacing: 8) {
+                    if owner {
+                        if gift.hiddenInProfile != true {
+                            Menu {
+                                ForEach(Array(slots.enumerated()), id: \.element) { index, slot in
+                                    let locked = index > 0 && session.me?.isPremium != true
+                                    let selected = gift.showcasedAs == slot
+                                    Button { Task { await update(slot) } } label: {
+                                        Label(index == 4 ? "У имени" : "На обложке · \(index + 1)",
+                                              systemImage: selected ? "checkmark" : locked ? "lock" : "sparkles")
+                                    }.disabled(selected || locked)
+                                }
+                                if let slot = gift.showcasedAs, slots.contains(slot) {
+                                    Button("Убрать с витрины", role: .destructive) { Task { await update("clear") } }
+                                }
+                            } label: { label("Витрина", "sparkles") }
+                                .accessibilityIdentifier("gift.slots")
                         }
-                    } label: { label("Коллекция", "ellipsis.circle") }
+                        Menu {
+                            if gift.hiddenInProfile == true {
+                                Button("Показать в профиле") { Task { await update("show") } }
+                            } else {
+                                Button(gift.isPinned == true ? "Открепить" : "Закрепить") { Task { await update("pin") } }
+                                Button("Скрыть из профиля", role: .destructive) { confirmingHide = true }
+                            }
+                        } label: { label("Коллекция", "ellipsis.circle") }
+                    }
+                    ShareLink(item: API.shared.url("/gift/\(gift.id)")) {
+                        label("Поделиться", "square.and.arrow.up")
+                    }
+                    .buttonStyle(.plain)
                 }
-                ShareLink(item: API.shared.url("/gift/\(gift.id)")) {
-                    label("Поделиться", "square.and.arrow.up")
-                }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
+            .padding(.top, 10).padding(.bottom, 24)
         }
-        .padding(.vertical, 24)
-        .frame(maxWidth: .infinity)
-        }.background(Theme.canvas).disabled(saving).interactiveDismissDisabled(saving)
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
         .confirmationDialog("Скрыть подарок?", isPresented: $confirmingHide, titleVisibility: .visible) {
             Button("Скрыть", role: .destructive) { Task { await update("hide") } }
         } message: { Text("Подарок исчезнет из публичной коллекции и с витрины. Закрепление будет снято.") }
@@ -1016,7 +1057,7 @@ struct GiftSheet: View {
                 session.me = try await API.shared.put(base + "/showcase", Slot(slot: action), as: User.self)
             }
             changed()
-            dismiss()
+            if visible { dismiss() }
         } catch { problem = error.localizedDescription }
     }
 }

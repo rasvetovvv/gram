@@ -511,7 +511,7 @@ struct GiftBuySheet: View {
             .background(Theme.canvas)
             .navigationTitle("Подарок")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Закрыть") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Закрыть") { dismiss() }.accessibilityIdentifier("gift.buy.close") } }
             .safeAreaInset(edge: .bottom) {
                 Button { confirming = true } label: {
                     Group {

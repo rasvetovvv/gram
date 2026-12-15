@@ -103,14 +103,72 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.buttons["profile.stickers"].firstMatch.waitForExistence(timeout: 12))
     }
 
+    private func closeGift(_ app: XCUIApplication, returningTo source: XCUIElement, shotName: String) {
+        let close = app.buttons["gift.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 12))
+        XCTAssertTrue(close.isHittable)
+        shot(shotName)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+    }
+
+    func testGiftCloseAfterExpansion() {
+        let app = start("profile")
+        let source = app.buttons["profile.nameGift"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 25))
+        center(source, in: app).tap()
+        let close = app.buttons["gift.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 12))
+        XCTAssertTrue(close.isHittable)
+        shot("GiftCompact")
+        let startY = close.frame.midY
+        XCTAssertGreaterThan(startY, app.frame.height * 0.3)
+        point(app, 0.5, startY / app.frame.height).press(forDuration: 0.15, thenDragTo: point(app, 0.5, 0.08))
+        XCTAssertLessThan(close.frame.midY, startY - 100)
+        closeGift(app, returningTo: source, shotName: "GiftExpanded")
+        shot("GiftBack")
+        center(source, in: app).tap()
+        closeGift(app, returningTo: source, shotName: "GiftReopened")
+    }
+
+    func testGiftCloseFromMessage() {
+        let app = start("chat")
+        let card = app.buttons["chat.gift.m3"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 25))
+        center(card, in: app).tap()
+        closeGift(app, returningTo: card, shotName: "ChatGift")
+        XCTAssertTrue(app.buttons["chat.send"].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    func testGiftCloseFromLink() {
+        let app = start("links")
+        let card = app.descendants(matching: .any)["link.card.gift"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 25))
+        center(card, in: app).tap()
+        closeGift(app, returningTo: card, shotName: "LinkGift")
+        XCTAssertTrue(app.buttons["chat.send"].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    func testGiftCloseFromCollection() {
+        let app = start("gifts")
+        let tile = app.buttons["collection.gift.g1"].firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 25))
+        center(tile, in: app).tap()
+        closeGift(app, returningTo: tile, shotName: "CollectionGift")
+    }
+
     func testProfileNameAndVisitors() {
         let app = start("profile")
-        profileAction("profile.nameGift", in: app)
+        let source = app.buttons["profile.nameGift"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 25))
+        center(source, in: app).tap()
         let slots = app.buttons["gift.slots"].firstMatch
         XCTAssertTrue(slots.waitForExistence(timeout: 15))
         slots.tap()
         XCTAssertTrue(app.buttons["У имени"].firstMatch.waitForExistence(timeout: 10))
         shot("GiftSlots")
+        app.terminate()
         let view = start("profile")
         profileAction("profile.visitors", in: view)
         XCTAssertTrue(view.navigationBars["Посетители"].firstMatch.waitForExistence(timeout: 10))
@@ -192,6 +250,9 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.navigationBars["Подарки"].firstMatch.waitForExistence(timeout: 12))
         XCTAssertTrue(app.buttons["community.gift.g1"].firstMatch.waitForExistence(timeout: 10))
         shot("CommunityGifts")
+        let tile = app.buttons["community.gift.g1"].firstMatch
+        center(tile, in: app).tap()
+        closeGift(app, returningTo: tile, shotName: "CommunityGift")
     }
 
     func testCommunityCreationAndSettings() {

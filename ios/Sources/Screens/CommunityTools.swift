@@ -224,7 +224,7 @@ struct CommunityGifts: View {
             }.padding()
         }
         .navigationTitle("Подарки").navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $selected) { GiftSheet(gift: $0).presentationDetents([.medium, .large]) }
+        .sheet(item: $selected) { GiftSheet(gift: $0) }
         .task { await load() }.refreshable { await load() }
     }
 

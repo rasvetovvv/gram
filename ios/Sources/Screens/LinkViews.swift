@@ -216,13 +216,15 @@ struct LinkedResource: View {
             else if let post { PostDetailView(post: post) }
             else if let gift { GiftSheet(gift: gift, owner: gift.isOwnedByMe == true) }
             else if let model {
-                VStack(spacing: 16) {
-                    GiftArt(gift: model.summary, size: 160)
-                    Text(model.name).font(.title2.bold())
-                    if let note = model.description { Text(note).multilineTextAlignment(.center) }
-                    Button("Выбрать получателя · \(model.priceStars) ★") { showPurchase = true }
-                        .buttonStyle(.borderedProminent).disabled(model.soldOut == true)
-                }.padding().sheet(isPresented: $showPurchase) { GiftBuySheet(model: model, recipient: "") }
+                GiftDetailContainer {
+                    VStack(spacing: 16) {
+                        GiftArt(gift: model.summary, size: 160)
+                        Text(model.name).font(.title2.bold())
+                        if let note = model.description { Text(note).multilineTextAlignment(.center) }
+                        Button("Выбрать получателя · \(model.priceStars) ★") { showPurchase = true }
+                            .buttonStyle(.borderedProminent).disabled(model.soldOut == true)
+                    }.padding()
+                }.sheet(isPresented: $showPurchase) { GiftBuySheet(model: model, recipient: "") }
             } else if let problem {
                 ContentUnavailableView {
                     Label("Не удалось открыть", systemImage: "link")

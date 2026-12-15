@@ -298,7 +298,7 @@ struct ConversationInfo: View {
                 }
             }
         }
-        .sheet(item: $gift) { GiftSheet(gift: $0).presentationDetents([.medium, .large]) }
+        .sheet(item: $gift) { GiftSheet(gift: $0) }
         .sheet(item: $selectedMedia) { file in SharedMedia(file: file) }
         .fullScreenCover(item: $album, onDismiss: {
             if let id = pendingLocation { pendingLocation = nil; locate(id) }
