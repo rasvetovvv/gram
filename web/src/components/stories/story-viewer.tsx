@@ -3,17 +3,18 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
-import { ChevronLeft, ChevronRight, Eye, Send, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, Send, Trash2, X } from "@/components/icons";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import type { StoryFeedEntry } from "@/lib/types";
 import { relativeTime } from "@/lib/utils";
 import { useToast } from "../ui/toast";
 import { UserAvatar } from "../user-avatar";
 import { VerifiedMark } from "../verified-mark";
-import { isVideoStory, StoryMedia } from "./story-media";
+import { isVideoStory } from "./story-media";
+import { StoryCanvas } from "./story-canvas";
 import { StoryShareSheet } from "./story-share-sheet";
 
 /** How long a picture holds the screen before the reel moves on, as the reference does it. */
@@ -54,11 +55,12 @@ export function StoryViewer({
   const [sharing, setSharing] = useState(false);
   const [showViewers, setShowViewers] = useState(false);
   const [clipSeconds, setClipSeconds] = useState<number | null>(null);
+  const [holding, setHolding] = useState(false);
 
   const entry = entries[cursor.author];
   const story = entry?.stories[cursor.story];
   // A sheet over the reel is the reader doing something else; the reel waits for them.
-  const paused = sharing || showViewers;
+  const paused = sharing || showViewers || holding;
 
   const close = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["stories-feed"] });
@@ -108,7 +110,7 @@ export function StoryViewer({
     return () => window.removeEventListener("keydown", onKey);
   }, [close, step]);
 
-  const seconds = story && isVideoStory(story.media_url) ? clipSeconds : PICTURE_SECONDS;
+  const seconds = story && (story.editor?.type === "VIDEO" || isVideoStory(story.media_url)) ? clipSeconds : PICTURE_SECONDS;
   useEffect(() => {
     // A clip advances when it ends, so only a timed picture needs the timer.
     if (paused || !storyId || seconds === null) return;
@@ -181,7 +183,7 @@ export function StoryViewer({
                 <span className="flex items-center gap-1">
                   <span
                     className="truncate text-[15px] font-bold text-white"
-                    style={{ color: nameColor(author.profile_color) }}
+                    style={nickStyle(author)}
                   >
                     {author.display_name}
                   </span>
@@ -203,12 +205,17 @@ export function StoryViewer({
           <div className="relative flex min-h-0 flex-1 items-center justify-center px-3 pb-3 sm:px-16">
             <motion.div
               key={story.id}
+              onPointerDown={() => setHolding(true)}
+              onPointerUp={() => setHolding(false)}
+              onPointerCancel={() => setHolding(false)}
+              onPointerLeave={() => setHolding(false)}
               initial={reduceMotion ? undefined : { opacity: 0, scale: 0.98 }}
               animate={reduceMotion ? undefined : { opacity: 1, scale: 1 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               className="relative h-full max-h-[calc(100dvh-11rem)] w-full max-w-[460px] overflow-hidden rounded-[20px] bg-[#0c0c10] shadow-[0_28px_80px_rgba(0,0,0,.62)]"
             >
-              <StoryMedia
+              <StoryCanvas
+                editor={story.editor}
                 url={story.media_url}
                 alt={story.title || `${author.display_name}'s story`}
                 onEnded={() => step(1)}
@@ -227,7 +234,7 @@ export function StoryViewer({
                 aria-label="Next story"
                 className="absolute inset-y-0 right-0 w-2/3 cursor-default border-0 bg-transparent"
               />
-              {story.title ? (
+              {story.title && !story.editor ? (
                 <span className="pointer-events-none absolute inset-x-0 bottom-0 block bg-[linear-gradient(180deg,transparent,rgba(0,0,0,.82))] px-4 pb-4 pt-10 text-[15px] leading-5 text-white">
                   {story.title}
                 </span>

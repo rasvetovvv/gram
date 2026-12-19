@@ -20,13 +20,13 @@ import {
   UserPlus,
   Users,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { API_URL, api } from "@/lib/api";
 import type { Chat, User } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { UserAvatar } from "../user-avatar";
 import { PremiumMarkExplained } from "../premium-mark";
 import { VerifiedMark, VerifiedMarkExplained } from "../verified-mark";
@@ -52,12 +52,14 @@ export function ChatInfoPanel({
   chat,
   open,
   onClose,
+  onJump,
   onSendGift,
   onVerifyKeys
 }: {
   chat: Chat;
   open: boolean;
   onClose: () => void;
+  onJump: (id: string) => void;
   onSendGift: () => void;
   onVerifyKeys?: () => void;
 }) {
@@ -203,20 +205,18 @@ export function ChatInfoPanel({
     [media]
   );
 
-  /**
-   * Close the panel and put the message on screen.
-   *
-   * A shelf that only shows *what* was shared is half an answer; the other half is where it sits
-   * in the conversation. The row has to be scrolled to after the panel's exit animation has
-   * released the layout, hence the frame's delay.
-   */
   function jumpTo(messageId: string) {
     onClose();
-    setTimeout(() => {
-      document
-        .getElementById(`message-${messageId}`)
-        ?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 220);
+    onJump(messageId);
+  }
+
+  function locationButton(messageId: string) {
+    return (
+      <button type="button" onClick={() => jumpTo(messageId)}
+        className="icon-button !size-10 flex-none" aria-label="Show in conversation" title="Show in conversation">
+        <MessageSquare size={16} />
+      </button>
+    );
   }
 
   return (
@@ -231,7 +231,7 @@ export function ChatInfoPanel({
             animate={reduceMotion ? undefined : { opacity: 1, x: 0 }}
             exit={reduceMotion ? undefined : { opacity: 0, x: 28 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-[70] flex flex-col bg-[var(--sheet)] text-[var(--ink)]"
+            className="chat-info-sheet fixed inset-0 z-[70] flex flex-col bg-[var(--sheet)] text-[var(--ink)]"
           >
             <div className="flex flex-none items-center gap-2 border-b border-[var(--sheet-line)] px-2 py-3">
               <button
@@ -321,7 +321,7 @@ export function ChatInfoPanel({
                   // button — which is also what frees the marks to be their own controls. Inside
                   // the old wrapper the outer button swallowed every tap on them.
                   <div className="flex items-center gap-2 text-[19px] font-bold">
-                    <span style={{ color: nameColor(peer?.profile_color) }}>
+                    <span style={nickStyle(peer)}>
                       {peer?.display_name ?? chat.title}
                     </span>
                     {peer?.verified ? (
@@ -421,7 +421,7 @@ export function ChatInfoPanel({
                         <span className="flex items-center gap-1.5">
                           <span
                             className="truncate text-[15px]"
-                            style={{ color: nameColor(entry.user.profile_color) }}
+                            style={nickStyle(entry.user)}
                           >
                             {entry.user.display_name}
                           </span>
@@ -575,12 +575,12 @@ export function ChatInfoPanel({
                 links.length ? (
                   <ul className="m-0 list-none space-y-1 px-4">
                     {links.map((link, index) => (
-                      <li key={`${link.message_id}-${index}`}>
+                      <li className="flex items-center" key={`${link.message_id}-${index}`}>
                         <a
                           href={link.url.startsWith("http") ? link.url : `https://${link.url}`}
                           target="_blank"
                           rel="noreferrer noopener"
-                          className="flex items-center gap-3 rounded-[14px] px-2 py-2.5 transition hover:bg-white/[0.04]"
+                          className="flex min-w-0 flex-1 items-center gap-3 rounded-[14px] px-2 py-2.5 transition hover:bg-white/[0.04]"
                         >
                           <span className="grid size-10 flex-none place-items-center rounded-[12px] bg-white/[0.06] text-[var(--link)]">
                             <Link2 size={18} />
@@ -594,6 +594,7 @@ export function ChatInfoPanel({
                             </span>
                           </span>
                         </a>
+                        {locationButton(link.message_id)}
                       </li>
                     ))}
                   </ul>
@@ -606,11 +607,11 @@ export function ChatInfoPanel({
                 files.length ? (
                   <ul className="m-0 list-none space-y-1 px-4">
                     {files.map((item) => (
-                      <li key={`${item.message_id}-${item.url}`}>
+                      <li className="flex items-center" key={`${item.message_id}-${item.url}`}>
                         <a
                           href={item.url.startsWith("http") ? item.url : `${API_URL}${item.url}`}
                           download={item.name ?? "File"}
-                          className="flex items-center gap-3 rounded-[14px] px-2 py-2.5 transition hover:bg-white/[0.04]"
+                          className="flex min-w-0 flex-1 items-center gap-3 rounded-[14px] px-2 py-2.5 transition hover:bg-white/[0.04]"
                         >
                           <span className="grid size-10 flex-none place-items-center rounded-[12px] bg-white/[0.06] text-[var(--primary-strong)]">
                             <Paperclip size={18} />
@@ -627,6 +628,7 @@ export function ChatInfoPanel({
                           </span>
                           <Download size={16} className="flex-none text-[var(--muted)]" />
                         </a>
+                        {locationButton(item.message_id)}
                       </li>
                     ))}
                   </ul>

@@ -13,17 +13,20 @@ import {
   Heart,
   MessageCircle,
   MoreHorizontal,
+  Settings,
   Star,
   Trash2,
   UserPlus,
   WalletCards,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import type { Chat, Notification } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
+import { translate, useLocale } from "@/lib/i18n";
+import { isRussianUi } from "@/lib/utils";
 import { NotificationSettings } from "../profile/settings-switches";
 import { FollowRequests } from "./follow-requests";
 import { BottomSheet } from "../ui/bottom-sheet";
@@ -64,26 +67,28 @@ const KIND: Record<
 const MENU_ITEM =
   "flex min-h-11 cursor-pointer items-center gap-3 rounded-[12px] px-3 text-[15px] outline-none transition-colors focus:bg-[#27272a] data-[disabled]:pointer-events-none data-[disabled]:opacity-40";
 
-/** The reference writes minutes as "1m", not "1 min" — the column is narrow. */
+/** The reference writes «1д», «3ч», «5м» — the column is narrow. */
 function compactTime(iso: string) {
+  const ru = isRussianUi();
   const diff = Date.now() - new Date(iso).getTime();
   const minutes = Math.max(1, Math.floor(diff / 60_000));
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) return `${minutes}${ru ? "м" : "m"}`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
+  if (hours < 24) return `${hours}${ru ? "ч" : "h"}`;
   const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  return new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" }).format(new Date(iso));
+  if (days < 30) return `${days}${ru ? "д" : "d"}`;
+  return new Intl.DateTimeFormat(ru ? "ru-RU" : "en-US", { day: "numeric", month: "short" }).format(new Date(iso));
 }
 
 function dayLabel(iso: string) {
+  const ru = isRussianUi();
   const date = new Date(iso);
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return "Today";
-  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
-  return new Intl.DateTimeFormat("en-US", {
+  if (date.toDateString() === today.toDateString()) return ru ? "Сегодня" : "Today";
+  if (date.toDateString() === yesterday.toDateString()) return ru ? "Вчера" : "Yesterday";
+  return new Intl.DateTimeFormat(ru ? "ru-RU" : "en-US", {
     day: "numeric",
     month: "long",
     ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" })
@@ -105,14 +110,18 @@ function describe(item: Notification, chats: Chat[]) {
     const split = item.text.indexOf(": ");
     const named = split > 0 && split < 60;
     return {
-      name: item.actor?.display_name ?? (named ? item.text.slice(0, split) : "Someone"),
-      action: chat?.is_group ? `wrote in "${chat.title ?? "the group"}"` : "messaged you",
+      name: item.actor?.display_name ?? (named ? item.text.slice(0, split) : isRussianUi() ? "Кто-то" : "Someone"),
+      action: chat?.is_group
+        ? isRussianUi()
+          ? `написал(а) в «${chat.title ?? "группе"}»`
+          : `wrote in "${chat.title ?? "the group"}"`
+        : translate(isRussianUi() ? "ru" : "en", "messaged you"),
       quote: named ? item.text.slice(split + 2) : item.text
     };
   }
   const name = item.actor?.display_name ?? "GRAM";
   const known = KIND[item.kind];
-  if (known?.verb) return { name, action: known.verb, quote: undefined };
+  if (known?.verb) return { name, action: translate(isRussianUi() ? "ru" : "en", known.verb), quote: undefined };
   const trimmed =
     item.actor && item.text.startsWith(item.actor.display_name)
       ? item.text.slice(item.actor.display_name.length).replace(/^[\s,–—-]+/, "")
@@ -125,6 +134,7 @@ export function NotificationView() {
   const queryClient = useQueryClient();
   const reduceMotion = useReducedMotion();
   const { notify } = useToast();
+  const { t } = useLocale();
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Which clear-the-list confirmation is open, if any. */
   const [confirmClear, setConfirmClear] = useState<"all" | "read" | null>(null);
@@ -206,18 +216,24 @@ export function NotificationView() {
 
   return (
     <>
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--line-structural)] px-4 py-4">
-        <h1 className="m-0 text-xl font-extrabold">Notifications</h1>
-        <span className="flex items-center gap-1">
-          {/* Everything the list can do, in one place — the earlier screen offered only
-              "Mark all as read", so there was no answer to "how to delete notifications". */}
+      {/* The reference's head: «Уведомления» at 28px with the settings gear, then a chip that
+          counts what is unread and an outlined «Прочитать всё». Deleting and clearing — which
+          the reference has no answer to — stay in the ⋯ menu beside the gear. */}
+      <div className="flex items-center justify-between gap-3 px-4 pb-2 pt-4">
+        <h1 className="m-0 text-[28px] font-semibold leading-tight tracking-[-0.01em] text-[#f7f7f7]">{t("Notifications")}</h1>
+        <span className="flex items-center gap-0.5">
+          <button
+            type="button"
+            aria-label={t("Notification settings")}
+            title={t("Notification settings")}
+            onClick={() => setSettingsOpen(true)}
+            className="notif-icon-button"
+          >
+            <Settings size={20} />
+          </button>
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
-              <button
-                type="button"
-                aria-label="List actions"
-                className="inline-flex size-11 items-center justify-center rounded-full text-[var(--dim)] transition hover:bg-[var(--surface-raised)] hover:text-[var(--ink)]"
-              >
+              <button type="button" aria-label={t("List actions")} className="notif-icon-button">
                 <MoreHorizontal size={20} />
               </button>
             </DropdownMenu.Trigger>
@@ -227,21 +243,13 @@ export function NotificationView() {
                 sideOffset={6}
                 className="z-[110] min-w-[232px] rounded-[16px] bg-[#17171d] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,.55)]"
               >
-                <DropdownMenu.Item
-                  disabled={!unread}
-                  onSelect={() => markAll.mutate()}
-                  className={MENU_ITEM}
-                >
+                <DropdownMenu.Item disabled={!unread} onSelect={() => markAll.mutate()} className={MENU_ITEM}>
                   <CheckCheck size={17} />
-                  Mark all as read
+                  {t("Read all")}
                 </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  disabled={!items.length}
-                  onSelect={() => setConfirmClear("read")}
-                  className={MENU_ITEM}
-                >
+                <DropdownMenu.Item disabled={!items.length} onSelect={() => setConfirmClear("read")} className={MENU_ITEM}>
                   <BrushCleaning size={17} />
-                  Delete read
+                  {t("Delete read")}
                 </DropdownMenu.Item>
                 <DropdownMenu.Item
                   disabled={!items.length}
@@ -249,12 +257,12 @@ export function NotificationView() {
                   className={`${MENU_ITEM} text-[var(--danger)]`}
                 >
                   <Trash2 size={17} />
-                  Clear all
+                  {t("Clear all")}
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator className="my-1 h-px bg-[var(--line)]" />
                 <DropdownMenu.Item onSelect={() => setSettingsOpen(true)} className={MENU_ITEM}>
                   <BellDot size={17} />
-                  Notification settings
+                  {t("Notification settings")}
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
@@ -264,35 +272,35 @@ export function NotificationView() {
       <BottomSheet
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
-        title="Notifications"
-        description="What to show in the list and in pop-up hints"
+        title={t("Notifications")}
+        description={t("What to show in the list and in pop-up hints")}
       >
-        <h2 className="m-0 text-[19px] font-bold">Notifications</h2>
+        <h2 className="m-0 text-[19px] font-bold">{t("Notifications")}</h2>
         <NotificationSettings />
       </BottomSheet>
 
+      <div className="flex items-center justify-between gap-3 px-4 pb-3">
+        <span className="notif-unread-chip">
+          {t("Unread")}
+          <strong>{unread}</strong>
+        </span>
+        <button
+          type="button"
+          onClick={() => markAll.mutate()}
+          disabled={!unread || markAll.isPending}
+          className="notif-read-all"
+        >
+          {t("Read all")}
+        </button>
+      </div>
+
       <FollowRequests />
 
-      <div className="space-y-2 px-2 py-2 sm:px-3">
-        <div className="flex items-center justify-between px-2 pb-0.5">
-          <p className="m-0 text-sm text-[var(--muted)]">
-            Unread: <span className="font-semibold text-white">{unread}</span>
-          </p>
-          <button
-            type="button"
-            onClick={() => markAll.mutate()}
-            disabled={!unread || markAll.isPending}
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl px-4 text-sm font-medium transition hover:bg-[var(--surface-raised)] disabled:opacity-40"
-          >
-            <CheckCheck size={17} />
-            Mark all as read
-          </button>
-        </div>
-
+      <div className="pb-6">
         {isLoading
           ? [0, 1, 2, 3].map((index) => (
-              <div key={index} className="flex items-center gap-3 rounded-[20px] bg-[#1c1c1f] px-4 py-3.5">
-                <div className="skeleton size-10 rounded-full" />
+              <div key={index} className="notif-row">
+                <div className="skeleton size-11 rounded-full" />
                 <div className="min-w-0 flex-1">
                   <div className="skeleton h-4 w-2/3 rounded" />
                   <div className="skeleton mt-2 h-3 w-16 rounded" />
@@ -302,10 +310,8 @@ export function NotificationView() {
           : null}
 
         {days.map(([label, group]) => (
-          <section key={label} className="space-y-2">
-            <div className="px-2 pb-0.5 pt-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--dim)]">
-              {label}
-            </div>
+          <section key={label}>
+            <div className="notif-day">{label}</div>
             <AnimatePresence initial={false} mode="popLayout">
               {group.map((item) => {
                 const kind = KIND[item.kind] ?? KIND.system;
@@ -319,76 +325,53 @@ export function NotificationView() {
                     layout={reduceMotion ? false : "position"}
                     initial={reduceMotion ? undefined : { opacity: 0, y: 6 }}
                     animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}
-                    exit={reduceMotion ? undefined : { opacity: 0, scale: 0.98, transition: { duration: 0.16 } }}
+                    exit={reduceMotion ? undefined : { opacity: 0, x: -12, transition: { duration: 0.16 } }}
                     transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                    className="group relative flex items-center gap-1 rounded-[20px] transition-colors hover:bg-[#2b2b30]"
-                    style={{
-                      background: item.read ? "#1c1c1f" : "#221f2c",
-                      boxShadow: item.read ? undefined : "inset 0 0 0 1px rgba(109,95,196,.45)"
-                    }}
+                    className="notif-row group"
+                    data-unread={item.read ? "false" : "true"}
                   >
-                    <button
-                      type="button"
-                      onClick={() => open(item)}
-                      className="flex min-w-0 flex-1 items-center gap-3 rounded-[20px] py-3.5 pl-4 pr-1 text-left"
-                    >
+                    {/* Unread: a faint blue wash and a 6px dot at the left edge, as the reference. */}
+                    {!item.read ? <span className="notif-dot" aria-label={t("New")} /> : null}
+                    <button type="button" onClick={() => open(item)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                       <span className="relative shrink-0">
                         {item.actor ? (
-                          <UserAvatar
-                            src={item.actor.avatar_url}
-                            name={item.actor.display_name}
-                            size={40}
-                            ringColor="transparent"
-                          />
+                          <UserAvatar src={item.actor.avatar_url} name={item.actor.display_name} size={44} ringColor="transparent" />
                         ) : (
-                          <span className="grid size-10 place-items-center rounded-full bg-[var(--surface-2)] text-[var(--primary-strong)]">
-                            <BadgeIcon size={19} />
+                          <span className="grid size-11 place-items-center rounded-full bg-[#1c1c1f] text-[#949494]">
+                            <BadgeIcon size={20} />
                           </span>
                         )}
                         <span
                           aria-hidden
-                          className="absolute -right-1 bottom-0 grid size-5 place-items-center rounded-full border-2 border-[var(--canvas)] text-white shadow-md"
+                          className="absolute -bottom-0.5 -right-0.5 grid size-[19px] place-items-center rounded-full border-2 border-[var(--canvas)] text-white"
                           style={{ background: kind.background }}
                         >
-                          <BadgeIcon size={11} />
+                          <BadgeIcon size={10} />
                         </span>
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block text-[15px] leading-5">
-                          <strong
-                            className="font-semibold"
-                            style={{ color: nameColor(item.actor?.profile_color) }}
-                          >
-                            {name}
-                          </strong>{" "}
-                          <span className="text-[var(--muted)]">{action}</span>
+                        <span className="block text-[15px] font-semibold leading-5 text-[#f7f7f7]">
+                          {item.actor || item.kind === "message" ? (
+                            <>
+                              <span style={nickStyle(item.actor)}>{name}</span> {action}
+                            </>
+                          ) : (
+                            action || name
+                          )}
                         </span>
-                        {quote ? (
-                          <span className="mt-1 block truncate text-[14px] leading-[18px] text-[var(--ink)]">
-                            {quote}
-                          </span>
-                        ) : null}
-                        <span className="mt-1 block text-xs text-[var(--dim)]">
-                          {compactTime(item.created_at)}
-                        </span>
+                        {quote ? <span className="mt-0.5 block truncate text-[14px] leading-[18px] text-[#949494]">{quote}</span> : null}
+                        <span className="mt-0.5 block text-[12.5px] text-[#6d6d6d]">{compactTime(item.created_at)}</span>
                       </span>
-                      {!item.read ? (
-                        <span
-                          className="size-2 flex-none rounded-full bg-[var(--primary)]"
-                          aria-label="New"
-                        />
-                      ) : null}
                     </button>
-                    {/* Always present on touch, revealed on hover with a pointer: a 44px target,
-                        which is the smallest thing a thumb hits reliably. */}
+                    {/* Always present on touch, revealed on hover with a pointer. */}
                     <button
                       type="button"
                       onClick={() => removeOne.mutate(item.id)}
-                      aria-label="Delete notification"
-                      title="Delete notification"
-                      className="mr-1.5 grid size-11 flex-none place-items-center rounded-full text-[var(--dim)] transition hover:bg-white/10 hover:text-[var(--danger)] focus-visible:opacity-100 active:scale-90 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
+                      aria-label={t("Delete notification")}
+                      title={t("Delete notification")}
+                      className="grid size-9 flex-none place-items-center rounded-full text-[#6d6d6d] transition hover:bg-white/10 hover:text-[var(--danger)] focus-visible:opacity-100 active:scale-90 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
                     >
-                      <X size={17} />
+                      <X size={16} />
                     </button>
                   </motion.div>
                 );
@@ -400,9 +383,9 @@ export function NotificationView() {
         {!isLoading && !items.length ? (
           <div className="empty-state">
             <Bell className="mx-auto mb-3" />
-            <p>No new notifications</p>
+            <p>{t("No new notifications")}</p>
             <button className="quiet-button mt-3" onClick={() => refetch()}>
-              Refresh
+              {t("Refresh")}
             </button>
           </div>
         ) : null}
@@ -411,13 +394,13 @@ export function NotificationView() {
       <ConfirmDialog
         open={confirmClear !== null}
         onOpenChange={(next) => (next ? undefined : setConfirmClear(null))}
-        title={confirmClear === "all" ? "Clear all notifications?" : "Delete read notifications?"}
+        title={confirmClear === "all" ? t("Clear all notifications?") : t("Delete read notifications?")}
         description={
           confirmClear === "all"
-            ? "The list will empty completely, including unread ones. Deleted notifications cannot be recovered."
-            : "Unread ones stay in place — only the notifications you have already opened will be deleted."
+            ? t("The list will empty completely, including unread ones. Deleted notifications cannot be recovered.")
+            : t("Unread ones stay in place — only the notifications you have already opened will be deleted.")
         }
-        confirmLabel={clear.isPending ? "Deleting…" : confirmClear === "all" ? "Clear" : "Delete"}
+        confirmLabel={clear.isPending ? t("Deleting…") : confirmClear === "all" ? t("Clear") : t("Delete")}
         tone="danger"
         error={clear.error?.message}
         pending={clear.isPending}

@@ -2,16 +2,19 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowLeft, Camera, Check, MessageSquarePlus, Pencil, Users } from "lucide-react";
+import { ArrowLeft, Check, LockKeyhole, Megaphone, MessageSquarePlus, Pencil, Users } from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import type { User } from "@/lib/types";
+import { useLocale } from "@/lib/i18n";
+import type { Chat, User } from "@/lib/types";
+import { ChatSetupDialog } from "../ui/chat-setup-dialog";
 import { useToast } from "../ui/toast";
 import { PeoplePicker } from "./people-picker";
+import { NewChatChannelDialog } from "./new-chat-channel-dialog";
 
-const PICK_ACCENT = "#0ea5e9";
-type Step = "closed" | "menu" | "message" | "secret" | "group-members" | "group-name";
+const PICK_ACCENT = "var(--primary)";
+type Step = "closed" | "menu" | "message" | "secret" | "group-members" | "group-name" | "channel";
 
 /**
  * "New chat": the reference's round accent button, its three-item popover, and the
@@ -22,6 +25,7 @@ export function NewChatLauncher() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { t } = useLocale();
   const reduceMotion = useReducedMotion();
   const [step, setStep] = useState<Step>("closed");
   const [members, setMembers] = useState<User[]>([]);
@@ -39,16 +43,21 @@ export function NewChatLauncher() {
     return () => window.removeEventListener("keydown", onKey);
   }, [step]);
 
+  function showChat(chat: Chat) {
+    setStep("closed");
+    queryClient.setQueryData<Chat[]>(["chats"], (current) => {
+      if (!current) return undefined;
+      if (current.some((item) => item.id === chat.id)) return current;
+      return [chat, ...current];
+    });
+    router.push(`/chats?chat=${chat.id}`, { scroll: false });
+    void queryClient.invalidateQueries({ queryKey: ["chats"] });
+  }
+
   const openChat = useMutation({
     mutationFn: ({ user, secret }: { user: User; secret: boolean }) =>
       secret ? api.secretChat(user.username) : api.directChat(user.username),
-    onSuccess: async (chat) => {
-      setStep("closed");
-      await queryClient.invalidateQueries({ queryKey: ["chats"] });
-      router.push(`/chats?chat=${chat.id}`);
-    },
-    onError: (error: Error) =>
-      notify("Couldn't open chat", { variant: "error", detail: error.message })
+    onSuccess: showChat
   });
 
   const createGroup = useMutation({
@@ -59,47 +68,61 @@ export function NewChatLauncher() {
         groupAccess === "public",
         groupAccess === "secret"
       ),
-    onSuccess: async (chat) => {
-      setStep("closed");
+    onSuccess: (chat) => {
+      showChat(chat);
       setMembers([]);
       setGroupTitle("");
       setGroupAccess("private");
-      await queryClient.invalidateQueries({ queryKey: ["chats"] });
       notify(
-        chat.is_secret
+        t(chat.is_secret
           ? "Secret group created"
           : chat.is_public
             ? "Public group created"
-            : "Group created",
+            : "Group created"),
         {
           variant: "success",
           detail: chat.is_secret
-            ? "End-to-end encrypted — keys are shared with members"
+            ? t("End-to-end encrypted — keys are shared with members")
             : chat.is_public
-              ? "The link is in “About group”"
+              ? t("The link is in “About group”")
               : undefined
         }
       );
-      router.push(`/chats?chat=${chat.id}`);
-    },
-    onError: (error: Error) =>
-      notify("Couldn't create group", { variant: "error", detail: error.message })
+    }
   });
 
+  function closePicker() {
+    if (!openChat.isPending) setStep("closed");
+  }
+
+  function backToMembers() {
+    if (!createGroup.isPending) {
+      createGroup.reset();
+      setStep("group-members");
+    }
+  }
+
   const items = [
-    { key: "group", label: "New group", icon: Users, run: () => setStep("group-members") },
-    { key: "message", label: "New message", icon: MessageSquarePlus, run: () => setStep("message") },
-    { key: "secret", label: "Secret chat", icon: LockIcon, run: () => setStep("secret") }
+    { key: "message", label: "New message", icon: MessageSquarePlus, run: () => { openChat.reset(); setStep("message"); } },
+    { key: "group", label: "New group", icon: Users, run: () => {
+      setMembers([]);
+      setGroupTitle("");
+      setGroupAccess("private");
+      createGroup.reset();
+      setStep("group-members");
+    } },
+    { key: "channel", label: "New channel", icon: Megaphone, run: () => setStep("channel") },
+    { key: "secret", label: "Secret chat", icon: LockKeyhole, run: () => { openChat.reset(); setStep("secret"); } }
   ] as const;
 
   return (
     <>
       <button
         type="button"
-        aria-label="New chat"
+        aria-label={t("New chat")}
         aria-expanded={step === "menu"}
         onClick={() => setStep((current) => (current === "menu" ? "closed" : "menu"))}
-        className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-5 z-40 inline-flex size-[52px] items-center justify-center rounded-[26px] text-white shadow-[0_2px_8px_rgba(0,0,0,0.18)] transition active:scale-95 md:bottom-8"
+        className="chat-fab fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-5 z-40 inline-flex size-[52px] items-center justify-center rounded-[26px] text-white shadow-[0_2px_8px_rgba(0,0,0,0.18)] transition active:scale-95 md:bottom-8"
         style={{ background: "var(--chat-accent, var(--primary))" }}
       >
         <Pencil size={22} />
@@ -111,18 +134,18 @@ export function NewChatLauncher() {
             {/* A backdrop, so tapping anywhere dismisses without also hitting what is under it. */}
             <button
               type="button"
-              aria-label="Close menu"
+              aria-label={t("Close menu")}
               onClick={() => setStep("closed")}
               className="fixed inset-0 z-[39] cursor-default border-0 bg-transparent"
             />
             <motion.div
               role="menu"
-              aria-label="New chat"
+              aria-label={t("New chat")}
               initial={reduceMotion ? undefined : { opacity: 0, y: 8, scale: 0.97 }}
               animate={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
               exit={reduceMotion ? undefined : { opacity: 0, y: 8, scale: 0.97 }}
               transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
-              className="fixed bottom-[calc(9rem+env(safe-area-inset-bottom))] right-5 z-40 w-56 origin-bottom-right overflow-hidden rounded-2xl border border-[var(--sheet-line)] bg-[var(--surface-raised)] py-1 shadow-[0_8px_28px_rgba(0,0,0,0.5)] md:bottom-[7.5rem]"
+              className="chat-fab-menu fixed bottom-[calc(9rem+env(safe-area-inset-bottom))] right-5 z-40 w-56 origin-bottom-right overflow-hidden rounded-2xl border border-[var(--sheet-line)] bg-[var(--surface-raised)] py-1 shadow-[0_8px_28px_rgba(0,0,0,0.5)] md:bottom-[7.5rem]"
             >
               {items.map((item) => (
                 <button
@@ -133,7 +156,7 @@ export function NewChatLauncher() {
                   className="flex w-full items-center gap-3 px-4 py-3 text-left text-[16px] transition hover:bg-white/[0.06] active:bg-white/[0.09]"
                 >
                   <item.icon size={20} className="flex-none text-[var(--muted)]" />
-                  {item.label}
+                  {t(item.label)}
                 </button>
               ))}
             </motion.div>
@@ -143,96 +166,84 @@ export function NewChatLauncher() {
 
       <PeoplePicker
         open={step === "message"}
-        onClose={() => setStep("closed")}
-        title="New message"
+        onClose={closePicker}
+        title={t("New message")}
         mode="single"
-        placeholder="Who to message"
+        placeholder={t("Who to message")}
         pending={openChat.isPending}
+        error={openChat.error?.message}
         onPick={(user) => openChat.mutate({ user, secret: false })}
       />
       <PeoplePicker
         open={step === "secret"}
-        onClose={() => setStep("closed")}
-        title="Secret chat"
+        onClose={closePicker}
+        title={t("Secret chat")}
         mode="single"
         tone="secret"
-        placeholder="Who to start with"
-        note="Messages are flagged as secret and aren't shown in the general device list."
+        placeholder={t("Who to start with")}
+        note={t("Messages in this chat are end-to-end encrypted.")}
         pending={openChat.isPending}
+        error={openChat.error?.message}
         onPick={(user) => openChat.mutate({ user, secret: true })}
       />
       <PeoplePicker
         open={step === "group-members"}
         onClose={() => setStep("closed")}
-        title="New group"
+        title={t("New group")}
         mode="multi"
-        placeholder="Who to add"
-        actionLabel="Next"
+        placeholder={t("Who to add")}
+        note={t("Select at least one member to continue.")}
+        actionLabel={t("Next")}
+        accent={PICK_ACCENT}
+        initialPicked={members}
         onSubmit={(chosen) => {
           setMembers(chosen);
           setStep("group-name");
         }}
       />
 
-      <AnimatePresence>
-        {step === "group-name" ? (
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Group name"
-            initial={reduceMotion ? undefined : { opacity: 0, x: 24 }}
-            animate={reduceMotion ? undefined : { opacity: 1, x: 0 }}
-            exit={reduceMotion ? undefined : { opacity: 0, x: 24 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-[60] flex flex-col bg-[var(--sheet)] text-[var(--ink)]"
+      <ChatSetupDialog open={step === "group-name"} onClose={backToMembers} title={t("Group name")}>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (groupTitle.trim() && !createGroup.isPending) createGroup.mutate();
+            }}
           >
             <div className="flex flex-none items-center gap-2 border-b border-[var(--sheet-line)] px-2 py-3">
               <button
                 type="button"
-                aria-label="Back"
-                onClick={() => setStep("group-members")}
+                aria-label={t("Back")}
+                onClick={backToMembers}
+                disabled={createGroup.isPending}
                 className="inline-flex size-10 items-center justify-center rounded-full transition active:bg-white/10"
               >
                 <ArrowLeft size={24} />
               </button>
-              <h2 className="m-0 flex-1 text-[18px] font-medium">Group name</h2>
+              <h2 className="m-0 flex-1 text-[18px] font-medium">{t("Group name")}</h2>
               <button
-                type="button"
+                type="submit"
                 disabled={!groupTitle.trim() || createGroup.isPending}
-                onClick={() => createGroup.mutate()}
                 className="h-9 rounded-full px-4 text-[15px] font-medium text-white transition disabled:opacity-50"
                 style={{ background: PICK_ACCENT }}
               >
-                {createGroup.isPending ? "Creating…" : "Create"}
+                {createGroup.isPending ? t("Creating…") : t("Create")}
               </button>
             </div>
-            <div className="flex-1 px-4 py-6">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6">
               <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  aria-label="Group photo — coming soon"
-                  title="Photo upload is coming in the next update"
-                  onClick={() =>
-                    notify("Group photo", {
-                      variant: "info",
-                      detail: "Coming in the next update"
-                    })
-                  }
-                  className="relative inline-flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2b3947] text-white"
-                >
-                  <Camera size={28} />
-                </button>
                 <input
-                  autoFocus
+                  data-setup-autofocus
                   value={groupTitle}
                   onChange={(event) => setGroupTitle(event.target.value)}
                   maxLength={100}
-                  placeholder="Group name"
-                  aria-label="Group name"
-                  className="flex-1 border-0 border-b border-[var(--sheet-line)] bg-transparent pb-2 text-[17px] outline-none placeholder:text-[var(--muted)]"
+                  disabled={createGroup.isPending}
+                  placeholder={t("Group name")}
+                  aria-label={t("Group name")}
+                  className="min-w-0 flex-1 border-0 border-b border-[var(--sheet-line)] bg-transparent pb-2 text-[17px] outline-none placeholder:text-[var(--muted)]"
                 />
               </div>
-              <p className="mt-6 text-[13px] text-[var(--muted)]">{members.length} members</p>
+              <p className="mt-6 text-[13px] text-[var(--muted)]">{t("Selected members")} · {members.length}</p>
               {/* Who can enter and whether it is encrypted. A public group gets a link right away;
                   a private one is invite-only; a secret one is end-to-end encrypted and cannot be
                   public (its membership is fixed so keys can be shared). */}
@@ -259,6 +270,7 @@ export function NewChatLauncher() {
                   <button
                     key={option.value}
                     type="button"
+                    disabled={createGroup.isPending}
                     aria-pressed={groupAccess === option.value}
                     onClick={() => setGroupAccess(option.value)}
                     className="flex items-center gap-3 rounded-[14px] border-0 bg-white/[0.06] px-3 py-2.5 text-left transition hover:bg-white/[0.1]"
@@ -275,30 +287,20 @@ export function NewChatLauncher() {
                       {groupAccess === option.value ? <Check size={13} /> : null}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[15px] font-semibold">{option.label}</span>
-                      <span className="block text-[12px] text-[var(--muted)]">{option.hint}</span>
+                      <span className="block text-[15px] font-semibold">{t(option.label)}</span>
+                      <span className="block text-[12px] text-[var(--muted)]">{t(option.hint)}</span>
                     </span>
                   </button>
                 ))}
               </div>
               {createGroup.error ? (
-                <p className="mt-2 text-[13px] text-[var(--danger)]">{createGroup.error.message}</p>
+                <p role="alert" className="mt-2 text-[13px] text-[var(--danger)]">{createGroup.error.message}</p>
               ) : null}
             </div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-    </>
-  );
-}
+          </form>
+      </ChatSetupDialog>
 
-function LockIcon({ size = 20, className }: { size?: number; className?: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden className={className}>
-      <path
-        d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 0 1 6 0v3H9Z"
-        fill="currentColor"
-      />
-    </svg>
+      {step === "channel" ? <NewChatChannelDialog onClose={() => setStep("closed")} onCreated={showChat} /> : null}
+    </>
   );
 }

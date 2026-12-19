@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Sparkles, Star } from "lucide-react";
+import { Sparkles, Star } from "@/components/icons";
 import { GiftImage } from "./gift-image";
 
 /**

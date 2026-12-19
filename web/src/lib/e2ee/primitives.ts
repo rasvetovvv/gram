@@ -18,6 +18,10 @@ export const SIGNATURE_LEN = 64;
 export const AEAD_KEY_LEN = 32;
 export const AEAD_NONCE_LEN = 12;
 
+export function isWireCounter(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+}
+
 export interface KeyPair {
   readonly privateKey: Uint8Array;
   readonly publicKey: Uint8Array;

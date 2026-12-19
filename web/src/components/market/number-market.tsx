@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { Phone, Search } from "lucide-react";
+import { Phone, Search } from "@/components/icons";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import type { AnonymousNumber, NumberCheck } from "@/lib/types";

@@ -1,9 +1,10 @@
 "use client";
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertTriangle, Bell, Check, Gift, Heart, Info, MessageCircle, Phone, Sparkles, Star, UserPlus } from "lucide-react";
+import { AlertTriangle, Bell, Check, Gift, Heart, Info, MessageCircle, Phone, Sparkles, Star, UserPlus } from "@/components/icons";
 import Image from "next/image";
 import Link from "next/link";
+import { useLocale } from "@/lib/i18n";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 /**
@@ -73,6 +74,7 @@ function clamp(value: string | undefined, limit: number) {
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
   const reduceMotion = useReducedMotion();
+  const { t } = useLocale();
   const nextId = useRef(0);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -161,11 +163,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px] font-semibold leading-5">
-                    {item.message}
+                    {t(item.message)}
                   </span>
                   {item.detail ? (
                     <span className="mt-0.5 line-clamp-2 text-[13px] font-normal leading-[17px] text-[var(--muted)] [overflow-wrap:anywhere]">
-                      {item.detail}
+                      {t(item.detail)}
                     </span>
                   ) : null}
                   {item.quote ? (

@@ -1,13 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Clock, Sparkles } from "lucide-react";
+import { Clock, Sparkles } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { MessageStory, StoryFeedEntry } from "@/lib/types";
 import { relativeTime } from "@/lib/utils";
 import { UserAvatar } from "../user-avatar";
-import { StoryMedia } from "./story-media";
+import { StoryCanvas } from "./story-canvas";
 import { StoryViewer } from "./story-viewer";
 
 /**
@@ -31,6 +31,7 @@ export function MessageStoryCard({ story, mine }: { story: MessageStory; mine: b
           author: story.author,
           title: story.title,
           media_url: story.media_url,
+          editor: story.editor,
           created_at: story.created_at,
           expires_at: story.expires_at,
           highlight: false,
@@ -54,7 +55,7 @@ export function MessageStoryCard({ story, mine }: { story: MessageStory; mine: b
     >
       <span className="relative block aspect-[4/5] w-full">
         {story.active ? (
-          <StoryMedia url={story.media_url} alt={story.title || "Story"} thumbnail />
+          <StoryCanvas editor={story.editor} url={story.media_url} alt={story.title || "Story"} thumbnail />
         ) : (
           <span className="grid h-full w-full place-items-center bg-black/35 text-center">
             <span className="px-4">

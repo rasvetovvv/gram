@@ -1,9 +1,54 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Star } from "lucide-react";
+import { Star } from "@/components/icons";
+import type { Locale } from "@/lib/i18n";
 import type { GiftModel } from "@/lib/types";
 import { GiftImage, giftArtProps } from "./gift-image";
+import styles from "./gift-catalog.module.css";
+
+export function CompactCatalogTile({
+  model,
+  locale,
+  pending,
+  onBuy
+}: {
+  model: GiftModel;
+  locale: Locale;
+  pending: boolean;
+  onBuy: () => void;
+}) {
+  const ru = locale === "ru";
+  const resale = model.resale_floor_stars;
+  const price = model.sold_out ? resale : Math.min(model.price_stars, resale ?? model.price_stars);
+  const label = price == null
+    ? (ru ? "Распродано" : "Sold out")
+    : `${price.toLocaleString(locale)}${resale != null ? "+" : ""}`;
+  const status = model.limited ? (ru ? "Лимит" : "Limited") : (ru ? "Маркет" : "Market");
+
+  return (
+    <button
+      type="button"
+      className={styles.tile}
+      disabled={pending}
+      onClick={onBuy}
+      title={model.name}
+    >
+      {(model.limited || model.on_market) && (
+        <span className={styles.status} data-limited={model.limited}>{status}</span>
+      )}
+      <span className={styles.art}>
+        <GiftImage {...giftArtProps(model)} bare fill size={88} rounded="" />
+      </span>
+      <strong className={styles.name}>{model.name}</strong>
+      <span className={styles.price} data-sold-out={price == null}>
+        {price != null && <Star size={13} weight="fill" aria-hidden />}
+        {pending ? "…" : label}
+        {price != null && <span className="sr-only">{ru ? " звёзд" : " stars"}</span>}
+      </span>
+    </button>
+  );
+}
 
 /**
  * One catalogue design as a tile. Shared by the profile purchase sheet and by gifting inside

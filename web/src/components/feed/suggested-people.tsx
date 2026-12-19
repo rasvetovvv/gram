@@ -1,12 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, X } from "lucide-react";
+import { Check, X } from "@/components/icons";
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { User } from "@/lib/types";
-import { nameStyle } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { compactNumber, plural } from "@/lib/utils";
 import { UserAvatar } from "../user-avatar";
 import { AdminMark } from "../admin-mark";
@@ -75,7 +75,7 @@ export function SuggestedPeople() {
               <Link
                 href={`/u/${user.username}`}
                 className="min-w-0 truncate text-[15px] font-bold leading-tight hover:underline"
-                style={nameStyle(user.profile_color)}
+                style={nickStyle(user, { gradient: true })}
               >
                 {user.display_name}
               </Link>

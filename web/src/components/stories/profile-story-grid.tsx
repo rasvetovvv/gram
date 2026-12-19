@@ -1,10 +1,10 @@
 "use client";
 
-import { Clock, Eye, Pin } from "lucide-react";
+import { Clock, Eye, Pin } from "@/components/icons";
 import { useState } from "react";
 import type { ProfileStory, StoryFeedEntry } from "@/lib/types";
 import { relativeTime } from "@/lib/utils";
-import { StoryMedia } from "./story-media";
+import { StoryCanvas } from "./story-canvas";
 import { StoryViewer } from "./story-viewer";
 
 /**
@@ -45,7 +45,7 @@ export function ProfileStoryGrid({
             className="group relative aspect-[3/4] overflow-hidden rounded-[18px] border-0 bg-[#121216] p-0 text-left shadow-[inset_0_0_0_1px_var(--line)]"
             aria-label={`Open story${story.title ? ` "${story.title}"` : ""}`}
           >
-            <StoryMedia url={story.media_url} alt={story.title || "Story"} thumbnail />
+            <StoryCanvas editor={story.editor} url={story.media_url} alt={story.title || "Story"} thumbnail />
             <span className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,transparent_38%,rgba(0,0,0,.88))]" />
             {/* A highlight stays after its day; that is the difference worth marking. */}
             <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-[3px] text-[10px] font-bold text-white/85">

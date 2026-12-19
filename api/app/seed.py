@@ -9,11 +9,11 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, TypedDict
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import giftart
-from app.config import DEMO_EMAIL, DEMO_PASSWORD, DEMO_USERNAME, FOUNDING_ADMINS
+from app.config import DEMO_EMAIL, DEMO_PASSWORD, DEMO_USERNAME, FOUNDING_ADMINS, SITE_PUBLIC_URL
 from app.schemas import ANONYMOUS_NUMBER_FLOOR_STARS
 from app.gifts import (
     DESIGN_BY_SLUG,
@@ -185,6 +185,23 @@ async def _upsert_demo_users(session: AsyncSession, now: datetime) -> dict[str, 
     return users
 
 
+async def ensure_official_account(session: AsyncSession) -> User:
+    """Install the service account independently of local demo data."""
+    official = await session.scalar(select(User).where(func.lower(User.username) == "gram"))
+    if official is None:
+        official = User(id=demo_id("user:gram"), username="gram", display_name="GRAM")
+        session.add(official)
+    elif await session.get(AuthIdentity, official.id) is not None:
+        raise RuntimeError("The @gram handle belongs to an interactive account")
+    official.bio = "Официальный аккаунт GRAM. Пишем о безопасности и важных изменениях."
+    official.is_verified = True
+    official.verification_tier = "official"
+    official.is_admin = False
+    await session.flush()
+    await _claim_official_handle(session, official, datetime.now(UTC))
+    return official
+
+
 async def _claim_official_handle(session: AsyncSession, official: User, now: datetime) -> None:
     """
     Make sure the platform account holds its own handle.
@@ -274,7 +291,7 @@ async def _repair_official_welcome_chats(
                         f"Добро пожаловать в GRAM, {user.display_name}!\n\n"
                         "Это официальный аккаунт @gram. Здесь появляются сообщения о входах, "
                         "безопасности аккаунта и важных изменениях.\n\n"
-                        "Сайт: https://vexory.xyz"
+                        f"Сайт: {SITE_PUBLIC_URL}"
                     ),
                     created_at=now,
                 ),
@@ -933,11 +950,21 @@ async def _repair_notes_and_notifications(
 
 # Designs are drawn by the client from `art`, a model palette and a symbol pattern, so the
 # catalogue stores keys and variant pools instead of a bitmap per design.
-async def _seed_gift_catalog(session: AsyncSession, now: datetime) -> None:
+async def ensure_regular_gift_catalog(session: AsyncSession) -> None:
+    await _seed_gift_catalog(session, datetime.now(UTC), regular_only=True)
+
+
+async def _seed_gift_catalog(
+    session: AsyncSession, now: datetime, *, regular_only: bool = False
+) -> None:
     """Purchasable designs behind the "Купить подарок" sheet."""
     for position, design in enumerate(DESIGNS):
+        if regular_only and design.can_upgrade:
+            continue
         first = design.backdrops[0] if design.backdrops else None
         model = await session.scalar(select(GiftModel).where(GiftModel.slug == design.slug))
+        if regular_only and model is not None:
+            continue
         if model is None:
             model = GiftModel(
                 id=demo_id(f"gift-model:{design.slug}"), slug=design.slug, created_at=now
@@ -983,6 +1010,8 @@ async def _seed_gift_catalog(session: AsyncSession, now: datetime) -> None:
         model.available = True
         model.position = position
     await session.flush()
+    if regular_only:
+        return
     # Designs that predate the imported catalogue are withdrawn from the storefront rather than
     # deleted: items minted from them still point at these rows for their name and edition.
     await session.execute(
@@ -1158,8 +1187,13 @@ async def _promote_founding_admins(session: AsyncSession) -> None:
     """
     if not FOUNDING_ADMINS:
         return
+    emails = [entry for entry in FOUNDING_ADMINS if "@" in entry]
+    by_email = select(AuthIdentity.user_id).where(func.lower(AuthIdentity.email).in_(emails))
     await session.execute(
         update(User)
-        .where(func.lower(User.username).in_(FOUNDING_ADMINS), User.is_admin.is_(False))
+        .where(
+            or_(func.lower(User.username).in_(FOUNDING_ADMINS), User.id.in_(by_email)),
+            User.is_admin.is_(False),
+        )
         .values(is_admin=True)
     )

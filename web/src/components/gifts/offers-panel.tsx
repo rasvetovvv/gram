@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Undo2, X } from "lucide-react";
+import { Check, Undo2, X } from "@/components/icons";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import type { GiftOffer } from "@/lib/types";
@@ -15,7 +15,8 @@ const STATUS: Record<string, { label: string; color: string }> = {
   accepted: { label: "Accepted", color: "var(--online)" },
   declined: { label: "Declined", color: "var(--danger)" },
   cancelled: { label: "Withdrawn", color: "var(--dim)" },
-  rejected: { label: "Sold to someone else", color: "var(--dim)" }
+  rejected: { label: "Sold to someone else", color: "var(--dim)" },
+  expired: { label: "Expired — stars returned", color: "var(--dim)" }
 };
 
 /**

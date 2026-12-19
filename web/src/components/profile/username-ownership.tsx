@@ -3,10 +3,11 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
-import { AtSign, RefreshCw, X } from "lucide-react";
+import { AtSign, RefreshCw, X } from "@/components/icons";
+import { useLocale } from "@/lib/i18n";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { nameColor, nameStyle, profileTheme } from "@/lib/profile-color";
+import { nameStyle, profileTheme, nickStyle } from "@/lib/profile-color";
 import { UserAvatar } from "../user-avatar";
 
 const RARITY_LABEL: Record<string, string> = {
@@ -90,7 +91,7 @@ export function UsernameOwnershipDialog({
                     className="mx-auto mt-4 inline-flex items-center gap-2 rounded-full bg-[#27272a] py-1.5 pl-1.5 pr-4"
                   >
                     <UserAvatar src={asset.owner.avatar_url} name={asset.owner.display_name} size={30} ringColor="#27272a" />
-                    <strong className="text-[0.95rem]" style={{ color: nameColor(asset.owner.profile_color) }}>{asset.owner.display_name}</strong>
+                    <strong className="text-[0.95rem]" style={nickStyle(asset.owner)}>{asset.owner.display_name}</strong>
                   </a>
                 ) : (
                   <p className="mb-0 mt-4 text-sm text-[var(--muted)]">Name is available</p>
@@ -139,14 +140,55 @@ export function UsernameOwnershipDialog({
  * Renders the profile's "and also" list, where each handle opens its ownership card.
  * Handles carry the owner's colour scheme, matching how the reference tints them.
  */
-export function RelatedUsernames({ handles, profileColor }: { handles: string[]; profileColor?: string | null }) {
+export function RelatedUsernames({
+  handles,
+  profileColor,
+  own
+}: {
+  handles: string[];
+  profileColor?: string | null;
+  /** The account's own handle, leading the line as the reference writes it: «@mexo а также …». */
+  own?: string;
+}) {
   const [active, setActive] = useState<string | null>(null);
+  const { t } = useLocale();
   const handleStyle = nameStyle(profileColor);
+  if (own) {
+    return (
+      <>
+        <span className="block truncate">
+          <span style={handleStyle ?? { color: "var(--ink)" }}>@{own}</span>
+          {handles.length ? <span className="text-[var(--muted)]"> {t("and also")} </span> : null}
+          {handles.map((handle, index) => {
+            const name = handle.replace(/^@+/, "");
+            return (
+              <span key={name}>
+                <button
+                  type="button"
+                  className="border-0 bg-transparent p-0 transition-transform active:scale-95"
+                  style={handleStyle ?? { color: "var(--ink)" }}
+                  onClick={() => setActive(name)}
+                >
+                  @{name}
+                </button>
+                {index < handles.length - 1 ? <span className="text-[#52525c]">, </span> : null}
+              </span>
+            );
+          })}
+        </span>
+        <UsernameOwnershipDialog
+          username={active ?? ""}
+          open={Boolean(active)}
+          onOpenChange={(open) => (open ? null : setActive(null))}
+        />
+      </>
+    );
+  }
   if (!handles.length) return null;
   return (
     <>
       <p className="mb-0 mt-1 text-sm leading-6">
-        <span className="text-[var(--muted)]">and also </span>
+        <span className="text-[var(--muted)]">{t("and also")} </span>
         {handles.map((handle, index) => {
           const name = handle.replace(/^@+/, "");
           return (

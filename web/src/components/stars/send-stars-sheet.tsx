@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AtSign, Send, Star, X } from "lucide-react";
+import { AtSign, Send, Star, X } from "@/components/icons";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { BottomSheet } from "../ui/bottom-sheet";

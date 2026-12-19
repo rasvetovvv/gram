@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Copy, ExternalLink, Loader2, Send, Star, X } from "lucide-react";
+import { ArrowLeft, Check, Copy, ExternalLink, Loader2, Send, Star, X } from "@/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { StarOrder } from "@/lib/types";

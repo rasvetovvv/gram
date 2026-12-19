@@ -101,3 +101,209 @@ export function numberDigitStyle(slug?: string | null): CSSProperties {
     filter: `drop-shadow(0 0 8px ${theme.to}66)`
   } as CSSProperties;
 }
+
+/* ------------------------------------------------------------------------------------------ *
+ * Name lettering and effects (Premium)
+ *
+ * A name can carry its own face and its own light, on top of the colour scheme. The set is
+ * closed and mirrored by the API (`NameFont` / `NameEffect`), so a stored value always names a
+ * face the client ships. Every face is open source (OFL) and self-hosted through fontsource;
+ * the browser fetches a face only when a name on screen actually uses it.
+ * ------------------------------------------------------------------------------------------ */
+
+export type NameFontSlug =
+  | "default"
+  | "literata"
+  | "comfortaa"
+  | "pixel"
+  | "unbounded"
+  | "caveat"
+  | "stalinist"
+  | "wetpaint";
+export type NameEffectSlug = "none" | "glow" | "shimmer" | "flow" | "rainbow" | "gold" | "neon";
+
+type NameFace = {
+  slug: NameFontSlug;
+  label: string;
+  /** Inline lettering: family, weight and the optical corrections each face needs. */
+  style: CSSProperties;
+};
+
+export const NAME_FONTS: NameFace[] = [
+  { slug: "default", label: "Rubik", style: {} },
+  {
+    slug: "literata",
+    label: "Literata",
+    style: { fontFamily: '"Literata Variable", Georgia, serif', fontWeight: 650, letterSpacing: "-0.01em" }
+  },
+  {
+    slug: "comfortaa",
+    label: "Comfortaa",
+    style: { fontFamily: '"Comfortaa Variable", "Rubik Variable", sans-serif', fontWeight: 700 }
+  },
+  {
+    slug: "pixel",
+    label: "Pixel",
+    style: { fontFamily: '"Pixelify Sans Variable", "Rubik Variable", monospace', fontWeight: 600, letterSpacing: "0.01em" }
+  },
+  {
+    slug: "unbounded",
+    label: "Unbounded",
+    style: { fontFamily: '"Unbounded Variable", "Rubik Variable", sans-serif', fontWeight: 700, letterSpacing: "-0.02em" }
+  },
+  {
+    slug: "caveat",
+    label: "Caveat",
+    style: { fontFamily: '"Caveat Variable", cursive', fontWeight: 700, fontSize: "1.2em", lineHeight: 1 }
+  },
+  {
+    slug: "stalinist",
+    label: "Stalinist",
+    style: { fontFamily: '"Stalinist One", "Rubik Variable", sans-serif', fontWeight: 400, fontSize: "0.8em", letterSpacing: "0.01em" }
+  },
+  {
+    slug: "wetpaint",
+    label: "Wet Paint",
+    style: { fontFamily: '"Rubik Wet Paint", "Rubik Variable", sans-serif', fontWeight: 400 }
+  }
+];
+
+export const NAME_EFFECTS: { slug: NameEffectSlug; label: string }[] = [
+  { slug: "none", label: "None" },
+  { slug: "glow", label: "Glow" },
+  { slug: "shimmer", label: "Shimmer" },
+  { slug: "flow", label: "Flow" },
+  { slug: "rainbow", label: "Rainbow" },
+  { slug: "gold", label: "Gold" },
+  { slug: "neon", label: "Neon" }
+];
+
+const EFFECT_SLUGS = new Set<string>(NAME_EFFECTS.map((effect) => effect.slug));
+
+const FACE_BY_SLUG = new Map(NAME_FONTS.map((face) => [face.slug, face]));
+
+export function nameFace(slug?: string | null): NameFace {
+  return FACE_BY_SLUG.get((slug ?? "") as NameFontSlug) ?? NAME_FONTS[0];
+}
+
+export function nameEffect(slug?: string | null): NameEffectSlug {
+  return slug && EFFECT_SLUGS.has(slug) ? (slug as NameEffectSlug) : "none";
+}
+
+export type NameStyled = {
+  profile_color?: string | null;
+  name_font?: string | null;
+  name_effect?: string | null;
+} | null | undefined;
+
+/** The full spectrum, repeated so it can travel through a name without a seam. */
+const RAINBOW =
+  "linear-gradient(90deg, #ff5f6d, #ffb347, #fff275, #6ef3a5, #5fb8ff, #a77bff, #ff6fd8, #ff5f6d, #ffb347, #fff275)";
+
+/** The highlight that sweeps across a shimmering name; layered over the name's own fill. */
+const SHEEN = "linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.92) 50%, transparent 62%)";
+
+/**
+ * Everything a display name needs, inline: colour (flat or gradient), face, and effect.
+ *
+ * `gradient` is for the large names — the profile header, people cards — where the reference
+ * clips the two-stop scheme to the glyphs. Compact rows keep a flat colour, which survives
+ * truncation. Inline rather than classes so the twenty call sites only swap one `style` prop;
+ * the global reduced-motion rule still stops the shimmer, because it is `!important`.
+ */
+export function nickStyle(user: NameStyled, options: { gradient?: boolean } = {}): CSSProperties | undefined {
+  const theme = profileTheme(user?.profile_color);
+  const face = nameFace(user?.name_font).style;
+  const effect = nameEffect(user?.name_effect);
+  const themed = theme.slug !== "default";
+  const flat = themed ? theme.accent : undefined;
+  const glowTint = themed ? theme.to : "rgba(255, 255, 255, 0.85)";
+  const fill = themed && options.gradient
+    ? `linear-gradient(to right, ${theme.from}, ${theme.to})`
+    : `linear-gradient(${flat ?? "var(--ink)"}, ${flat ?? "var(--ink)"})`;
+
+  const style: CSSProperties = { ...face };
+  const clipped = {
+    backgroundRepeat: "no-repeat",
+    WebkitBackgroundClip: "text",
+    backgroundClip: "text",
+    color: "transparent",
+    WebkitTextFillColor: "transparent"
+  } satisfies CSSProperties;
+
+  // The palette pours through the letters: the scheme's two stops chasing each other.
+  if (effect === "flow") {
+    const from = themed ? theme.from : "#ffffff";
+    const to = themed ? theme.to : "#8f7dff";
+    Object.assign(style, clipped, {
+      backgroundImage: `linear-gradient(90deg, ${from}, ${to}, ${from}, ${to}, ${from})`,
+      backgroundSize: "300% 100%",
+      animation: "nick-flow 5s linear infinite",
+      filter: `drop-shadow(0 0 10px ${to}55)`
+    } satisfies CSSProperties);
+    return style;
+  }
+  if (effect === "rainbow") {
+    Object.assign(style, clipped, {
+      backgroundImage: RAINBOW,
+      backgroundSize: "300% 100%",
+      animation: "nick-flow 6s linear infinite",
+      filter: "drop-shadow(0 0 10px rgba(255, 255, 255, 0.18))"
+    } satisfies CSSProperties);
+    return style;
+  }
+  // Gold leaf: a warm metallic ramp with the same sweep of light the shimmer uses.
+  if (effect === "gold") {
+    Object.assign(style, clipped, {
+      backgroundImage: `${SHEEN}, linear-gradient(180deg, #fff6c4 0%, #ffd24b 38%, #c98a12 62%, #ffe89c 100%)`,
+      backgroundSize: "240% 100%, 100% 100%",
+      animation: "nick-sheen 3.4s cubic-bezier(0.45, 0, 0.2, 1) infinite",
+      filter: "drop-shadow(0 0 8px rgba(255, 196, 64, 0.45)) drop-shadow(0 2px 0 rgba(90, 50, 0, 0.35))"
+    } satisfies CSSProperties);
+    return style;
+  }
+  // A neon tube: the colour as light, with the rare flicker of a sign that has seen some nights.
+  if (effect === "neon") {
+    const tube = themed ? theme.accent : "#7df9ff";
+    Object.assign(style, {
+      color: "#ffffff",
+      textShadow: `0 0 2px #fff, 0 0 6px ${tube}, 0 0 14px ${tube}, 0 0 28px ${tube}cc, 0 0 44px ${tube}88`,
+      animation: "nick-neon 4.5s linear infinite"
+    } satisfies CSSProperties);
+    return style;
+  }
+
+  if (effect === "shimmer") {
+    Object.assign(style, {
+      backgroundImage: `${SHEEN}, ${fill}`,
+      backgroundSize: "240% 100%, 100% 100%",
+      backgroundRepeat: "no-repeat",
+      WebkitBackgroundClip: "text",
+      backgroundClip: "text",
+      color: "transparent",
+      WebkitTextFillColor: "transparent",
+      animation: "nick-sheen 3.8s cubic-bezier(0.45, 0, 0.2, 1) infinite",
+      filter: `drop-shadow(0 0 10px ${themed ? `${theme.to}55` : "rgba(255,255,255,0.18)"})`
+    } satisfies CSSProperties);
+    return style;
+  }
+
+  if (themed && options.gradient) {
+    Object.assign(style, {
+      backgroundImage: fill,
+      WebkitBackgroundClip: "text",
+      backgroundClip: "text",
+      color: "transparent"
+    } satisfies CSSProperties);
+  } else if (flat) {
+    style.color = flat;
+  }
+
+  if (effect === "glow") {
+    style.textShadow = `0 0 6px ${themed ? `${glowTint}cc` : glowTint}, 0 0 18px ${themed ? `${glowTint}77` : "rgba(255,255,255,0.35)"}`;
+  } else if (themed && options.gradient) {
+    style.textShadow = `0 0 18px ${theme.to}66`;
+  }
+
+  return Object.keys(style).length ? style : undefined;
+}

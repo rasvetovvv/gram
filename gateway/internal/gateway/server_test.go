@@ -150,6 +150,79 @@ func TestBrowserOriginsPermitHTTPSAndLoopbackOnly(t *testing.T) {
 	}
 }
 
+func TestConcurrentWebSocketChannelWritesPreserveEncryptedRecordOrder(t *testing.T) {
+	const writers = 32
+	now := time.Now()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientState, clientHello, err := wire.NewClientHello(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverHello, serverSession, err := wire.AcceptClientHello(clientHello, private, now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientSession, err := clientState.Finish(serverHello, public)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	upgrader := websocket.Upgrader{}
+	results := make(chan error, writers)
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		connection, err := upgrader.Upgrade(response, request, nil)
+		if err != nil {
+			return
+		}
+		channel := newWebSocketChannel(connection, serverSession)
+		defer channel.Close()
+		var group sync.WaitGroup
+		start := make(chan struct{})
+		for n := range writers {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				<-start
+				results <- channel.Write(request.Context(), []byte{byte(n)})
+			}()
+		}
+		close(start)
+		group.Wait()
+	}))
+	defer server.Close()
+	connection, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	if err := connection.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var seen [writers]bool
+	for range writers {
+		kind, frame, err := connection.ReadMessage()
+		if err != nil || kind != websocket.BinaryMessage {
+			t.Fatalf("record kind=%d err=%v", kind, err)
+		}
+		payload, err := clientSession.Open(frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(payload) != 1 || payload[0] >= writers || seen[payload[0]] {
+			t.Fatalf("unexpected payload %v", payload)
+		}
+		seen[payload[0]] = true
+	}
+	for range writers {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestTCPEndToEndHandshakeAuthAndPing(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	server, public := testServer(t, now, &memoryConsumer{used: map[string]struct{}{}})

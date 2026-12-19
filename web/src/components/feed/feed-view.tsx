@@ -2,19 +2,22 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowUp, Bell, Star } from "lucide-react";
+import { ArrowUp, Search } from "@/components/icons";
+import { MobileMenuButton } from "../navigation";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import type { Post, User } from "@/lib/types";
-import { compactNumber, plural } from "@/lib/utils";
+import { plural } from "@/lib/utils";
 import { useUiStore } from "@/store/ui";
 import { StoriesRail } from "../stories/stories-rail";
 import { useSocialEvents, type SocialEvent } from "../use-social-socket";
-import { FeedMenu } from "./feed-menu";
 import { PostCard } from "./post-card";
 import { PostComposer } from "./post-composer";
+import { InviteBanner } from "../invite/invite-banner";
+import { useLocale } from "@/lib/i18n";
 import { SuggestedPeople } from "./suggested-people";
+import { FeedBalance } from "../stars/feed-balance";
 
 type FeedMode = "for-you" | "following" | "topics";
 type FollowableUser = User & { is_following?: boolean };
@@ -26,7 +29,11 @@ function atTop() {
   return typeof window === "undefined" || window.scrollY < TOP_THRESHOLD;
 }
 
+const FEED_TABS = ["for-you", "following", "topics"] as const;
+const FEED_TAB_LABEL = { "for-you": "For you", following: "Subscriptions", topics: "Tags" } as const;
+
 export function FeedView() {
+  const { t } = useLocale();
   const openComposer = useUiStore((state) => state.openComposer);
   const queryClient = useQueryClient();
   const reduceMotion = useReducedMotion();
@@ -101,6 +108,10 @@ export function FeedView() {
   const myId = me?.id;
   const onSocial = useCallback(
     (event: SocialEvent) => {
+      if (event.type === "feed_resync") {
+        void queryClient.invalidateQueries({ queryKey: ["feed"] });
+        return;
+      }
       if (
         event.type !== "post_created" &&
         event.type !== "post_updated" &&
@@ -141,66 +152,52 @@ export function FeedView() {
         <span className="wordmark">GRAM</span>
         <span className="flex items-center gap-1">
           {/* The reference keeps the star balance beside the wordmark on phones. */}
-          <Link
-            href="/stars"
-            className="flex min-h-9 items-center gap-1.5 rounded-full px-2.5 text-sm font-extrabold text-[var(--stars)]"
-            aria-label={`Stars: ${me?.stars_balance ?? 0}`}
-          >
-            <Star size={16} fill="currentColor" />
-            {compactNumber(me?.stars_balance ?? 0)}
-          </Link>
-          <Link href="/notifications" className="icon-button" aria-label="Notifications"><Bell size={21} /></Link>
+          <FeedBalance stars={me?.stars_balance ?? 0} mobile />
+          <Link href="/discover" className="icon-button" aria-label="Search"><Search size={21} /></Link>
+          <MobileMenuButton />
         </span>
       </div>
 
-      <header className="channel-header">
-        <div>
-          <h1 className="channel-title">Feed</h1>
-          <p className="channel-subtitle">People, communities and topics close to you</p>
-        </div>
-        <span className="flex items-center gap-1">
-          {/* The reference keeps the star balance in the feed's own header on wide screens too. */}
-          <Link
-            href="/stars"
-            className="hidden min-h-9 items-center gap-1.5 rounded-full bg-[var(--surface-raised)] px-3 text-sm font-extrabold text-[var(--stars)] transition hover:brightness-110 lg:flex"
-            aria-label={`Stars: ${me?.stars_balance ?? 0}`}
-          >
-            <Star size={15} fill="currentColor" />
-            {compactNumber(me?.stars_balance ?? 0)}
-          </Link>
-          <FeedMenu />
-        </span>
-      </header>
-
-      <div className="px-3 pb-3 sm:px-5">
-        <div className="segmented-control" role="tablist" aria-label="Feed mode">
-          {[
-            { value: "for-you" as const, label: "For you" },
-            { value: "following" as const, label: "Following" },
-            { value: "topics" as const, label: "Tags" }
-          ].map((item) => (
+      {/* The reference's head: no title, one floating pill of sections with a sliding
+          highlight, and the star balance at the right. It stays at the top while reading. */}
+      <header className="feed-tabs-bar">
+        <span aria-hidden />
+        <nav
+          className="feed-tabs"
+          role="tablist"
+          aria-label={t("Feed mode")}
+          style={{ "--tab-count": FEED_TABS.length, "--tab-index": FEED_TABS.indexOf(mode) } as React.CSSProperties}
+        >
+          <span className="feed-tabs-indicator" aria-hidden />
+          {FEED_TABS.map((value) => (
             <button
-              key={item.value}
+              key={value}
+              type="button"
               role="tab"
-              aria-selected={mode === item.value}
-              data-active={mode === item.value}
+              className="feed-tab"
+              aria-selected={mode === value}
+              data-active={mode === value}
               onClick={() => {
                 // Switching the section is the reader's own move: nothing is held back from it.
-                setMode(item.value);
+                setMode(value);
                 setHeld(null);
               }}
             >
-              {item.label}
+              {t(FEED_TAB_LABEL[value])}
             </button>
           ))}
-        </div>
-      </div>
+        </nav>
+        <span className="flex justify-end">
+          <FeedBalance stars={me?.stars_balance ?? 0} />
+        </span>
+      </header>
 
       {/* Subscriptions, not the authors of the posts below: a rail that changes with the
           algorithm is not a way back to anybody. */}
       <StoriesRail />
 
-      <section className="border-b border-[var(--line)] px-3 py-3 sm:px-5" aria-label="New post">
+      <InviteBanner />
+      <section className="feed-composer-card" aria-label={t("New post")}>
         <PostComposer avatarUrl={me?.avatar_url} displayName={me?.display_name} />
       </section>
 
@@ -241,7 +238,7 @@ export function FeedView() {
       ) : (
         /* Keyed by the section, so switching "For you" ⇄ "Following" replaces the list with a short
            fade instead of swapping one wall of text for another under a still header. */
-        <div key={mode} className="panel-enter space-y-3 px-3 pb-6 sm:px-5">
+        <div key={mode} className="panel-enter post-stream pb-6">
           {/* `popLayout` so a deleted post's neighbours glide up instead of snapping. */}
           <AnimatePresence initial={false} mode="popLayout">
             {list.map((post: Post, index) => {
@@ -261,7 +258,7 @@ export function FeedView() {
                     layout: { duration: 0.34, ease: [0.22, 1, 0.36, 1] }
                   }}
                 >
-                  <PostCard post={post} priority={index === 0} />
+                  <PostCard post={post} priority={index === 0} feedControls />
                   {/* The reference breaks its feed after the third post with a people rail. */}
                   {index === 2 ? <SuggestedPeople /> : null}
                 </motion.div>

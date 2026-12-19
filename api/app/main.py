@@ -6,17 +6,19 @@ import asyncio
 import hashlib
 import json
 import logging
+from mimetypes import guess_type
 import re
 import secrets
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import AsyncIterator, Collection, Iterable, Sequence
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Annotated, Any, Literal, cast
 
 import jwt
+from cryptography.exceptions import InvalidTag
 from fastapi import (
     Cookie,
     Depends,
@@ -34,18 +36,26 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import and_, delete, func, or_, select, true, update
+from sqlalchemy import JSON, Select, String, and_, case, delete, func, literal, or_, select, update
+from sqlalchemy import cast as sql_cast
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from starlette.concurrency import run_in_threadpool
 
-from app import giftart, music, nowpayments
+from app import giftart, music, nowpayments, payday, two_factor
+from app import season_pass as winter
+from app import season_pass_treasure as treasure
+from app.browser_security import BrowserSecurityMiddleware
+from app.storage_crypto import read_upload_header, storage_key, write_upload
 from app.config import (
     ACCESS_COOKIE,
     ACCESS_TOKEN_MINUTES,
@@ -83,16 +93,9 @@ from app.config import (
     WIRE_INTERNAL_SECRET,
     WIRE_OUTBOX_ENABLED,
     WIRE_REDIS_URL,
+    validate_security_config,
 )
 from app.db import SessionFactory, create_schema, get_session
-from app.email_auth import (
-    email_code_hash,
-    email_code_matches,
-    ensure_email_auth_ready,
-    mask_email,
-    new_email_code,
-    send_auth_code,
-)
 from app.e2ee import (
     DeviceBundleList,
     DeviceBundleUpload,
@@ -102,11 +105,22 @@ from app.e2ee import (
     prekey_counts,
     publish_device_bundle,
     replenish_one_time_prekeys,
+    valid_ciphertext_envelope,
+)
+from app.email_auth import (
+    email_code_hash,
+    email_code_matches,
+    ensure_email_auth_ready,
+    mask_email,
+    new_email_code,
+    send_auth_code,
 )
 from app.gifts import (
     CATEGORIES,
     CATEGORY_LABELS,
     DESIGN_BY_SLUG,
+    GIFT_TRANSFER_FEE_STARS,
+    is_regular_design,
 )
 from app.models import (
     AdminAction,
@@ -116,6 +130,9 @@ from app.models import (
     ChatFolder,
     ChatFolderItem,
     ChatMember,
+    ChatPoll,
+    ChatPollVote,
+    ChatSendReceipt,
     Community,
     CommunityMember,
     ContentReport,
@@ -124,12 +141,17 @@ from app.models import (
     CryptoInvoice,
     CryptoPayoutDetails,
     EmailLoginChallenge,
+    FeedSuppression,
     Follow,
     FollowRequest,
     Gift,
+    GiftAuction,
+    GiftAuctionBid,
     GiftCollectible,
     GiftModel,
     GiftOffer,
+    GiftRelease,
+    GiftReleaseBid,
     GiftShowcase,
     GiftTransfer,
     LegalReport,
@@ -138,6 +160,8 @@ from app.models import (
     MessageReaction,
     Notification,
     NotificationKind,
+    NumberOwnershipEvent,
+    PaydayWallet,
     PendingRegistration,
     Post,
     PostBookmark,
@@ -147,12 +171,21 @@ from app.models import (
     PostLike,
     PostMute,
     PostPollVote,
+    PostPublication,
     PostRepost,
     PostView,
     PremiumEntitlement,
+    ProfileSticker,
     ProfileStory,
+    ProfileView,
     RealtimeOutbox,
+    Referral,
+    ReferralContestPrize,
     RefreshSession,
+    SeasonClaim,
+    SeasonInventory,
+    SeasonPass,
+    SeasonProgress,
     StarLedger,
     StarPayout,
     StarPurchase,
@@ -164,7 +197,6 @@ from app.models import (
     UsernameAsset,
     UsernameOffer,
     UsernameOwnershipEvent,
-    NumberOwnershipEvent,
     UsernameStatus,
     UserPreferences,
     UserProfileDetails,
@@ -210,13 +242,14 @@ from app.moderation import (
     ReportOut,
     ReportResolve,
 )
+from app.rating import account_rating
 from app.schemas import (
-    MAX_OWNED_USERNAMES,
-    MAX_POST_IMAGES,
-    MIN_POLL_OPTIONS,
     ANONYMOUS_NUMBER_BODY_DIGITS,
     ANONYMOUS_NUMBER_FLOOR_STARS,
     ANONYMOUS_NUMBER_PREFIX,
+    MAX_OWNED_USERNAMES,
+    MAX_POST_IMAGES,
+    MIN_POLL_OPTIONS,
     AccountDeleteRequest,
     AccountSlot,
     AdminCryptoPaidIn,
@@ -235,18 +268,30 @@ from app.schemas import (
     BotRefundOut,
     ChatAttachment,
     ChatAutodeleteUpdate,
+    ChatChannelCreate,
+    ChatChannelPostPreview,
+    ChatChannelRoleUpdate,
+    ChatChannelUpdate,
     ChatFolderCreate,
     ChatFolderOut,
     ChatGiftRequest,
     ChatInfo,
     ChatLink,
     ChatMemberOut,
+    ChatMembershipSnapshot,
     ChatMessage,
+    ChatPollCreate,
+    ChatPollOption,
+    ChatPollOut,
+    ChatPollVoteIn,
     ChatStateUpdate,
     ChatSummary,
+    CommunityAdminAdd,
     CommunityCompact,
     CommunityCreate,
+    CommunityMemberOut,
     CommunityOut,
+    CommunityPromotion,
     CommunityUpdate,
     CommunityUsernameAttach,
     CommunityVerification,
@@ -254,6 +299,9 @@ from app.schemas import (
     CreatorSeriesPoint,
     CreatorSettingsOut,
     CreatorSettingsUpdate,
+    CrownChampion,
+    CrownRaceEntry,
+    CrownRaceOut,
     CryptoCoinOut,
     CryptoInvoiceCreate,
     CryptoInvoiceOut,
@@ -266,11 +314,23 @@ from app.schemas import (
     FeedPost,
     FollowRequestOut,
     FollowState,
+    ForbesEntry,
+    ForbesOut,
+    FriendsOut,
+    GiftAuctionBidCreate,
+    GiftAuctionBidOut,
+    GiftAuctionCreate,
+    GiftAuctionOut,
     GiftCategoryOut,
+    GiftChannelUpdate,
     GiftCompact,
+    GiftCraftCreate,
+    GiftCraftOut,
     GiftDesignOut,
     GiftListingUpdate,
+    GiftMarketBuy,
     GiftMarketOut,
+    GiftExchangeOut,
     GiftModelOut,
     GiftOfferCreate,
     GiftOfferOut,
@@ -278,6 +338,12 @@ from app.schemas import (
     GiftProvenanceOut,
     GiftPurchaseOut,
     GiftPurchaseRequest,
+    GiftReleaseBidOut,
+    GiftReleaseCreate,
+    GiftReleaseOut,
+    GiftResaleFacet,
+    GiftResalePage,
+    GiftResaleQuery,
     GiftShowcaseRequest,
     GiftTransferCreate,
     GiftVariantOut,
@@ -288,17 +354,40 @@ from app.schemas import (
     GroupMembersAdd,
     GroupUpdate,
     HealthResponse,
+    InviteContestPrize,
+    InviteFriendOut,
+    InviteLeaderOut,
+    InviteOverviewOut,
     LoginRequest,
+    TwoFactorConfirm,
+    TwoFactorDisable,
+    TwoFactorEnrollment,
+    TwoFactorPassword,
+    TwoFactorRecovery,
+    TwoFactorStatus,
     MessageCreate,
     MessageEdit,
     MessageForward,
+    MessageGiftOffer,
+    MessagePremiumGift,
     MessageQuote,
     MessageReactionOut,
     MyBadgesOut,
     NoteUpsert,
     NotificationOut,
+    NumberHistoryEvent,
+    NumberListingUpdate,
     OffersToggle,
+    PassBuy,
+    PassCosmeticOut,
+    PassOut,
+    PassRewardOut,
+    PassTaskOut,
+    PassTreasureAnswer,
+    PassTreasureOut,
     PasswordChange,
+    PaydayMilestoneOut,
+    PaydayOut,
     PollOption,
     PostCommentCreate,
     PostCommentEdit,
@@ -327,9 +416,11 @@ from app.schemas import (
     ProfileStoryCreate,
     ProfileStoryOut,
     ProfileUpdate,
+    ProfileViewerOut,
     ReactionToggle,
     RegisterRequest,
     SearchResults,
+    SlugAvailability,
     StarLedgerOut,
     StarPackageOut,
     StarPayoutCreate,
@@ -341,6 +432,10 @@ from app.schemas import (
     StarSendRequest,
     StarTopUpRequest,
     StarTransferReceipt,
+    StickerOut,
+    StickerSend,
+    StickersUpdate,
+    StickerSurface,
     StoryCompact,
     StoryFeedEntry,
     StoryShare,
@@ -355,8 +450,6 @@ from app.schemas import (
     UsernameAssetOut,
     UsernameHistoryOut,
     UsernameListingUpdate,
-    NumberHistoryEvent,
-    NumberListingUpdate,
     UsernameOfferCreate,
     UsernameOfferOut,
     UsernameReserve,
@@ -377,7 +470,7 @@ from app.security import (
     refresh_token_hash,
     verify_password,
 )
-from app.seed import seed_database
+from app.seed import ensure_official_account, ensure_regular_gift_catalog, seed_database
 from app.wire_outbox import create_wire_redis, run_wire_outbox, run_wire_outbox_pruner
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -448,20 +541,27 @@ async def _expire_presence() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Create additive tables and repair local seed data on startup."""
+    validate_security_config()
+    storage_key()
     ensure_email_auth_ready()
     if WIRE_OUTBOX_ENABLED and len(WIRE_INTERNAL_SECRET) < 32:
         raise RuntimeError("GRAM Wire internal authentication is not configured")
     MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
     await create_schema()
-    if AUTO_SEED:
-        async with SessionFactory() as session:
+    async with SessionFactory() as session:
+        if AUTO_SEED:
             await seed_database(session)
+        else:
+            await ensure_regular_gift_catalog(session)
+        await ensure_official_account(session)
+        await session.commit()
     warm: asyncio.Task[int] | None = None
     if PREFETCH_GIFT_ART:
         # Warmed in the background: the catalogue renders from the cache a moment later, and a
         # container with no outbound network still starts and serves everything else.
         warm = asyncio.create_task(giftart.prefetch_originals())
     presence = asyncio.create_task(_expire_presence())
+    auctions = asyncio.create_task(_settle_auctions_forever())
     wire_client = None
     wire_task: asyncio.Task[None] | None = None
     wire_pruner: asyncio.Task[None] | None = None
@@ -473,6 +573,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         wire_pruner = asyncio.create_task(run_wire_outbox_pruner(SessionFactory))
     yield
     presence.cancel()
+    auctions.cancel()
     for task in (wire_task, wire_pruner):
         if task is not None:
             task.cancel()
@@ -499,20 +600,17 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
-async def protect_auth_responses(request: Request, call_next: Any) -> Response:
-    """Pre-auth responses, including dependency/validation failures, must never be cached."""
-    response = await call_next(request)
-    if request.url.path.startswith(
-        ("/api/auth/register", "/api/auth/login", "/api/auth/email/", "/api/internal/wire/")
-    ):
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["X-Robots-Tag"] = "noindex"
-    return response
+app.add_middleware(BrowserSecurityMiddleware, allowed_origins=CORS_ORIGINS)
 
 
-app.mount("/media", StaticFiles(directory=MEDIA_ROOT, check_dir=False), name="media")
+@app.exception_handler(RequestValidationError)
+async def redact_credential_validation_errors(
+    request: Request, error: RequestValidationError
+) -> Response:
+    if not request.url.path.startswith(("/api/auth/", "/api/internal/wire/")):
+        return await request_validation_exception_handler(request, error)
+    details = [{"type": item["type"], "loc": item["loc"], "msg": item["msg"]} for item in error.errors()]
+    return JSONResponse({"detail": details}, status_code=status.HTTP_422_UNPROCESSABLE_CONTENT)
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -520,9 +618,7 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _client_ip(request: Request) -> str | None:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",", 1)[0].strip()[:64]
+    # Uvicorn populates request.client using forwarding headers only for trusted proxy peers.
     return request.client.host[:64] if request.client else None
 
 
@@ -613,6 +709,12 @@ def _clear_auth_cookies(response: Response) -> None:
         options["domain"] = COOKIE_DOMAIN
     response.delete_cookie(ACCESS_COOKIE, **options)
     response.delete_cookie(REFRESH_COOKIE, **options)
+
+
+def _invalid_refresh_response(detail: str) -> Response:
+    response = JSONResponse({"detail": detail}, status_code=status.HTTP_401_UNAUTHORIZED)
+    _clear_auth_cookies(response)
+    return response
 
 
 def _cookie_options() -> dict[str, Any]:
@@ -731,11 +833,14 @@ async def _official_dm(session: AsyncSession, user: User, text: str) -> None:
     """
     Deliver a message from the official account into its direct chat with `user`.
 
-    Silently does nothing when the official account is absent, so a database that predates
-    it still registers and logs in normally.
+    The production account is provisioned at startup and has no interactive identity.
     """
     official = await session.scalar(
-        select(User).where(func.lower(User.username) == OFFICIAL_USERNAME)
+        select(User).where(
+            func.lower(User.username) == OFFICIAL_USERNAME,
+            User.verification_tier == "official",
+            ~select(AuthIdentity.user_id).where(AuthIdentity.user_id == User.id).exists(),
+        )
     )
     if official is None or official.id == user.id:
         return
@@ -760,7 +865,14 @@ async def _official_dm(session: AsyncSession, user: User, text: str) -> None:
                 ChatMember(chat_id=chat.id, user_id=user.id),
             ]
         )
-    session.add(Message(chat_id=chat.id, sender_id=official.id, content=text))
+    message = Message(id=uuid.uuid4(), chat_id=chat.id, sender_id=official.id, content=text)
+    session.add(message)
+    if WIRE_OUTBOX_ENABLED:
+        await session.flush()
+        await enqueue_wire_chat_event(
+            session, chat.id, "chat.message_created", {"message_id": str(message.id)},
+            actor_id=official.id,
+        )
 
 
 def _describe_device(request: Request) -> str:
@@ -849,7 +961,7 @@ async def _presence_allowed(session: AsyncSession, user: User) -> bool:
     return settings is None or settings.show_online
 
 
-async def get_current_user(request: Request, session: SessionDep) -> User:
+async def _authenticated_user(request: Request, session: AsyncSession) -> User:
     """Authenticate an access JWT and its still-active server session."""
     authorization = request.headers.get("authorization", "")
     token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else None
@@ -879,6 +991,11 @@ async def get_current_user(request: Request, session: SessionDep) -> User:
     user = await session.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Аккаунт не найден")
+    return user
+
+
+async def get_current_user(request: Request, session: SessionDep) -> User:
+    user = await _authenticated_user(request, session)
     _refuse_banned_write(request, user)
     if await _touch_presence(session, user, online=True):
         await session.commit()
@@ -982,6 +1099,7 @@ async def name_gift_map(
             .where(
                 GiftShowcase.user_id.in_(set(user_ids)),
                 GiftShowcase.slot == "name",
+                Gift.hidden_in_profile.is_(False),
                 Gift.owner_id == GiftShowcase.user_id,
             )
         )
@@ -997,6 +1115,9 @@ def compact_user(
     name_gift: GiftCompact | None = None,
 ) -> UserCompact:
     return UserCompact(
+        is_bot=bool(vars(user).get("is_bot", False)),
+        bot_description=vars(user).get("bot_description"),
+        bot_commands=vars(user).get("bot_commands") or [],
         id=user.id,
         username=user.username,
         display_name=user.display_name,
@@ -1009,12 +1130,17 @@ def compact_user(
         # Someone who hides their presence is never advertised as online, wherever they appear.
         is_online=user.is_online and not hide_presence,
         profile_color=user.profile_color or "default",
+        name_font=user.name_font or "default",
+        name_effect=user.name_effect or "none",
+        theme_from=user.theme_from,
+        theme_to=user.theme_to,
         is_premium=is_premium,
         is_admin=user.is_admin,
         is_banned=user.banned_at is not None,
         is_official=user.username.lower() == OFFICIAL_USERNAME,
         role_title=OFFICIAL_ROLE_TITLE if user.username.lower() == OFFICIAL_USERNAME else None,
         name_gift=name_gift,
+        name_marks=list(user.name_marks or []),
     )
 
 
@@ -1034,6 +1160,7 @@ def compact_gift(gift: Gift) -> GiftCompact:
         pattern_color=gift.pattern_color or "#ffffff",
         upgraded=gift.upgraded_at is not None,
         message=gift.message,
+        sender_hidden=gift.sender_hidden,
     )
 
 
@@ -1053,6 +1180,7 @@ def profile_story_out(
         created_at=story.created_at,
         expires_at=story.expires_at,
         highlight=story.highlight,
+        editor=story.editor_data,
         views_count=views_count,
         seen=seen,
         is_mine=is_mine,
@@ -1066,11 +1194,56 @@ def compact_story(story: ProfileStory, author: User) -> StoryCompact:
         author=compact_user(author),
         title=story.title,
         media_url=story.media_url,
+        editor=story.editor_data,
         created_at=story.created_at,
         expires_at=story.expires_at,
         # A highlight has no window at all; anything else is live until its own moment passes.
         active=story.expires_at is None or _as_utc(story.expires_at) > utcnow(),
     )
+
+
+NAME_MARKS_FREE = 3
+NAME_MARKS_PREMIUM = 7
+STICKER_LIMIT_FREE = 3
+STICKER_LIMIT_PREMIUM = 8
+
+
+async def _profile_stickers(session: AsyncSession, user: User) -> dict[str, list[StickerOut]]:
+    """Both sticker surfaces, keeping only gifts the account still owns."""
+    rows = (
+        await session.execute(
+            select(ProfileSticker, Gift)
+            .join(Gift, Gift.id == ProfileSticker.gift_id)
+            .where(
+                ProfileSticker.user_id == user.id,
+                Gift.owner_id == user.id,
+                Gift.hidden_in_profile.is_(False),
+            )
+            .order_by(ProfileSticker.position)
+        )
+    ).all()
+    surfaces: dict[str, list[StickerOut]] = {"stickers": [], "balance_stickers": []}
+    for sticker, gift in rows:
+        key = "balance_stickers" if sticker.surface == "balance" else "stickers"
+        surfaces[key].append(
+            StickerOut(
+                gift=compact_gift(gift),
+                x=sticker.x,
+                y=sticker.y,
+                scale=sticker.scale,
+                rotation=sticker.rotation,
+            )
+        )
+    return surfaces
+
+
+async def _visible_balance(session: AsyncSession, user: User, me: User) -> int | None:
+    """The balance for the profile card: public by default, as on the reference, unless hidden."""
+    switches = await session.get(UserSettings, user.id)
+    if user.id != me.id and switches is not None and not switches.show_balance:
+        return None
+    wallet = await session.get(StarWallet, user.id)
+    return wallet.balance if wallet else 0
 
 
 async def render_profile(
@@ -1080,9 +1253,12 @@ async def render_profile(
     details = await session.get(UserProfileDetails, user.id)
     creator_settings = await session.get(CreatorSettings, user.id)
     is_premium = user.id in await premium_user_ids(session, [user.id])
+    rating = await account_rating(session, user.id)
     posts_count = int(
         await session.scalar(
-            select(func.count()).select_from(Post).where(Post.author_id == user.id)
+            select(func.count())
+            .select_from(Post)
+            .where(Post.author_id == user.id, Post.wall_owner_id.is_(None))
         )
         or 0
     )
@@ -1146,11 +1322,14 @@ async def render_profile(
             select(GiftShowcase.slot, Gift)
             .join(Gift, GiftShowcase.gift_id == Gift.id)
             # A showcased gift can change hands, so only still-owned items are advertised.
-            .where(GiftShowcase.user_id == user.id, Gift.owner_id == user.id)
+            .where(
+                GiftShowcase.user_id == user.id,
+                Gift.owner_id == user.id,
+                Gift.hidden_in_profile.is_(False),
+            )
         )
     ).all()
     gifts = {slot: compact_gift(gift) for slot, gift in showcases}
-    wallet = await session.get(StarWallet, user.id) if user.id == me.id else None
     identity = compact_user(user).model_dump()
     # UserProfile declares role_title, is_premium and name_gift itself, from richer sources than
     # the compact view has; drop the stand-ins so the spread does not collide with them.
@@ -1241,6 +1420,19 @@ async def render_profile(
         )
     return UserProfile(
         **identity,
+        profile_effect=user.profile_effect or "none",
+        profile_trail=user.profile_trail or "none",
+        profile_layout=user.profile_layout or "classic",
+        profile_icons=user.profile_icons or "color",
+        profile_tint=user.profile_tint or "none",
+        level_color=user.level_color or "violet",
+        avatar_ring=user.avatar_ring or "none",
+        card_frame=user.card_frame or "none",
+        card_pattern=user.card_pattern or "none",
+        name_plate=user.name_plate or "none",
+        profile_decoration=user.profile_decoration or "none",
+        unlocked_pass_styles=sorted(await _pass_entitlements(session, user.id, styles=True))
+        if mine else [],
         cover_url=user.cover_url,
         bio=user.bio,
         location=user.location,
@@ -1270,14 +1462,21 @@ async def render_profile(
         is_blocked=blocked,
         blocked_me=blocked_me,
         posts_count=posts_count,
-        stars_balance=wallet.balance if wallet else None,
+        stars_balance=await _visible_balance(session, user, me),
+        profile_views=await profile_views_count(session, user.id) if user.id == me.id else None,
         featured_gift=gifts.get("featured"),
         name_gift=gifts.get("name"),
         cover_gifts=[gifts[slot] for slot in COVER_SLOTS if slot in gifts],
+        **(await _profile_stickers(session, user)),
+        crown_until=await crown_until(session, user.id),
+        registration_number=await _registration_number(session, user),
+        **(await _wall_view(session, user, me)),
         interests=preferences.interests if preferences else [],
         onboarding_complete=preferences.onboarding_complete if preferences else True,
         website_url=details.website_url if details else None,
-        birthday=details.birthday if details else None,
+        birthday=details.birthday
+        if details and await _birthday_visible(session, user, me)
+        else None,
         github_url=details.github_url if details else None,
         telegram_url=details.telegram_url if details else None,
         profile_song_title=details.profile_song_title if details else None,
@@ -1289,7 +1488,24 @@ async def render_profile(
             or ([details.featured_community_slug] if details and details.featured_community_slug else [])
         ),
         role_title=details.role_title if details else None,
+        organization=details.organization if details else None,
+        ton_wallet=details.ton_wallet if details else None,
+        profile_links=list((details.profile_links if details else None) or []),
+        extra_tags=list((details.extra_tags if details else None) or []),
         streak_days=details.streak_days if details else 0,
+        # An account from before these counters existed has at least its current run behind it.
+        streak_best=max(details.streak_best or 0, details.streak_days or 0) if details else 0,
+        streak_total=max(details.streak_total or 0, details.streak_days or 0) if details else 0,
+        streak_today=bool(
+            details
+            and details.streak_updated_at
+            and _as_utc(details.streak_updated_at).date() == utcnow().date()
+        ),
+        rating_level=rating.level,
+        rating_progress=rating.progress,
+        # Shown to everyone, as on the reference: the pill over the rating bar reads «5.8K / 8.7K».
+        rating_points=rating.points,
+        rating_next_level_at=rating.next_level_at,
         last_seen_at=last_seen_at,
         presence_hidden=presence_hidden,
         status_emoji=settings.status_emoji if settings else None,
@@ -1508,6 +1724,23 @@ BADGE_CATALOG: dict[str, dict[str, Any]] = {
     },
 }
 
+for _track, _cosmetics in winter.COSMETICS.items():
+    for _level, _rewards in _cosmetics.items():
+        for _cosmetic in _rewards:
+            if _cosmetic.kind != "badge":
+                continue
+            BADGE_CATALOG[_cosmetic.slug] = {
+                "title": _cosmetic.title,
+                "description": "Памятный значок Winter Pass.",
+                "qualification": (
+                    f"Уровень {_level} Winter Pass{' Lite' if _track == 'lite' else ''}."
+                    if _level else "Награда за активацию Winter Pass."
+                ),
+                "rarity": "legendary" if _level == winter.LEVELS else "rare",
+                "points": 0,
+            }
+
+
 # What each earned badge actually needs: a metric from `badge_metrics` and the number to reach.
 # Badges outside this map are staff-granted — they arrive in `users.badges` and cannot be earned.
 BADGE_RULES: dict[str, tuple[str, int]] = {
@@ -1669,6 +1902,7 @@ async def available_badges(
     """Which badges this account may wear, and the numbers that decided it."""
     metrics = await badge_metrics(session, user, is_premium=is_premium)
     granted = {slug for slug in (user.badges or []) if slug}
+    granted.update(await _pass_entitlements(session, user.id, styles=False))
     earned = {
         slug
         for slug, (metric, target) in BADGE_RULES.items()
@@ -1705,11 +1939,38 @@ async def resolve_user(session: AsyncSession, username: str) -> User | None:
     )
 
 
+def _as_channel(chat: Chat | None, message: Message) -> bool:
+    return bool(chat and chat.kind == "channel" and not message.published_as_self)
+
+
+def _channel_identity(chat: Chat) -> UserCompact:
+    # Channel handles live in /ch, independent of usernames and community aliases.
+    return UserCompact(
+        id=chat.id, username=(chat.channel_handle or "") if chat.is_public else "",
+        display_name=chat.title or "Канал", avatar_url=chat.avatar_url,
+        is_verified=False, is_online=False,
+    )
+
+
+def _message_author_name(chat: Chat, message: Message, sender: User) -> str:
+    return (chat.title or "Канал") if _as_channel(chat, message) else sender.display_name
+
+
+def _validate_signature(chat: Chat | None, me: User, send_as: str | None) -> None:
+    if send_as is None:
+        return
+    if chat is None or chat.kind != "channel":
+        raise HTTPException(status_code=422, detail="Выбор подписи доступен только в каналах")
+    if send_as == "self" and chat.owner_id != me.id:
+        raise HTTPException(status_code=403, detail="Только владелец может писать от своего имени")
+
+
 def message_out(
     message: Message,
     sender: User,
     current_user_id: uuid.UUID,
     *,
+    chat: Chat | None = None,
     quote: MessageQuote | None = None,
     reactions: list[MessageReactionOut] | None = None,
     sender_premium: bool = False,
@@ -1719,21 +1980,30 @@ def message_out(
     claimed_by: UserCompact | None = None,
     forwarded_from: UserCompact | None = None,
     story: StoryCompact | None = None,
+    gift_offer: MessageGiftOffer | None = None,
+    poll: ChatPollOut | None = None,
 ) -> ChatMessage:
     mine = message.sender_id == current_user_id
+    by_channel = chat is not None and _as_channel(chat, message)
+    visible = (
+        _channel_identity(chat) if by_channel and chat is not None
+        else compact_user(sender, is_premium=sender_premium, name_gift=sender_name_gift)
+    )
+    if message.forwarded_channel:
+        forwarded_from = UserCompact.model_validate_json(message.forwarded_channel)
     return ChatMessage(
         id=message.id,
         chat_id=message.chat_id,
-        sender_id=message.sender_id,
-        # The marks travel with the author, because a group thread is where they are read: who is
-        # speaking is the question a group asks on every line, and a bare name does not answer it.
-        sender=compact_user(sender, is_premium=sender_premium, name_gift=sender_name_gift),
+        sender_id=visible.id,
+        sender=visible,
+        sender_kind="channel" if by_channel else "user",
+        forwarded_from_channel=bool(message.forwarded_channel),
         content=message.content,
         media_url=message.media_url,
         # Rows written before clips were accepted have no kind, and every one of them is a
         # picture, so the absent value is read as exactly that rather than backfilled.
         media_kind=cast(
-            "Literal['image', 'video'] | None",
+            "Literal['image', 'video', 'voice', 'round'] | None",
             message.media_kind or ("image" if message.media_url else None),
         ),
         file_url=message.file_url,
@@ -1750,10 +2020,24 @@ def message_out(
         reply_to=quote,
         reactions=reactions or [],
         gift=gift,
+        premium_gift=(
+            MessagePremiumGift(days=message.premium_gift_days, price_stars=message.premium_gift_stars)
+            if message.premium_gift_days is not None and message.premium_gift_stars is not None
+            else None
+        ),
         story=story,
         gift_claimable=message.gift_claimable,
         gift_claimed_by=claimed_by,
         forwarded_from=forwarded_from,
+        gift_offer=gift_offer,
+        dice_value=message.dice_value,
+        voice_duration_ms=message.voice_duration_ms,
+        voice_peaks=[
+            int(part) for part in (message.voice_peaks or "").split(",") if part.isdigit()
+        ],
+        sticker=message.sticker,
+        poll=poll,
+        effect=message.effect,
     )
 
 
@@ -1768,7 +2052,7 @@ async def _peers_read_at(
     """
     stamps = (
         await session.scalars(
-            select(ChatMember.last_read_at).where(
+            select(func.coalesce(ChatMember.shown_read_at, ChatMember.last_read_at)).where(
                 ChatMember.chat_id == chat_id, ChatMember.user_id != me_id
             )
         )
@@ -1776,6 +2060,27 @@ async def _peers_read_at(
     if not stamps or any(stamp is None for stamp in stamps):
         return None
     return min(stamps)
+
+
+async def _ghost_reading(session: AsyncSession, user: User) -> bool:
+    """Whether this reader has «Нечиталка» on — and still has the Premium it needs."""
+    settings = await session.get(UserSettings, user.id)
+    return bool(settings and settings.ghost_read) and await premium_or_staff(session, user)
+
+
+async def _mark_read(session: AsyncSession, member: ChatMember, user: User) -> bool:
+    """
+    Move this member's read point to now. Returns whether the others may be told.
+
+    With «Нечиталка» the reader's own unread count still clears, but the point the others see is
+    frozen where it was until the reader writes in the chat (see `create_chat_message`).
+    """
+    ghost = await _ghost_reading(session, user)
+    if ghost and member.shown_read_at is None:
+        member.shown_read_at = member.last_read_at or member.joined_at
+    member.last_read_at = utcnow()
+    member.marked_unread = False
+    return not ghost
 
 
 async def _sender_marks(
@@ -1946,7 +2251,10 @@ async def render_post(  # noqa: PLR0913
                 PostPollVote.post_id == post.id, PostPollVote.user_id == me.id
             )
         )
+        expires_at = _poll_deadline(post)
         poll = PostPollOut(
+            expires_at=expires_at,
+            is_expired=expires_at is not None and expires_at <= utcnow(),
             options=[
                 PollOption(index=index, text=option, votes=int(tally.get(index, 0)))
                 for index, option in enumerate(post.poll_options)
@@ -1972,6 +2280,7 @@ async def render_post(  # noqa: PLR0913
         file_size=post.file_size,
         poll=poll,
         sensitive=post.sensitive,
+        background=post.background,
         link_url=post.link_url,
         link_title=post.link_title,
         created_at=post.created_at,
@@ -2171,7 +2480,16 @@ async def render_gift(session: AsyncSession, gift: Gift, owner: User, me: User) 
         if gift.sender_id and (not gift.sender_hidden or gift.sender_id == me.id)
         else None
     )
-    design = DESIGN_BY_SLUG.get(design_slug(gift.slug))
+    slug = design_slug(gift.slug)
+    design = DESIGN_BY_SLUG.get(slug)
+    can_discard = (
+        gift.owner_id == me.id
+        and is_regular_design(slug)
+        and gift.upgraded_at is None
+        and not await _is_pending_gift_drop(session, gift.id)
+    )
+    exchange = _regular_gift_exchange(gift) if can_discard else None
+    channel = await session.get(Community, gift.community_id) if gift.community_id else None
     return GiftOut(
         id=gift.id,
         slug=gift.slug,
@@ -2186,8 +2504,8 @@ async def render_gift(session: AsyncSession, gift: Gift, owner: User, me: User) 
         owner=compact_user(owner),
         owner_username=owner.username,
         creator=collectible.creator_username if collectible else "gram",
-        received_at=gift.received_at,
-        acquired_at=gift.received_at,
+        received_at=_as_utc(gift.received_at),
+        acquired_at=_as_utc(gift.received_at),
         is_owned_by_me=gift.owner_id == me.id,
         model=collectible.model if collectible else None,
         backdrop=collectible.backdrop if collectible else None,
@@ -2203,7 +2521,7 @@ async def render_gift(session: AsyncSession, gift: Gift, owner: User, me: User) 
         model_name=gift.model_name or "",
         pattern_color=gift.pattern_color or "#ffffff",
         text_color=gift.text_color or "#ffffff",
-        design_slug=design_slug(gift.slug),
+        design_slug=slug,
         category=design.category if design else None,
         sender=compact_user(sender) if sender else None,
         sender_hidden=gift.sender_hidden,
@@ -2212,9 +2530,17 @@ async def render_gift(session: AsyncSession, gift: Gift, owner: User, me: User) 
         upgraded_at=gift.upgraded_at,
         upgraded=gift.upgraded_at is not None,
         upgrade_price_stars=design.upgrade_price_stars if design else 25,
+        can_upgrade=bool(design and design.can_upgrade),
+        transfer_fee_stars=GIFT_TRANSFER_FEE_STARS,
+        can_discard=can_discard,
+        exchange_stars=exchange[0] if exchange else None,
+        exchange_until=exchange[1] if exchange else None,
         sale_price_stars=gift.sale_price_stars,
         listed_at=gift.listed_at,
         is_listed=gift.sale_price_stars is not None,
+        community_slug=channel.slug if channel else None,
+        community_title=channel.title if channel else None,
+        auction_id=await _active_auction_id(session, gift.id),
         hidden_in_profile=gift.hidden_in_profile,
         is_pinned=gift.pinned_at is not None,
         offers_disabled=gift.offers_disabled,
@@ -2307,21 +2633,38 @@ async def submit_legal_report(
 
 
 _DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(32))
-_AUTH_SEND_WINDOWS: dict[str, list[datetime]] = defaultdict(list)
+_AUTH_SEND_WINDOWS: dict[str, tuple[datetime, int]] = {}
+_AUTH_WINDOW_CAPACITY = 8192
+_PASSWORD_CHECK_SLOTS = asyncio.Semaphore(4)
 
 
-def _auth_rate_limit(request: Request, action: str, *, limit: int, seconds: int = 900) -> None:
-    """Bound email-producing auth attempts without retaining raw network identifiers."""
+def _auth_rate_key(scope: str, subject: str) -> str:
+    return hashlib.sha256(f"{scope}:{subject}".encode()).hexdigest()
+
+
+def _take_auth_attempt(key: str, *, limit: int, seconds: int) -> None:
+    """Bound attempts and memory use in this API worker."""
     now = utcnow()
-    key = hashlib.sha256(f"{action}:{_client_ip(request) or 'unknown'}".encode()).hexdigest()
-    recent = [moment for moment in _AUTH_SEND_WINDOWS[key] if (now - moment).total_seconds() < seconds]
-    if len(recent) >= limit:
+    if key not in _AUTH_SEND_WINDOWS and len(_AUTH_SEND_WINDOWS) >= _AUTH_WINDOW_CAPACITY:
+        for expired in [key for key, (expiry, _) in _AUTH_SEND_WINDOWS.items() if expiry <= now]:
+            del _AUTH_SEND_WINDOWS[expired]
+    end, attempts = _AUTH_SEND_WINDOWS.get(key, (now, 0))
+    if end <= now:
+        end, attempts = now + timedelta(seconds=seconds), 0
+    capacity_reached = key not in _AUTH_SEND_WINDOWS and len(_AUTH_SEND_WINDOWS) >= _AUTH_WINDOW_CAPACITY
+    if attempts >= limit or capacity_reached:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Слишком много попыток. Подождите немного и повторите.",
+            headers={"Retry-After": str(max(1, int((end - now).total_seconds()) + 1))},
         )
-    recent.append(now)
-    _AUTH_SEND_WINDOWS[key] = recent
+    _AUTH_SEND_WINDOWS[key] = (end, attempts + 1)
+
+
+def _auth_rate_limit(request: Request, action: str, *, limit: int, seconds: int = 900) -> None:
+    _take_auth_attempt(
+        _auth_rate_key(action, _client_ip(request) or "unknown"), limit=limit, seconds=seconds
+    )
 
 
 def _challenge_out(
@@ -2455,6 +2798,7 @@ async def _create_registered_user(session: AsyncSession, pending: PendingRegistr
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Юзернейм уже занят")
     await session.flush()
     session.add(UsernameOwnershipEvent(asset_id=asset.id, to_user_id=user.id, action="registered"))
+    await _attach_referral(session, user, pending.ref_code)
     await _official_dm(
         session,
         user,
@@ -2488,9 +2832,8 @@ async def _create_full_session(
 
 
 async def _start_registration_challenge(
-    payload: RegisterRequest, request: Request, session: AsyncSession
+    payload: RegisterRequest, session: AsyncSession
 ) -> EmailChallengeOut:
-    _auth_rate_limit(request, "register", limit=10)
     if await session.scalar(
         select(AuthIdentity.user_id).where(func.lower(AuthIdentity.email) == payload.email)
     ):
@@ -2521,6 +2864,7 @@ async def _start_registration_challenge(
         username=username,
         display_name=display_name,
         onboarding_complete=payload.username is not None and payload.display_name is not None,
+        ref_code=(payload.ref or "").strip()[:32] or None,
         password_hash=await run_in_threadpool(hash_password, payload.password),
         code_hash=email_code_hash(challenge_id, code),
         expires_at=now + timedelta(minutes=EMAIL_OTP_TTL_MINUTES),
@@ -2585,8 +2929,9 @@ async def _start_login_challenge(
 async def register(
     payload: RegisterRequest, request: Request, response: Response, session: SessionDep
 ) -> AuthResponse | EmailChallengeOut:
+    _auth_rate_limit(request, "register", limit=10)
     if EMAIL_AUTH_ENABLED and not EMAIL_OTP_BYPASS:
-        return await _start_registration_challenge(payload, request, session)
+        return await _start_registration_challenge(payload, session)
     if await session.scalar(
         select(AuthIdentity).where(func.lower(AuthIdentity.email) == payload.email)
     ):
@@ -2624,8 +2969,7 @@ async def register(
     completed = payload.username is not None and payload.display_name is not None
     session.add(UserPreferences(user_id=user.id, interests=[], onboarding_complete=completed))
     session.add(UserProfileDetails(user_id=user.id, last_seen_at=utcnow()))
-    wallet = StarWallet(user_id=user.id, balance=100)
-    session.add(wallet)
+    session.add(StarWallet(user_id=user.id, balance=100))
     correlation = uuid.uuid4()
     session.add(
         StarLedger(
@@ -2664,6 +3008,7 @@ async def register(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Юзернейм уже занят")
     await session.flush()
     session.add(UsernameOwnershipEvent(asset_id=asset.id, to_user_id=user.id, action="registered"))
+    await _attach_referral(session, user, payload.ref)
     await _official_dm(
         session,
         user,
@@ -2694,6 +3039,7 @@ async def register(
 async def login(
     payload: LoginRequest, request: Request, response: Response, session: SessionDep
 ) -> AuthResponse | EmailChallengeOut:
+    _auth_rate_limit(request, "password-login-network", limit=120, seconds=300)
     identifier = payload.identifier.strip().lower().removeprefix("@")
     row = (
         await session.execute(
@@ -2707,13 +3053,24 @@ async def login(
             )
         )
     ).first()
+    account_key = _auth_rate_key("password-login-account", str(row.User.id) if row else identifier)
+    _take_auth_attempt(account_key, limit=15, seconds=300)
     password_hash = row.AuthIdentity.password_hash if row is not None else _DUMMY_PASSWORD_HASH
-    password_matches = await run_in_threadpool(verify_password, payload.password, password_hash)
+    async with _PASSWORD_CHECK_SLOTS:
+        password_matches = await run_in_threadpool(verify_password, payload.password, password_hash)
     if row is None or not password_matches:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверный логин или пароль"
         )
     identity, user = row
+    await session.refresh(identity, with_for_update=True)
+    if identity.password_hash != password_hash:
+        raise HTTPException(401, "Неверный логин или пароль")
+    if identity.totp_secret:
+        if not payload.two_factor_code:
+            raise HTTPException(428, "Введите код двухфакторной аутентификации")
+        _check_second_factor(identity, payload.two_factor_code)
+    _AUTH_SEND_WINDOWS.pop(account_key, None)
     if EMAIL_AUTH_ENABLED and not EMAIL_OTP_BYPASS:
         response.status_code = status.HTTP_202_ACCEPTED
         return await _start_login_challenge(identity, user, request, session)
@@ -2879,7 +3236,7 @@ async def refresh_auth(
     response: Response,
     session: SessionDep,
     refresh_cookie: Annotated[str | None, Cookie(alias=REFRESH_COOKIE)] = None,
-) -> AuthResponse:
+) -> AuthResponse | Response:
     """
     Trade a refresh cookie for a fresh pair, rotating the credential.
 
@@ -2905,10 +3262,7 @@ async def refresh_auth(
         .with_for_update()
     )
     if current is None:
-        _clear_auth_cookies(response)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh-сессия недействительна"
-        )
+        return _invalid_refresh_response("Refresh-сессия недействительна")
     if current.revoked_at is not None:
         replacement = (
             await session.get(RefreshSession, current.replaced_by_id)
@@ -2943,18 +3297,11 @@ async def refresh_auth(
         # stay signed in.
         await _revoke_session_chain(session, current)
         await session.commit()
-        _clear_auth_cookies(response)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Обнаружено повторное использование сессии",
-        )
+        return _invalid_refresh_response("Обнаружено повторное использование сессии")
     if _as_utc(current.expires_at) <= utcnow():
         current.revoked_at = utcnow()
         await session.commit()
-        _clear_auth_cookies(response)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh-сессия истекла"
-        )
+        return _invalid_refresh_response("Refresh-сессия истекла")
     user = await session.get(User, current.user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Аккаунт не найден")
@@ -3189,6 +3536,147 @@ async def read_auth_sessions(
     ]
 
 
+def _request_session_id(request: Request) -> uuid.UUID | None:
+    access = request.cookies.get(ACCESS_COOKIE)
+    if not access and request.headers.get("authorization", "").startswith("Bearer "):
+        access = request.headers["authorization"][7:]
+    if access:
+        with suppress(jwt.PyJWTError, KeyError, TypeError, ValueError):
+            return uuid.UUID(str(decode_access_token(access)["sid"]))
+    return None
+
+
+async def _revoke_other_devices(
+    session: AsyncSession, user_id: uuid.UUID, current_id: uuid.UUID
+) -> None:
+    await session.execute(
+        update(RefreshSession)
+        .where(
+            RefreshSession.user_id == user_id,
+            RefreshSession.id != current_id,
+            RefreshSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=utcnow())
+    )
+
+
+def _check_second_factor(identity: AuthIdentity, code: str) -> None:
+    if not identity.totp_secret:
+        raise HTTPException(409, "Двухфакторная аутентификация выключена")
+    secret = two_factor.unpack(identity.totp_secret, str(identity.user_id))
+    counter = two_factor.verify(
+        secret, code.strip(), utcnow().timestamp(), identity.totp_last_counter or -1
+    )
+    if counter is not None:
+        identity.totp_last_counter = counter
+        return
+    recovery = two_factor.recovery_digest(code)
+    hashes = identity.totp_recovery_hashes or []
+    if recovery in hashes:
+        identity.totp_recovery_hashes = [item for item in hashes if item != recovery]
+        return
+    raise HTTPException(400, "Код неверный или уже использован")
+
+
+async def _two_factor_identity(session: AsyncSession, me: User, password: str) -> AuthIdentity:
+    _take_auth_attempt(_auth_rate_key("two-factor-settings", str(me.id)), limit=12, seconds=300)
+    identity = await session.get(AuthIdentity, me.id, with_for_update=True)
+    if identity is None or not await run_in_threadpool(
+        verify_password, password, identity.password_hash
+    ):
+        raise HTTPException(400, "Текущий пароль неверный")
+    return identity
+
+
+@app.get("/api/auth/two-factor", response_model=TwoFactorStatus, tags=["auth"])
+async def read_two_factor(session: SessionDep, me: CurrentUser) -> TwoFactorStatus:
+    identity = await session.get(AuthIdentity, me.id)
+    return TwoFactorStatus(enabled=bool(identity and identity.totp_secret))
+
+
+@app.post("/api/auth/two-factor/start", response_model=TwoFactorEnrollment, tags=["auth"])
+async def start_two_factor(
+    payload: TwoFactorPassword, request: Request, session: SessionDep, me: CurrentUser
+) -> TwoFactorEnrollment:
+    identity = await _two_factor_identity(session, me, payload.password)
+    sid = _request_session_id(request)
+    if sid is None or identity.totp_secret:
+        raise HTTPException(409, "Не удалось начать подключение двухфакторной защиты")
+    secret = two_factor.new_secret()
+    token = two_factor.pack(
+        json.dumps({
+            "secret": secret,
+            "until": int(utcnow().timestamp()) + 600,
+            "version": hashlib.sha256(identity.password_hash.encode()).hexdigest(),
+        }),
+        f"enrollment/{me.id}/{sid}",
+    )
+    return TwoFactorEnrollment(enrollment=token, secret=secret, uri=two_factor.provisioning_uri(secret, me.username))
+
+
+@app.post("/api/auth/two-factor/confirm", response_model=TwoFactorRecovery, tags=["auth"])
+async def confirm_two_factor(
+    payload: TwoFactorConfirm, request: Request, session: SessionDep, me: CurrentUser
+) -> TwoFactorRecovery:
+    _take_auth_attempt(_auth_rate_key("two-factor-confirm", str(me.id)), limit=10, seconds=300)
+    identity = await session.get(AuthIdentity, me.id, with_for_update=True)
+    sid = _request_session_id(request)
+    if sid is None or identity is None or identity.totp_secret:
+        raise HTTPException(409, "Не удалось подключить двухфакторную защиту")
+    try:
+        token = json.loads(two_factor.unpack(payload.enrollment, f"enrollment/{me.id}/{sid}"))
+    except (ValueError, InvalidTag) as exc:
+        raise HTTPException(400, "Настройка устарела. Начните заново.") from exc
+    now = utcnow().timestamp()
+    if token["until"] <= now or token["version"] != hashlib.sha256(identity.password_hash.encode()).hexdigest():
+        raise HTTPException(400, "Настройка устарела. Начните заново.")
+    counter = two_factor.verify(token["secret"], payload.code, now)
+    if counter is None:
+        raise HTTPException(400, "Неверный код из приложения")
+    codes = two_factor.new_recovery_codes()
+    identity.totp_secret = two_factor.pack(token["secret"], str(me.id))
+    identity.totp_last_counter = counter
+    identity.totp_recovery_hashes = [two_factor.recovery_digest(code) for code in codes]
+    await session.execute(delete(EmailLoginChallenge).where(EmailLoginChallenge.user_id == me.id))
+    await _revoke_other_devices(session, me.id, sid)
+    await _official_dm(session, me, "Двухфакторная защита включена. Другие сеансы завершены.")
+    await session.commit()
+    return TwoFactorRecovery(codes=codes)
+
+
+@app.post("/api/auth/two-factor/disable", response_model=TwoFactorStatus, tags=["auth"])
+async def disable_two_factor(
+    payload: TwoFactorDisable, request: Request, session: SessionDep, me: CurrentUser
+) -> TwoFactorStatus:
+    identity = await _two_factor_identity(session, me, payload.password)
+    sid = _request_session_id(request)
+    if sid is None:
+        raise HTTPException(401, "Войдите в аккаунт")
+    _check_second_factor(identity, payload.code)
+    identity.totp_secret = None
+    identity.totp_last_counter = None
+    identity.totp_recovery_hashes = None
+    await _revoke_other_devices(session, me.id, sid)
+    await _official_dm(session, me, "Двухфакторная защита отключена. Другие сеансы завершены.")
+    await session.commit()
+    return TwoFactorStatus(enabled=False)
+
+
+@app.delete("/api/auth/sessions/{session_id}", response_model=DetailResponse, tags=["auth"])
+async def revoke_auth_session(
+    session_id: uuid.UUID, request: Request, session: SessionDep, me: CurrentUser
+) -> DetailResponse:
+    if session_id == _request_session_id(request):
+        raise HTTPException(409, "Для текущего устройства используйте выход из аккаунта")
+    row = await session.get(RefreshSession, session_id, with_for_update=True)
+    if row is None or row.user_id != me.id or row.revoked_at is not None:
+        raise HTTPException(404, "Активный сеанс не найден")
+    await _revoke_session_chain(session, row)
+    await _official_dm(session, me, "Один из сеансов GRAM завершён в настройках безопасности.")
+    await session.commit()
+    return DetailResponse(detail="session_revoked")
+
+
 @app.delete("/api/auth/sessions", response_model=DetailResponse, tags=["auth"])
 async def revoke_other_sessions(
     request: Request, session: SessionDep, me: CurrentUser
@@ -3204,6 +3692,9 @@ async def revoke_other_sessions(
     if current_id is not None:
         query = query.where(RefreshSession.id != current_id)
     await session.execute(query.values(revoked_at=utcnow()))
+    await _official_dm(
+        session, me, "Завершены другие сеансы GRAM. Проверьте активные устройства в разделе «Безопасность»."
+    )
     await session.commit()
     return DetailResponse(detail="sessions_revoked")
 
@@ -3212,7 +3703,7 @@ async def revoke_other_sessions(
 async def change_password(
     payload: PasswordChange, request: Request, session: SessionDep, me: CurrentUser
 ) -> DetailResponse:
-    identity = await session.get(AuthIdentity, me.id)
+    identity = await session.get(AuthIdentity, me.id, with_for_update=True)
     if identity is None or not verify_password(payload.current_password, identity.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Текущий пароль неверный"
@@ -3222,6 +3713,9 @@ async def change_password(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Новый пароль должен отличаться от текущего",
         )
+    if identity.totp_secret:
+        _take_auth_attempt(_auth_rate_key("password-change-factor", str(me.id)), limit=10, seconds=300)
+        _check_second_factor(identity, payload.two_factor_code)
     identity.password_hash = hash_password(payload.new_password)
     current_id: uuid.UUID | None = None
     access = request.cookies.get(ACCESS_COOKIE)
@@ -3235,6 +3729,9 @@ async def change_password(
     if current_id is not None:
         revoke = revoke.where(RefreshSession.id != current_id)
     await session.execute(revoke.values(revoked_at=utcnow()))
+    await _official_dm(
+        session, me, "Пароль аккаунта GRAM изменён. Остальные активные сеансы завершены."
+    )
     await session.commit()
     return DetailResponse(detail="password_changed")
 
@@ -3244,8 +3741,8 @@ async def touch_daily_streak(session: AsyncSession, me: User) -> None:
     The streak counts calendar days with at least one visit: same day is a no-op, the very
     next day extends it, and any longer gap restarts it at one. Premium protects one missed
     calendar day: returning after a two-day gap extends the series once instead of erasing it.
-    A row that predates the streak timestamp falls back to `last_seen_at`, and an unknown last
-    visit keeps the existing count rather than punishing the user for missing history.
+    A row that predates the streak timestamp keeps its existing run on the first marked day.
+    The presence heartbeat is independent of the daily streak.
     """
     details = await session.get(UserProfileDetails, me.id)
     if details is None:
@@ -3253,8 +3750,8 @@ async def touch_daily_streak(session: AsyncSession, me: User) -> None:
         session.add(details)
     now = utcnow()
     today = now.date()
-    marker = details.streak_updated_at or details.last_seen_at
-    last = marker.date() if marker else None
+    marker = details.streak_updated_at
+    last = _as_utc(marker).date() if marker else None
     if last == today:
         return
     if last is None:
@@ -3265,8 +3762,12 @@ async def touch_daily_streak(session: AsyncSession, me: User) -> None:
         details.streak_days = (details.streak_days or 0) + 1
     else:
         details.streak_days = 1
+    details.streak_total = (details.streak_total or 0) + 1
+    details.streak_best = max(details.streak_best or 0, details.streak_days)
     details.streak_updated_at = now
     details.last_seen_at = now
+    await _qualify_referral(session, me, details.streak_total)
+    await _sync_pass(session, me)
     await session.commit()
 
 
@@ -3343,6 +3844,51 @@ async def issue_wire_ticket(request: Request, me: CurrentUser) -> dict[str, Any]
     return {"ticket": ticket, "expires_at": expires_at}
 
 
+class UserPresenceReading(BaseModel):
+    user_id: uuid.UUID
+    is_online: bool
+    last_seen_at: datetime | None
+
+
+MAX_PRESENCE_IDS = 100
+
+
+@app.get("/api/users/presence", response_model=list[UserPresenceReading], tags=["profiles"])
+async def read_user_presence(
+    ids: Annotated[str, Query(min_length=1, max_length=3700)],
+    session: SessionDep,
+    me: CurrentUser,
+) -> list[UserPresenceReading]:
+    try:
+        wanted = list(dict.fromkeys(uuid.UUID(value.strip()) for value in ids.split(",")))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Некорректный пользователь"
+        ) from exc
+    if len(wanted) > MAX_PRESENCE_IDS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Не больше 100 пользователей"
+        )
+    blocked = await blocked_pair_ids(session, me.id)
+    hidden = await presence_hidden_ids(session, wanted)
+    rows = (
+        await session.execute(
+            select(User.id, User.is_online, UserProfileDetails.last_seen_at)
+            .outerjoin(UserProfileDetails, UserProfileDetails.user_id == User.id)
+            .where(User.id.in_(wanted), User.banned_at.is_(None))
+        )
+    ).all()
+    return [
+        UserPresenceReading(
+            user_id=user_id,
+            is_online=online if user_id not in hidden else False,
+            last_seen_at=last_seen if user_id not in hidden or user_id == me.id else None,
+        )
+        for user_id, online, last_seen in rows
+        if user_id not in blocked
+    ]
+
+
 @app.get("/api/auth/me", response_model=UserProfile, tags=["auth"])
 @app.get("/api/users/me", response_model=UserProfile, tags=["profiles"])
 async def read_current_profile(session: SessionDep, me: CurrentUser) -> UserProfile:
@@ -3416,9 +3962,26 @@ async def update_current_profile(  # noqa: C901, PLR0912, PLR0915
         "featured_community_slug",
         "featured_community_slugs",
         "role_title",
+        "organization",
+        "ton_wallet",
         "streak_days",
+        "profile_links",
+        "extra_tags",
     }
     detail_fields = {field: fields.pop(field) for field in detail_field_names if field in fields}
+    links = detail_fields.get("profile_links")
+    if links and len(links) > FREE_PROFILE_LINKS:
+        await _require_premium(
+            session,
+            me,
+            f"Больше {FREE_PROFILE_LINKS} ссылок в профиле — возможность GRAM Premium "
+            f"(с ним до {PREMIUM_PROFILE_LINKS})",
+        )
+    if "extra_tags" in detail_fields and detail_fields["extra_tags"] is not None:
+        # Lower-case and without the # or @ people type out of habit, each one once.
+        detail_fields["extra_tags"] = list(
+            dict.fromkeys(tag.strip().lstrip("#@").lower() for tag in detail_fields["extra_tags"])
+        )
     # Two of the remaining fields are Premium's, and both refusals name the price rather than the
     # rule: a long description, and a name colour. Keeping a colour already chosen is free — the
     # subscription pays for choosing, and a lapsed one does not strip a profile bare.
@@ -3434,6 +3997,56 @@ async def update_current_profile(  # noqa: C901, PLR0912, PLR0915
         await _require_premium(
             session, me, "Цвет имени в профиле, ленте и чатах — возможность GRAM Premium"
         )
+    backdrop = fields.get("profile_effect")
+    if backdrop and backdrop not in {"none", me.profile_effect or "none"}:
+        await _require_premium(session, me, "Анимированный фон профиля — возможность GRAM Premium")
+    trail = fields.get("profile_trail")
+    if trail and trail not in {"none", me.profile_trail or "none"}:
+        await _require_premium(session, me, "След за курсором — возможность GRAM Premium")
+    # The card's own look: every choice beyond the default is Premium's, and one already made is
+    # kept — the subscription buys choosing, not the pixels.
+    pass_styles: set[str] | None = None
+    for field, plain, label in (
+        ("name_font", "default", "Шрифт имени"),
+        ("name_effect", "none", "Эффект имени"),
+        ("profile_layout", "classic", "Вид профиля"),
+        ("profile_icons", "color", "Стиль иконок профиля"),
+        ("profile_tint", "none", "Фон карточки профиля"),
+        ("level_color", "violet", "Цвет значка уровня"),
+        ("avatar_ring", "none", "Рамка аватарки"),
+        ("card_frame", "none", "Рамка карточки"),
+        ("card_pattern", "none", "Узор карточки"),
+        ("name_plate", "none", "Подложка имени"),
+        ("profile_decoration", "none", "Украшение аватарки"),
+    ):
+        chosen = fields.get(field)
+        if not chosen or chosen in {plain, getattr(me, field) or plain}:
+            continue
+        if field in winter.STYLE_SLOTS:
+            if pass_styles is None:
+                pass_styles = await _pass_entitlements(session, me.id, styles=True)
+            if f"{field}:{chosen}" in pass_styles:
+                continue
+        await _require_premium(session, me, f"{label} — возможность GRAM Premium")
+    # Custom page colours from the GRAM app are Premium like the palette; clearing them is free.
+    for field in ("theme_from", "theme_to"):
+        chosen = fields.get(field)
+        if chosen and chosen.lower() != (getattr(me, field) or "").lower():
+            await _require_premium(session, me, "Свои цвета профиля — возможность GRAM Premium")
+        if chosen:
+            fields[field] = chosen.lower()
+    # Special check-marks: three for everyone, seven with Premium. Each once, in the chosen
+    # order; a set already worn may be kept or trimmed without the subscription.
+    if "name_marks" in fields:
+        marks = list(dict.fromkeys(fields["name_marks"] or []))
+        fields["name_marks"] = marks
+        if len(marks) > NAME_MARKS_FREE and not set(marks) <= set(me.name_marks or []):
+            await _require_premium(
+                session,
+                me,
+                f"Больше {NAME_MARKS_FREE} особых галочек — возможность GRAM Premium "
+                f"(с ним до {NAME_MARKS_PREMIUM})",
+            )
     username = fields.pop("username", None)
     if username and username.lower() != me.username.lower():
         # Accounts, channels and collectible handles share one namespace.
@@ -3507,6 +4120,13 @@ async def update_current_profile(  # noqa: C901, PLR0912, PLR0915
     # A profile may advertise several communities; the single slug stays the first of them, so
     # whichever field the client sends, both end up saying the same thing.
     chosen_slugs = detail_fields.get("featured_community_slugs")
+    if chosen_slugs and len(chosen_slugs) > FREE_PROFILE_CHANNELS:
+        await _require_premium(
+            session,
+            me,
+            f"Больше {FREE_PROFILE_CHANNELS} каналов в профиле — возможность GRAM Premium "
+            f"(с ним до {PREMIUM_PROFILE_CHANNELS})",
+        )
     if chosen_slugs is not None:
         deduped: list[str] = []
         for slug in chosen_slugs:
@@ -3603,10 +4223,8 @@ async def _store_image(file: UploadFile, folder: str, owner_id: uuid.UUID) -> st
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Слишком большое разрешение изображения",
         )
-    target_dir = MEDIA_ROOT / folder
-    target_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{owner_id}-{uuid.uuid4().hex}.{extension}"
-    (target_dir / filename).write_bytes(payload)
+    await run_in_threadpool(write_upload, MEDIA_ROOT / folder / filename, payload)
     return f"/media/{folder}/{filename}"
 
 
@@ -3684,13 +4302,12 @@ async def _store_document(
             detail="Поддерживаются PDF, ZIP и текстовые файлы (TXT, MD, CSV, JSON, LOG)",
         )
     extension, label = resolved
-    target_dir = MEDIA_ROOT / folder
-    target_dir.mkdir(parents=True, exist_ok=True)
     stored = f"{owner_id}-{uuid.uuid4().hex}.{extension}"
-    (target_dir / stored).write_bytes(payload)
+    await run_in_threadpool(write_upload, MEDIA_ROOT / folder / stored, payload)
     # The label a reader sees, with anything that could travel as a path taken out of it.
     shown = SAFE_NAME.sub("_", _basename(original))[:160] or f"file.{extension}"
-    return f"/api/feed/files/{stored}", shown, len(payload), label
+    route = "chats" if folder == "chat-files" else "feed"
+    return f"/api/{route}/files/{stored}", shown, len(payload), label
 
 
 async def _store_video(
@@ -3725,10 +4342,8 @@ async def _store_video(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail="Поддерживаются MP4 и WEBM",
         )
-    target_dir = MEDIA_ROOT / folder
-    target_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{owner_id}-{uuid.uuid4().hex}.{extension}"
-    (target_dir / filename).write_bytes(payload)
+    await run_in_threadpool(write_upload, MEDIA_ROOT / folder / filename, payload)
     return f"/media/{folder}/{filename}"
 
 
@@ -3802,6 +4417,74 @@ async def _refuse_closed_inbox(session: AsyncSession, recipient: User, *, gift: 
     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
 
 
+async def _follows(
+    session: AsyncSession, follower_id: uuid.UUID, following_id: uuid.UUID
+) -> bool:
+    return bool(
+        await session.scalar(
+            select(func.count())
+            .select_from(Follow)
+            .where(Follow.follower_id == follower_id, Follow.following_id == following_id)
+        )
+    )
+
+
+async def may_post_on_wall(session: AsyncSession, owner: User, me: User) -> bool:
+    """
+    Whether I may write on this wall: always on my own; otherwise only while it is open, to
+    the people its owner chose, and never across a block or into a closed account.
+    """
+    if owner.id == me.id:
+        return True
+    settings = await session.get(UserSettings, owner.id)
+    if settings is not None and not settings.wall_enabled:
+        return False
+    access = (settings.wall_access if settings else None) or "everyone"
+    if access == "nobody" or (
+        access == "followers" and not await _follows(session, me.id, owner.id)
+    ):
+        return False
+    try:
+        await require_content_access(session, owner, me)
+        await refuse_if_blocked_with(session, owner.id, me)
+    except HTTPException:
+        return False
+    return True
+
+
+async def _wall_view(session: AsyncSession, user: User, me: User) -> dict[str, Any]:
+    settings = await session.get(UserSettings, user.id)
+    enabled = settings.wall_enabled if settings is not None else True
+    count = int(
+        await session.scalar(
+            select(func.count()).select_from(Post).where(Post.wall_owner_id == user.id)
+        )
+        or 0
+    )
+    return {
+        "wall_enabled": enabled,
+        "wall_count": count if enabled or user.id == me.id else 0,
+        "can_post_on_wall": await may_post_on_wall(session, user, me),
+    }
+
+
+async def _registration_number(session: AsyncSession, user: User) -> int:
+    """The account's place in the order of sign-ups, shown as «#N» beside the join date."""
+    return int(
+        await session.scalar(
+            select(func.count()).select_from(User).where(User.joined_at <= user.joined_at)
+        )
+        or 1
+    )
+
+
+async def _birthday_visible(session: AsyncSession, user: User, me: User) -> bool:
+    if user.id == me.id:
+        return True
+    settings = await session.get(UserSettings, user.id)
+    return settings.show_birthday if settings is not None else True
+
+
 async def require_content_access(session: AsyncSession, owner: User, me: User) -> None:
     """
     A private account's posts, stories and replies are for its followers.
@@ -3855,6 +4538,19 @@ async def update_my_settings(
         await _require_premium(
             session, me, "Эмодзи-статус рядом с именем — возможность GRAM Premium"
         )
+    if changes.get("ghost_stories") and not settings.ghost_stories:
+        await _require_premium(
+            session, me, "Смотреть сторис незаметно — возможность GRAM Premium"
+        )
+    if changes.get("ghost_read") and not settings.ghost_read:
+        await _require_premium(
+            session, me, "«Нечиталка» — читать без «прочитано» — возможность GRAM Premium"
+        )
+    if changes.get("ghost_read") is False:
+        # Switching it off tells everyone how far this reader has really read.
+        await session.execute(
+            update(ChatMember).where(ChatMember.user_id == me.id).values(shown_read_at=None)
+        )
     for field, value in changes.items():
         setattr(settings, field, value)
     # The switch takes effect on the surfaces that read the flag straight away, rather than
@@ -3865,6 +4561,258 @@ async def update_my_settings(
     await session.commit()
     await session.refresh(settings)
     return UserSettingsOut.model_validate(settings)
+
+
+FORBES_SIZE = 100
+# Titles by total wealth in Stars, richest first: the label the ranking hangs on each line.
+FORBES_TITLES: tuple[tuple[int, str], ...] = (
+    (250_000, "Олигарх"),
+    (100_000, "Магнат"),
+    (25_000, "Кит"),
+    (5_000, "Акула"),
+    (1_000, "Инвестор"),
+    (0, "Новичок"),
+)
+_SERIAL_SUFFIX = re.compile(r"-\d+$")
+
+
+def forbes_title(total: int) -> str:
+    return next(title for floor, title in FORBES_TITLES if total >= floor)
+
+
+# The race for the crown: every week, whoever puts the most Stars into gifts — buying, giving,
+# upgrading — wins and wears a crown by their name for the whole next week.
+CROWN_KINDS: tuple[str, ...] = ("gift_purchase", "gift_upgrade", "premium_gift")
+CROWN_RACE_SIZE = 50
+CROWN_WEEK = timedelta(days=7)
+
+
+def crown_week_start(now: datetime | None = None) -> datetime:
+    """Monday 00:00 UTC of the week `now` is in: the race starts over then."""
+    day = (now or datetime.now(UTC)).astimezone(UTC).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return day - timedelta(days=day.weekday())
+
+
+async def _crown_scores(
+    session: AsyncSession, start: datetime, end: datetime
+) -> list[tuple[uuid.UUID, int, int]]:
+    """(account, Stars put into gifts, purchases) between `start` and `end`, best first."""
+    hidden = select(UserSettings.user_id).where(UserSettings.show_balance.is_(False))
+    spent = func.sum(-StarLedger.amount)
+    rows = (
+        await session.execute(
+            select(StarLedger.user_id, spent, func.count())
+            .where(
+                StarLedger.kind.in_(CROWN_KINDS),
+                StarLedger.amount < 0,
+                StarLedger.created_at >= start,
+                StarLedger.created_at < end,
+                StarLedger.user_id.not_in(hidden),
+            )
+            .group_by(StarLedger.user_id)
+            .order_by(spent.desc(), StarLedger.user_id)
+        )
+    ).all()
+    return [(user_id, int(score), int(count)) for user_id, score, count in rows if score]
+
+
+async def crown_champion(session: AsyncSession) -> tuple[User, int, datetime] | None:
+    """Last week's winner, their score and the moment their reign ends."""
+    start = crown_week_start()
+    for user_id, score, _ in await _crown_scores(session, start - CROWN_WEEK, start):
+        user = await session.get(User, user_id)
+        if user is not None and user.banned_at is None:
+            return user, score, start + CROWN_WEEK
+    return None
+
+
+async def crown_until(session: AsyncSession, user_id: uuid.UUID) -> datetime | None:
+    champion = await crown_champion(session)
+    return champion[2] if champion and champion[0].id == user_id else None
+
+
+@app.get("/api/forbes/race", response_model=CrownRaceOut, tags=["profiles"])
+async def crown_race(session: SessionDep, me: CurrentUser) -> CrownRaceOut:
+    """
+    This week's race for the crown, my own place in it and last week's champion.
+
+    Hidden balances stay out, as in Forbes: the race is about what people put into gifts, and
+    someone who hides their balance has asked not to be measured.
+    """
+    start = crown_week_start()
+    scores = await _crown_scores(session, start, start + CROWN_WEEK)
+    users = {
+        user.id: user
+        for user in (
+            await session.scalars(
+                select(User).where(User.id.in_([user_id for user_id, _, _ in scores]))
+            )
+        ).all()
+    }
+    premium = await premium_user_ids(session, list(users))
+    ranked: list[CrownRaceEntry] = []
+    for user_id, score, count in scores:
+        user = users.get(user_id)
+        if user is None or user.banned_at is not None:
+            continue
+        ranked.append(
+            CrownRaceEntry(
+                rank=len(ranked) + 1,
+                user=compact_user(user, is_premium=user_id in premium),
+                stars=score,
+                purchases=count,
+            )
+        )
+    settings = await session.get(UserSettings, me.id)
+    champion = await crown_champion(session)
+    reign: CrownChampion | None = None
+    if champion is not None:
+        king, stars, until = champion
+        reign = CrownChampion(
+            user=compact_user(
+                king, is_premium=king.id in await premium_user_ids(session, [king.id])
+            ),
+            stars=stars,
+            until=until,
+        )
+    return CrownRaceOut(
+        week_start=start,
+        week_end=start + CROWN_WEEK,
+        entries=ranked[:CROWN_RACE_SIZE],
+        me=next((entry for entry in ranked if entry.user.id == me.id), None),
+        hidden=settings is not None and settings.show_balance is False,
+        champion=reign,
+    )
+
+
+@app.get("/api/forbes", response_model=ForbesOut, tags=["profiles"])
+async def forbes(session: SessionDep, me: CurrentUser) -> ForbesOut:
+    """
+    The wealth ranking: Stars on the wallet plus the collection at its market value.
+
+    A gift is worth its asking price while it is listed and its catalogue price otherwise, so the
+    number is something the owner could actually get. Only accounts that show their balance are
+    ranked — hiding the balance card hides the fortune too — and nobody blocked either way appears.
+    """
+    del me
+    prices = dict(
+        (await session.execute(select(GiftModel.slug, GiftModel.price_stars))).tuples().all()
+    )
+    hidden = select(UserSettings.user_id).where(UserSettings.show_balance.is_(False))
+    gift_rows = (await session.scalars(select(Gift).where(Gift.owner_id.not_in(hidden)))).all()
+    gifts_by_owner: dict[uuid.UUID, list[tuple[int, Gift]]] = defaultdict(list)
+    for gift in gift_rows:
+        value = gift.sale_price_stars or prices.get(_SERIAL_SUFFIX.sub("", gift.slug), 0)
+        gifts_by_owner[gift.owner_id].append((value, gift))
+    wallets = dict(
+        (
+            await session.execute(
+                select(StarWallet.user_id, StarWallet.balance).where(
+                    StarWallet.user_id.not_in(hidden)
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    totals: dict[uuid.UUID, tuple[int, int, int]] = {}
+    for user_id in set(wallets) | set(gifts_by_owner):
+        stars = int(wallets.get(user_id, 0) or 0)
+        owned = gifts_by_owner.get(user_id, [])
+        value = sum(price for price, _ in owned)
+        if stars + value > 0:
+            totals[user_id] = (stars + value, stars, value)
+    leaders = sorted(totals.items(), key=lambda item: item[1][0], reverse=True)[:FORBES_SIZE]
+    users = {
+        user.id: user
+        for user in (
+            await session.scalars(
+                select(User).where(User.id.in_([user_id for user_id, _ in leaders]))
+            )
+        ).all()
+    }
+    premium = await premium_user_ids(session, list(users))
+    entries: list[ForbesEntry] = []
+    for user_id, (total, stars, value) in leaders:
+        user = users.get(user_id)
+        if user is None or user.banned_at is not None:
+            continue
+        owned = sorted(gifts_by_owner.get(user_id, []), key=lambda pair: pair[0], reverse=True)
+        entries.append(
+            ForbesEntry(
+                rank=len(entries) + 1,
+                user=compact_user(user, is_premium=user_id in premium),
+                stars=stars,
+                gifts_value=value,
+                gifts_count=len(owned),
+                total=total,
+                title=forbes_title(total),
+                top_gifts=[compact_gift(gift) for _, gift in owned[:3]],
+            )
+        )
+    return ForbesOut(total_top=sum(entry.total for entry in entries), entries=entries)
+
+
+@app.put("/api/users/me/stickers/{surface}", response_model=UserProfile, tags=["profiles"])
+async def update_my_stickers(
+    surface: StickerSurface, payload: StickersUpdate, session: SessionDep, me: CurrentUser
+) -> UserProfile:
+    """
+    Replace the stickers on one surface. Every sticker must be a gift I own, each gift once; three
+    stickers per surface for everyone and eight with Premium.
+    """
+    ids = [item.gift_id for item in payload.stickers]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Подарок повторяется"
+        )
+    premium = me.id in await premium_user_ids(session, [me.id])
+    limit = STICKER_LIMIT_PREMIUM if premium else STICKER_LIMIT_FREE
+    if len(ids) > limit:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED
+            if not premium
+            else status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Не больше {limit} наклеек"
+            + ("" if premium else f" — с GRAM Premium до {STICKER_LIMIT_PREMIUM}"),
+        )
+    if ids:
+        owned = set(
+            (
+                await session.scalars(
+                    select(Gift.id).where(
+                        Gift.id.in_(ids), Gift.owner_id == me.id, Gift.hidden_in_profile.is_(False)
+                    )
+                )
+            ).all()
+        )
+        if owned != set(ids):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Выберите свой подарок из открытой коллекции"
+            )
+    await session.execute(
+        delete(ProfileSticker).where(
+            ProfileSticker.user_id == me.id, ProfileSticker.surface == surface
+        )
+    )
+    for index, item in enumerate(payload.stickers):
+        session.add(
+            ProfileSticker(
+                user_id=me.id,
+                gift_id=item.gift_id,
+                surface=surface,
+                x=item.x,
+                y=item.y,
+                scale=item.scale,
+                rotation=item.rotation,
+                position=index,
+            )
+        )
+    await session.commit()
+    await session.refresh(me)
+    return await render_profile(session, me, me)
 
 
 @app.get("/api/users/recommended", response_model=list[UserCompact], tags=["profiles"])
@@ -3982,7 +4930,90 @@ async def read_public_profile(username: str, session: SessionDep, me: CurrentUse
     user = await resolve_user(session, username)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+    if user.id != me.id:
+        await _record_profile_view(session, user.id, me.id)
     return await render_profile(session, user, me)
+
+
+PROFILE_VIEW_WINDOW = timedelta(days=30)
+# A reload or a quick back-and-forth is one visit, not several.
+PROFILE_VIEW_DEBOUNCE = timedelta(minutes=10)
+
+
+async def _record_profile_view(
+    session: AsyncSession, owner_id: uuid.UUID, viewer_id: uuid.UUID
+) -> None:
+    view = await session.scalar(
+        select(ProfileView).where(
+            ProfileView.owner_id == owner_id, ProfileView.viewer_id == viewer_id
+        )
+    )
+    now = utcnow()
+    if view is None:
+        session.add(ProfileView(owner_id=owner_id, viewer_id=viewer_id, viewed_at=now))
+    elif now - _as_utc(view.viewed_at) >= PROFILE_VIEW_DEBOUNCE:
+        view.viewed_at = now
+        view.visits = (view.visits or 0) + 1
+    else:
+        return
+    await session.commit()
+
+
+async def profile_views_count(session: AsyncSession, owner_id: uuid.UUID) -> int:
+    return int(
+        await session.scalar(
+            select(func.count())
+            .select_from(ProfileView)
+            .where(
+                ProfileView.owner_id == owner_id,
+                ProfileView.viewed_at >= utcnow() - PROFILE_VIEW_WINDOW,
+            )
+        )
+        or 0
+    )
+
+
+@app.get(
+    "/api/users/me/profile-views", response_model=list[ProfileViewerOut], tags=["profiles"]
+)
+async def my_profile_views(session: SessionDep, me: CurrentUser) -> list[ProfileViewerOut]:
+    """
+    The people who opened my profile in the last 30 days, latest first.
+
+    Someone who hides their presence is listed without a name: they still count, but the switch
+    that keeps their "last seen" private keeps this private too.
+    """
+    rows = (
+        await session.execute(
+            select(ProfileView, User)
+            .join(User, User.id == ProfileView.viewer_id)
+            .where(
+                ProfileView.owner_id == me.id,
+                ProfileView.viewed_at >= utcnow() - PROFILE_VIEW_WINDOW,
+            )
+            .order_by(ProfileView.viewed_at.desc())
+            .limit(100)
+        )
+    ).all()
+    hidden = set(
+        (
+            await session.scalars(
+                select(UserSettings.user_id).where(
+                    UserSettings.user_id.in_([user.id for _, user in rows]),
+                    UserSettings.show_online.is_(False),
+                )
+            )
+        ).all()
+    )
+    premium = await premium_user_ids(session, [user.id for _, user in rows])
+    return [
+        ProfileViewerOut(
+            user=None if user.id in hidden else compact_user(user, is_premium=user.id in premium),
+            viewed_at=view.viewed_at,
+            visits=view.visits or 1,
+        )
+        for view, user in rows
+    ]
 
 
 @app.get("/api/users/{username}/stories", response_model=list[ProfileStoryOut], tags=["profiles"])
@@ -4012,6 +5043,12 @@ async def read_profile_stories(
     ).all()
     # A story published into a channel lives on that channel, not on its author's profile.
     own = [story for story in stories if story.community_id is None]
+    if author.id != me.id and any(_story_followers_only(story) for story in own):
+        follows = await session.scalar(select(Follow.id).where(
+            Follow.follower_id == me.id, Follow.following_id == author.id,
+        ))
+        if follows is None:
+            own = [story for story in own if not _story_followers_only(story)]
     counts, seen = await _story_stats(session, [story.id for story in own], me.id)
     return [
         profile_story_out(
@@ -4043,10 +5080,10 @@ async def create_profile_story(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено"
             )
-        if community.owner_id != me.id:
+        if not await _can_manage_community(session, community, me):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Публиковать историю канала может только владелец",
+                detail="Публиковать историю канала могут владелец и администраторы",
             )
         community_id = community.id
     story = ProfileStory(
@@ -4056,6 +5093,7 @@ async def create_profile_story(
         media_url=payload.media_url,
         expires_at=payload.expires_at,
         highlight=payload.highlight,
+        editor_data=payload.editor.model_dump(by_alias=True) if payload.editor else None,
     )
     session.add(story)
     await session.commit()
@@ -4104,6 +5142,42 @@ async def upload_story_media(
     return UploadedMedia(url=await _store_image(file, "stories", me.id))
 
 
+@app.post("/api/uploads/media", response_model=UploadedMedia, tags=["uploads"])
+async def upload_shared_media(
+    session: SessionDep, me: CurrentUser, file: Annotated[UploadFile, File()],
+    kind: Annotated[str, Form()] = "image",
+) -> UploadedMedia:
+    """The native editor uploads before it knows which post or story will use a file."""
+    if kind == "chat-file":
+        url, _name, _size, _label = await _store_document(
+            file, "files", me.id, await upload_ceiling(session, me, MAX_FILE_BYTES),
+        )
+        return UploadedMedia(url=url)
+    if kind == "chat-voice":
+        return UploadedMedia(url=await _store_video(
+            file, "posts", me.id, await upload_ceiling(session, me, MAX_VIDEO_BYTES),
+        ))
+    if kind in {"video", "chat-video", "post-video", "story-video", "cover-video"}:
+        return UploadedMedia(url=await _store_video(
+            file, "posts", me.id, await upload_ceiling(session, me, MAX_VIDEO_BYTES),
+        ))
+    if kind in {"image", "chat-image", "post", "story", "avatar", "cover"}:
+        return UploadedMedia(url=await _store_image(file, "posts", me.id))
+    raise HTTPException(status_code=415, detail="Поддерживаются фото и видео")
+
+
+def _story_followers_only(story: ProfileStory) -> bool:
+    return bool(story.editor_data and story.editor_data.get("visibility") == "FOLLOWERS")
+
+
+async def _may_read_story_audience(session: AsyncSession, story: ProfileStory, me: User) -> bool:
+    if story.author_id == me.id or not _story_followers_only(story):
+        return True
+    return await session.scalar(select(Follow.id).where(
+        Follow.follower_id == me.id, Follow.following_id == story.author_id,
+    )) is not None
+
+
 async def _story_stats(
     session: AsyncSession, story_ids: list[uuid.UUID], me_id: uuid.UUID
 ) -> tuple[dict[uuid.UUID, int], set[uuid.UUID]]:
@@ -4114,7 +5188,7 @@ async def _story_stats(
     counts = (
         await session.execute(
             select(StoryView.story_id, func.count())
-            .where(StoryView.story_id.in_(wanted))
+            .where(StoryView.story_id.in_(wanted), StoryView.hidden.is_(False))
             .group_by(StoryView.story_id)
         )
     ).all()
@@ -4141,6 +5215,8 @@ async def _readable_story(
     if author is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Автор не найден")
     await require_content_access(session, author, me)
+    if not await _may_read_story_audience(session, story, me):
+        raise HTTPException(status_code=403, detail="История доступна подписчикам")
     return story, author
 
 
@@ -4229,7 +5305,9 @@ async def mark_story_seen(
         select(StoryView.id).where(StoryView.story_id == story.id, StoryView.user_id == me.id)
     )
     if existing is None:
-        session.add(StoryView(story_id=story.id, user_id=me.id))
+        settings = await session.get(UserSettings, me.id)
+        hidden = bool(settings and settings.ghost_stories) and await premium_or_staff(session, me)
+        session.add(StoryView(story_id=story.id, user_id=me.id, hidden=hidden))
         await session.commit()
     return DetailResponse(detail="seen")
 
@@ -4253,7 +5331,7 @@ async def read_story_viewers(
         await session.execute(
             select(StoryView, User)
             .join(User, StoryView.user_id == User.id)
-            .where(StoryView.story_id == story.id)
+            .where(StoryView.story_id == story.id, StoryView.hidden.is_(False))
             .order_by(StoryView.created_at.desc())
         )
     ).all()
@@ -4276,8 +5354,14 @@ async def share_story(
     the card says so instead of outliving the decision.
     """
     story, _ = await _readable_story(session, story_id, me)
+    chat_ids = tuple(dict.fromkeys(payload.chat_ids))
+    for chat_id in chat_ids:
+        member = await require_chat_member(session, chat_id, me.id)
+        chat = await session.get(Chat, chat_id)
+        _require_channel_publisher(chat, member)
+        _refuse_in_secret_chat(chat, "публикация историй")
     sent = 0
-    for chat_id in dict.fromkeys(payload.chat_ids):
+    for chat_id in chat_ids:
         outgoing = await create_chat_message(
             session, chat_id, me, payload.text.strip(), story_id=story.id
         )
@@ -4313,6 +5397,15 @@ async def read_profile_replies(
             .limit(limit)
         )
     ).all()
+    visible = []
+    for reply, post, parent_author in rows:
+        if reply.hidden_at and reply.author_id != me.id and not me.is_admin:
+            continue
+        try:
+            await require_post_access(session, post, me, author=parent_author)
+        except HTTPException:
+            continue
+        visible.append((reply, post, parent_author))
     return [
         ProfileReplyOut(
             id=reply.id,
@@ -4328,7 +5421,7 @@ async def read_profile_replies(
                 created_at=post.created_at,
             ),
         )
-        for reply, post, parent_author in rows
+        for reply, post, parent_author in visible
     ]
 
 
@@ -4451,6 +5544,7 @@ async def unfollow_user(username: str, session: SessionDep, me: CurrentUser) -> 
     if existing:
         await session.execute(select(User).where(User.id.in_([me.id, target.id])).with_for_update())
         await session.delete(existing)
+        await _remove_best_friend_pair(session, me.id, target.id)
         me.following_count = max(0, me.following_count - 1)
         target.followers_count = max(0, target.followers_count - 1)
         await session.commit()
@@ -4662,6 +5756,22 @@ async def refuse_if_closed_inbox(session: AsyncSession, target: User, me: User) 
         )
 
 
+async def _remove_best_friend_pair(
+    session: AsyncSession, first: uuid.UUID, second: uuid.UUID
+) -> None:
+    """The private star in either direction requires the two people to be mutuals."""
+    from app.native_extras import BestFriend
+
+    await session.execute(
+        delete(BestFriend).where(
+            or_(
+                and_(BestFriend.owner_id == first, BestFriend.friend_id == second),
+                and_(BestFriend.owner_id == second, BestFriend.friend_id == first),
+            )
+        )
+    )
+
+
 async def _drop_following(session: AsyncSession, follower: User, followed: User) -> None:
     """Undo one direction of following, keeping both counters honest."""
     link = await session.scalar(
@@ -4670,8 +5780,23 @@ async def _drop_following(session: AsyncSession, follower: User, followed: User)
     if link is None:
         return
     await session.delete(link)
+    await _remove_best_friend_pair(session, follower.id, followed.id)
     follower.following_count = max(0, follower.following_count - 1)
     followed.followers_count = max(0, followed.followers_count - 1)
+
+
+@app.get("/api/users/me/blocked", response_model=list[UserCompact], tags=["social graph"])
+async def read_my_blocked(session: SessionDep, me: CurrentUser) -> list[UserCompact]:
+    """Everyone I have blocked, newest first — the «Чёрный список» in privacy settings."""
+    rows = (
+        await session.scalars(
+            select(User)
+            .join(UserBlock, UserBlock.blocked_id == User.id)
+            .where(UserBlock.blocker_id == me.id)
+            .order_by(UserBlock.created_at.desc())
+        )
+    ).all()
+    return [compact_user(user) for user in rows]
 
 
 @app.post("/api/users/{username}/block", response_model=DetailResponse, tags=["social graph"])
@@ -4718,6 +5843,25 @@ async def unblock_user(username: str, session: SessionDep, me: CurrentUser) -> D
     return DetailResponse(detail=f"@{target.username} разблокирован")
 
 
+async def _profile_people(
+    session: AsyncSession, people: Sequence[User]
+) -> list[UserCompact]:
+    """Batch the same identity and presence rules used for incoming requests."""
+    ids = [person.id for person in people]
+    hidden = await presence_hidden_ids(session, ids)
+    premium = await premium_user_ids(session, ids)
+    emblems = await name_gift_map(session, ids)
+    return [
+        compact_user(
+            person,
+            hide_presence=person.id in hidden,
+            is_premium=person.id in premium,
+            name_gift=emblems.get(person.id),
+        )
+        for person in people
+    ]
+
+
 @app.get("/api/users/{username}/followers", response_model=list[UserCompact], tags=["social graph"])
 async def user_followers(username: str, session: SessionDep, me: CurrentUser) -> list[UserCompact]:
     del me
@@ -4731,7 +5875,58 @@ async def user_followers(username: str, session: SessionDep, me: CurrentUser) ->
             .where(Follow.following_id == target.id)
         )
     ).all()
-    return [compact_user(user) for user in users]
+    return await _profile_people(session, users)
+
+
+@app.get("/api/users/{username}/friends", response_model=FriendsOut, tags=["social graph"])
+async def user_friends(
+    username: str,
+    session: SessionDep,
+    me: CurrentUser,
+    limit: Annotated[int, Query(ge=1, le=200)] = 12,
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    q: Annotated[str, Query(max_length=100)] = "",
+) -> FriendsOut:
+    """Mutual follows. Hidden presence affects the count, order, preview and every row."""
+    del me
+    target = await resolve_user(session, username)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+    back = aliased(Follow)
+    online = and_(User.is_online.is_(True), UserSettings.show_online.is_not(False))
+    base = (
+        select(User)
+        .join(Follow, and_(Follow.following_id == User.id, Follow.follower_id == target.id))
+        .join(back, and_(back.follower_id == User.id, back.following_id == target.id))
+        .outerjoin(UserSettings, UserSettings.user_id == User.id)
+    )
+    term = q.strip().lstrip("@").lower()
+    if term:
+        base = base.where(
+            or_(
+                func.lower(User.username).contains(term, autoescape=True),
+                func.lower(User.display_name).contains(term, autoescape=True),
+            )
+        )
+    total, visible = (
+        await session.execute(
+            base.with_only_columns(func.count(User.id), func.count(case((online, 1))))
+        )
+    ).one()
+    ordered = base.order_by(case((online, 0), else_=1), User.followers_count.desc(), User.username)
+    page = (await session.scalars(ordered.offset(offset).limit(limit))).all()
+    preview = (
+        (await session.scalars(ordered.where(online).limit(3))).all()
+        if visible and (offset or limit < 3)
+        else page[:min(3, visible)]
+    )
+    combined = await _profile_people(session, [*page, *preview])
+    return FriendsOut(
+        total=total,
+        online=visible,
+        items=combined[:len(page)],
+        online_preview=[person for person in combined[len(page):] if person.is_online],
+    )
 
 
 @app.get("/api/users/{username}/following", response_model=list[UserCompact], tags=["social graph"])
@@ -4747,7 +5942,7 @@ async def user_following(username: str, session: SessionDep, me: CurrentUser) ->
             .where(Follow.follower_id == target.id)
         )
     ).all()
-    return [compact_user(user) for user in users]
+    return await _profile_people(session, users)
 
 
 MAX_DRAFTS = 20
@@ -4763,6 +5958,7 @@ def _draft_out(draft: PostDraft, community_slug: str | None) -> PostDraftOut:
         file_name=draft.file_name,
         file_size=draft.file_size,
         poll_options=list(draft.poll_options or []),
+        poll_duration_days=draft.poll_duration_days,
         sensitive=draft.sensitive,
         link_url=draft.link_url,
         link_title=draft.link_title,
@@ -4779,10 +5975,10 @@ async def _draft_community(session: AsyncSession, me: User, slug: str | None) ->
     community = await _resolve_community(session, slug)
     if community is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
-    if community.owner_id != me.id:
+    if not await _can_manage_community(session, community, me):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Черновик канала может сохранить только его владелец",
+            detail="Черновик канала могут сохранить владелец и администраторы",
         )
     return community
 
@@ -4796,6 +5992,7 @@ def _apply_draft(draft: PostDraft, payload: PostDraftBody, community: Community 
     draft.file_name = payload.file_name
     draft.file_size = payload.file_size
     draft.poll_options = list(payload.poll_options or []) or None
+    draft.poll_duration_days = payload.poll_duration_days if draft.poll_options else None
     draft.sensitive = payload.sensitive
     draft.link_url = payload.link_url
     draft.link_title = payload.link_title
@@ -4891,11 +6088,18 @@ async def read_bookmarks(session: SessionDep, me: CurrentUser) -> list[FeedPost]
             .order_by(PostBookmark.created_at.desc())
         )
     ).all()
-    premium = await premium_user_ids(session, [author.id for _, author in rows])
-    hidden = await presence_hidden_ids(session, [author.id for _, author in rows])
+    visible = []
+    for post, author in rows:
+        try:
+            await require_post_access(session, post, me, author=author)
+        except HTTPException:
+            continue
+        visible.append((post, author))
+    premium = await premium_user_ids(session, [author.id for _, author in visible])
+    hidden = await presence_hidden_ids(session, [author.id for _, author in visible])
     return [
         await render_post(session, post, author, me, premium=premium, presence_hidden=hidden)
-        for post, author in rows
+        for post, author in visible
     ]
 
 
@@ -4905,7 +6109,16 @@ HASHTAG_PATTERN = re.compile(r"#([0-9a-zA-Zа-яА-ЯёЁ_]{2,40})")
 async def hashtag_counts(session: AsyncSession, sample: int = 800) -> Counter[str]:
     """Trends are derived from post text, so no separate tag table has to be maintained."""
     rows = (
-        await session.scalars(select(Post.content).order_by(Post.created_at.desc()).limit(sample))
+        await session.scalars(
+            select(Post.content)
+            .where(
+                Post.author_id.notin_(select(UserSettings.user_id).where(UserSettings.private_account.is_(True))),
+                Post.hidden_at.is_(None), Post.community_id.is_(None), Post.wall_owner_id.is_(None),
+                or_(Post.publish_at.is_(None), Post.publish_at <= utcnow()),
+            )
+            .order_by(Post.created_at.desc())
+            .limit(sample)
+        )
     ).all()
     counter: Counter[str] = Counter()
     for content in rows:
@@ -4940,14 +6153,21 @@ async def search_everything(
     if not needle:
         return SearchResults(query=q)
     pattern = f"%{needle}%"
+    # Extra tags live in a JSON list, written with non-ASCII letters escaped, so a Cyrillic tag is
+    # looked for in that spelling too; "!" escapes so the backslashes stay literal on Postgres.
+    escaped = json.dumps(needle)[1:-1]
+    tags_text = func.lower(sql_cast(UserProfileDetails.extra_tags, String))
     users = (
         await session.scalars(
             select(User)
+            .outerjoin(UserProfileDetails, UserProfileDetails.user_id == User.id)
             .where(
                 or_(
                     func.lower(User.username).like(pattern),
                     func.lower(User.display_name).like(pattern),
                     func.lower(User.bio).like(pattern),
+                    tags_text.like(pattern, escape="!"),
+                    tags_text.like(f"%{escaped}%", escape="!"),
                 )
             )
             .order_by(User.is_verified.desc(), User.followers_count.desc())
@@ -4993,16 +6213,80 @@ async def search_everything(
     )
 
 
+def _suppressed_feed_ids(user_id: uuid.UUID, kind: Literal["post", "author"]):
+    return select(FeedSuppression.target_id).where(
+        FeedSuppression.user_id == user_id, FeedSuppression.kind == kind
+    )
+
+
+@app.get("/api/feed/suppressions", tags=["feed"])
+async def read_feed_suppressions(
+    session: SessionDep, me: CurrentUser
+) -> dict[str, list[uuid.UUID]]:
+    return {
+        "posts": list(await session.scalars(_suppressed_feed_ids(me.id, "post"))),
+        "authors": list(await session.scalars(_suppressed_feed_ids(me.id, "author"))),
+    }
+
+
+@app.put("/api/feed/suppressions/{kind}/{target_id}", response_model=DetailResponse, tags=["feed"])
+async def hide_feed_target(
+    kind: Literal["post", "author"], target_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> DetailResponse:
+    key = (me.id, kind, target_id)
+    if kind == "post":
+        post = await session.get(Post, target_id)
+        if post is None:
+            raise HTTPException(404, "Публикация не найдена")
+        await require_post_access(session, post, me)
+        if post.author_id == me.id:
+            raise HTTPException(422, "Нельзя скрыть свою публикацию из ленты")
+    elif target_id == me.id:
+        raise HTTPException(422, "Нельзя скрыть свой профиль из ленты")
+    elif await session.get(User, target_id) is None:
+        raise HTTPException(404, "Пользователь не найден")
+    if await session.get(FeedSuppression, key) is None:
+        session.add(FeedSuppression(user_id=me.id, kind=kind, target_id=target_id))
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            if await session.get(FeedSuppression, key) is None:
+                raise
+    return DetailResponse(detail="feed_target_hidden")
+
+
+@app.delete(
+    "/api/feed/suppressions/{kind}/{target_id}", response_model=DetailResponse, tags=["feed"]
+)
+async def restore_feed_target(
+    kind: Literal["post", "author"], target_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> DetailResponse:
+    await session.execute(
+        delete(FeedSuppression).where(
+            FeedSuppression.user_id == me.id,
+            FeedSuppression.kind == kind,
+            FeedSuppression.target_id == target_id,
+        )
+    )
+    await session.commit()
+    return DetailResponse(detail="feed_target_restored")
+
+
 @app.get("/api/feed", response_model=list[FeedPost], tags=["feed"])
-async def read_feed(
+async def read_feed(  # noqa: C901, PLR0913, PLR0917
     session: SessionDep,
     me: CurrentUser,
     mode: Annotated[str, Query(pattern="^(for_you|following)$")] = "for_you",
     author: str | None = None,
     hashtag: Annotated[str | None, Query(max_length=40)] = None,
+    wall: Annotated[str | None, Query(max_length=32)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    q: Annotated[str | None, Query(max_length=80)] = None,
 ) -> list[FeedPost]:
     query = select(Post, User).join(User, Post.author_id == User.id)
+    # Explore's «Посты»: words anywhere in the text, under every rule the feed already applies.
+    needle = (q or "").strip().lower()
     author_user: User | None = None
     if author:
         author_user = await resolve_user(session, author)
@@ -5010,15 +6294,30 @@ async def read_feed(
             return []
         await require_content_access(session, author_user, me)
         query = query.where(Post.author_id == author_user.id)
-    if hashtag:
-        tag = hashtag.strip().removeprefix("#").lower()
-        query = query.where(func.lower(Post.content).like(f"%#{tag}%"))
     if mode == "following":
         followed = select(Follow.following_id).where(Follow.follower_id == me.id)
         query = query.where(or_(Post.author_id == me.id, Post.author_id.in_(followed)))
     # A community publishes on its own page, with its own subscribe button; folding its posts
     # into a personal feed would make "подписаться на канал" and "читать человека" the same act.
     query = query.where(Post.community_id.is_(None))
+    # A wall is read on its profile only; everywhere else, posts written on walls stay out.
+    if wall:
+        owner = await resolve_user(session, wall)
+        if owner is None:
+            return []
+        await require_content_access(session, owner, me)
+        owner_settings = await session.get(UserSettings, owner.id)
+        if owner.id != me.id and owner_settings is not None and not owner_settings.wall_enabled:
+            return []
+        query = query.where(Post.wall_owner_id == owner.id)
+    else:
+        query = query.where(Post.wall_owner_id.is_(None))
+    suppress = not (author or wall or needle)
+    if suppress:
+        query = query.where(
+            Post.id.notin_(_suppressed_feed_ids(me.id, "post")),
+            Post.author_id.notin_(_suppressed_feed_ids(me.id, "author")),
+        )
     # A block hides both ways, and a closed account is only read by the people it let in.
     hidden_authors = await unreadable_author_ids(session, me)
     if hidden_authors:
@@ -5041,7 +6340,8 @@ async def read_feed(
         if author
         else (fresh.desc(),)
     )
-    rows = (await session.execute(query.order_by(*order).limit(limit))).all()
+    tag = hashtag.strip().removeprefix("#").lower() if hashtag else ""
+    rows = await _feed_rows(session, query.order_by(*order), needle, tag, limit)
     entries = [(post, post_author, None, None) for post, post_author in rows]
     entries += await _reposted_entries(
         session,
@@ -5052,6 +6352,7 @@ async def read_feed(
         hidden_authors=hidden_authors,
         already=[post.id for post, *_ in entries],
         limit=limit,
+        suppress=suppress,
     )
     # Newest first by whatever put it in the list — the post's own date, or the moment somebody
     # passed it on. An author's own pin still leads their page.
@@ -5083,6 +6384,27 @@ async def read_feed(
     ]
 
 
+async def _feed_rows(
+    session: AsyncSession, query: Select[tuple[Post, User]], needle: str, tag: str, limit: int
+) -> Sequence[Any]:
+    if not needle and not tag:
+        return (await session.execute(query.limit(limit))).all()
+    # Search only posts that already passed the viewer's visibility rules. Stream in bounded
+    # batches so the storage key and decrypted text remain in the application, not in SQL.
+    rows = await session.stream(query.execution_options(yield_per=100))
+    found = []
+    try:
+        async for row in rows:
+            content = row[0].content.lower()
+            if (not needle or needle in content) and (not tag or f"#{tag}" in content):
+                found.append(row)
+                if len(found) == limit:
+                    break
+    finally:
+        await rows.close()
+    return found
+
+
 async def _reposted_entries(  # noqa: PLR0913
     session: AsyncSession,
     me: User,
@@ -5093,6 +6415,7 @@ async def _reposted_entries(  # noqa: PLR0913
     hidden_authors: set[uuid.UUID],
     already: list[uuid.UUID],
     limit: int,
+    suppress: bool,
 ) -> list[tuple[Post, User, User | None, datetime | None]]:
     """
     Posts that belong in this list because somebody passed them on.
@@ -5114,17 +6437,28 @@ async def _reposted_entries(  # noqa: PLR0913
         # only the posts themselves compete there.
         return []
     reposter = aliased(User)
-    rows = (
-        await session.execute(
-            select(PostRepost, Post, User, reposter)
-            .join(Post, PostRepost.post_id == Post.id)
-            .join(User, Post.author_id == User.id)
-            .join(reposter, PostRepost.user_id == reposter.id)
-            .where(Post.community_id.is_(None), whose)
-            .order_by(PostRepost.created_at.desc())
-            .limit(limit)
+    query = (
+        select(PostRepost, Post, User, reposter)
+        .join(Post, PostRepost.post_id == Post.id)
+        .join(User, Post.author_id == User.id)
+        .join(reposter, PostRepost.user_id == reposter.id)
+        .where(
+            Post.community_id.is_(None),
+            Post.wall_owner_id.is_(None),
+            or_(Post.publish_at.is_(None), Post.publish_at <= utcnow()),
+            whose,
         )
-    ).all()
+    )
+    if not me.is_admin:
+        query = query.where(or_(Post.hidden_at.is_(None), Post.author_id == me.id))
+    if suppress:
+        authors = _suppressed_feed_ids(me.id, "author")
+        query = query.where(
+            Post.id.notin_(_suppressed_feed_ids(me.id, "post")),
+            Post.author_id.notin_(authors),
+            PostRepost.user_id.notin_(authors),
+        )
+    rows = (await session.execute(query.order_by(PostRepost.created_at.desc()).limit(limit))).all()
     seen = set(already)
     found: list[tuple[Post, User, User | None, datetime | None]] = []
     for repost, post, post_author, reposter_user in rows:
@@ -5139,6 +6473,38 @@ async def _reposted_entries(  # noqa: PLR0913
 def _is_scheduled(post: Post) -> bool:
     """Whether this post is still waiting for its moment, and so belongs to its author alone."""
     return post.publish_at is not None and _as_utc(post.publish_at) > utcnow()
+
+
+async def require_post_access(
+    session: AsyncSession, post: Post, viewer: User, *, author: User | None = None
+) -> None:
+    if viewer.id != post.author_id and (_is_scheduled(post) or (post.hidden_at and not viewer.is_admin)):
+        raise HTTPException(404, "Публикация не найдена")
+    if post.community_id is not None:
+        await _require_community_content_access(session, post.community_id, viewer.id)
+    author = author or await session.get(User, post.author_id)
+    if author is None:
+        raise HTTPException(404, "Публикация не найдена")
+    await require_content_access(session, author, viewer)
+    await refuse_if_blocked_with(session, author.id, viewer)
+    if post.wall_owner_id and post.wall_owner_id != author.id:
+        wall_owner = await session.get(User, post.wall_owner_id)
+        if wall_owner is None:
+            raise HTTPException(404, "Публикация не найдена")
+        await require_content_access(session, wall_owner, viewer)
+        await refuse_if_blocked_with(session, wall_owner.id, viewer)
+
+
+async def _require_community_content_access(
+    session: AsyncSession, community_id: uuid.UUID, user_id: uuid.UUID
+) -> None:
+    community = await session.get(Community, community_id)
+    if community is None:
+        raise HTTPException(404, "Сообщество не найдено")
+    if community.is_private and not await session.scalar(select(CommunityMember.id).where(
+        CommunityMember.community_id == community_id, CommunityMember.user_id == user_id
+    )):
+        raise HTTPException(403, "Это закрытое сообщество")
 
 
 async def _resolve_publish_at(
@@ -5183,6 +6549,22 @@ async def _check_post_size(
     """
     if await has_premium(session, me.id):
         return
+    recent = await session.scalar(
+        select(func.count())
+        .select_from(Post)
+        .where(
+            Post.author_id == me.id,
+            Post.created_at >= utcnow() - timedelta(minutes=POST_WINDOW_MINUTES),
+        )
+    )
+    if (recent or 0) >= FREE_POSTS_PER_WINDOW:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Не больше {FREE_POSTS_PER_WINDOW} публикаций за {POST_WINDOW_MINUTES} минут — "
+                "с Premium без пауз"
+            ),
+        )
     if len(content) > FREE_POST_LENGTH:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -5201,30 +6583,94 @@ async def _check_post_size(
         )
 
 
+async def _insert_publication(
+    session: AsyncSession, me: User, post: Post, payload: PostCreate
+) -> FeedPost | None:
+    """Commit the key and post together. Only the winning request queues notifications."""
+    if not payload.client_post_id:
+        session.add(post)
+        await session.flush()
+        return None
+    key = (me.id, payload.client_post_id)
+    content = payload.model_dump(mode="json", exclude={"client_post_id"})
+    content["community_id"] = str(post.community_id) if post.community_id else None
+    digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+    receipt = await session.get(PostPublication, key)
+    if receipt is None:
+        receipt = PostPublication(author_id=me.id, client_id=payload.client_post_id, digest=digest)
+        session.add(receipt)
+        try:
+            await session.flush()
+        except IntegrityError:
+            # A concurrent transaction may have inserted the key after our SELECT.
+            await session.rollback()
+            receipt = await session.get(PostPublication, key)
+            if receipt is None:
+                raise
+            await session.refresh(me)
+        else:
+            session.add(post)
+            await session.flush()
+            receipt.post_id = post.id
+            return None
+    if receipt.digest != digest:
+        raise HTTPException(409, "Этот идентификатор уже использован для другой публикации")
+    if receipt.post_id is None or await session.get(Post, receipt.post_id) is None:
+        raise HTTPException(410, "Публикация уже удалена")
+    return await read_post(receipt.post_id, session, me)
+
+
 @app.post("/api/feed", response_model=FeedPost, status_code=status.HTTP_201_CREATED, tags=["feed"])
 async def create_post(payload: PostCreate, session: SessionDep, me: CurrentUser) -> FeedPost:
     await _check_post_size(session, me, payload.content, payload.image_urls)
     publish_at = await _resolve_publish_at(session, me, payload.publish_at)
+    wall_owner: User | None = None
+    if payload.wall_username:
+        wall_owner = await resolve_user(session, payload.wall_username)
+        if wall_owner is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден"
+            )
+        if not await may_post_on_wall(session, wall_owner, me):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="На этой стене писать нельзя"
+            )
+        # A wall post is a note left now, not a publication queued for later.
+        publish_at = None
     gallery = [url for url in (payload.image_urls or []) if url][:PREMIUM_POST_IMAGES]
     post = Post(
         author_id=me.id,
+        wall_owner_id=wall_owner.id if wall_owner else None,
         content=payload.content,
         # `image_url` is the first picture, which is what older readers of this row expect.
         image_url=gallery[0] if gallery else payload.image_url,
         image_urls=gallery or ([payload.image_url] if payload.image_url else None),
         video_url=payload.video_url,
         poll_options=_poll_options(payload),
+        poll_duration_days=payload.poll_duration_days,
         file_url=payload.file_url,
         file_name=payload.file_name,
         file_size=payload.file_size,
         sensitive=payload.sensitive,
+        background=payload.background,
         link_url=payload.link_url,
         link_title=(payload.link_title or None),
         music=await resolve_post_music(payload.content),
         publish_at=publish_at,
     )
-    session.add(post)
-    await session.flush()
+    replay = await _insert_publication(session, me, post, payload)
+    if replay is not None:
+        return replay
+    if wall_owner is not None and wall_owner.id != me.id:
+        session.add(
+            Notification(
+                user_id=wall_owner.id,
+                actor_id=me.id,
+                kind=NotificationKind.COMMENT,
+                text=f"{me.display_name} написал(а) на вашей стене",
+                entity_id=str(post.id),
+            )
+        )
     if not _is_scheduled(post):
         await enqueue_wire_social_event(
             session, "post_created", post.id, author_id=me.id, actor_id=me.id
@@ -5286,6 +6732,12 @@ async def upload_post_video(
     )
 
 
+def _poll_deadline(post: Post) -> datetime | None:
+    if post.poll_duration_days is None:
+        return None
+    return _as_utc(post.publish_at or post.created_at) + timedelta(days=post.poll_duration_days)
+
+
 def _poll_options(payload: PostCreate) -> list[str] | None:
     """Trim the answers and refuse a poll that is really one answer twice."""
     if not payload.poll_options:
@@ -5323,14 +6775,18 @@ async def vote_in_poll(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
     post, author = row
+    await require_post_access(session, post, me, author=author)
+    if _is_scheduled(post):
+        raise HTTPException(409, "Опрос ещё не начался")
     if not post.poll_options:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="У публикации нет опроса"
         )
     if not 0 <= option_index < len(post.poll_options):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Такого варианта нет")
-    await require_content_access(session, author, me)
-    await refuse_if_blocked_with(session, author.id, me)
+    expires_at = _poll_deadline(post)
+    if expires_at is not None and expires_at <= utcnow():
+        raise HTTPException(409, "Опрос завершён")
     existing = await session.scalar(
         select(PostPollVote).where(
             PostPollVote.post_id == post.id, PostPollVote.user_id == me.id
@@ -5340,8 +6796,17 @@ async def vote_in_poll(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Вы уже ответили на этот опрос"
         )
-    session.add(PostPollVote(post_id=post.id, user_id=me.id, option_index=option_index))
-    await session.commit()
+    voter_id = me.id
+    session.add(PostPollVote(post_id=post.id, user_id=voter_id, option_index=option_index))
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        if await session.scalar(select(PostPollVote.id).where(
+            PostPollVote.post_id == post_id, PostPollVote.user_id == voter_id
+        )):
+            raise HTTPException(409, "Вы уже ответили на этот опрос") from exc
+        raise
     return await render_post(session, post, author, me)
 
 
@@ -5361,27 +6826,234 @@ async def upload_post_file(
     return UploadedFile(url=url, name=name, size=size, kind=kind)
 
 
-@app.get("/api/feed/files/{stored_name}", tags=["feed"])
-async def download_post_file(stored_name: str) -> FileResponse:
-    """
-    Hand a stored document back, always as a download.
+CHAT_UPLOADS = frozenset({"chats", "voice", "round"})
+PUBLIC_UPLOADS = frozenset({"avatars", "covers", "community-avatars", "community-covers"})
+PROTECTED_UPLOAD_HEADERS = {"Cache-Control": "private, no-store", "Vary": "Cookie, Authorization"}
 
-    Never inline: a browser that decides for itself what to do with a file is how an upload
-    becomes a page on our own origin. The name comes from the path, and the path is one we
-    generated — `..` and separators cannot appear in it, and are refused anyway.
-    """
-    if "/" in stored_name or "\\" in stored_name or stored_name.startswith("."):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Файл не найден")
-    target = (MEDIA_ROOT / "files" / stored_name).resolve()
-    root = (MEDIA_ROOT / "files").resolve()
-    if root not in target.parents or not target.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Файл не найден")
-    return FileResponse(
-        target,
-        media_type="application/octet-stream",
-        filename=stored_name,
-        headers={"X-Content-Type-Options": "nosniff"},
+
+def _missing_upload() -> HTTPException:
+    return HTTPException(404, "Файл не найден", headers=PROTECTED_UPLOAD_HEADERS)
+
+
+def _upload_owner(name: str) -> uuid.UUID | None:
+    if not re.fullmatch(r"[0-9a-f-]{36}-[0-9a-f]{32}\.[a-z0-9]+", name):
+        return None
+    try:
+        return uuid.UUID(name[:36])
+    except ValueError:
+        return None
+
+
+def _upload_links(request: Request, path: str) -> tuple[str, ...]:
+    origins = {SITE_PUBLIC_URL, str(request.base_url).rstrip("/"), *CORS_ORIGINS}
+    return (path, *(origin + path for origin in origins))
+
+
+async def _may_read_chat_upload(
+    session: AsyncSession, viewer: User, links: tuple[str, ...], *, document: bool = False
+) -> bool:
+    field = Message.file_url if document else Message.media_url
+    hidden = (
+        select(MessageHide.id)
+        .where(MessageHide.message_id == Message.id, MessageHide.user_id == viewer.id)
+        .exists()
     )
+    rows = (
+        await session.execute(
+            select(Message.created_at, Message.pinned_at, Chat.autodelete_seconds)
+            .join(Chat, Chat.id == Message.chat_id)
+            .outerjoin(
+                ChatMember,
+                and_(ChatMember.chat_id == Message.chat_id, ChatMember.user_id == viewer.id),
+            )
+            .where(
+                field.in_(links),
+                ~hidden,
+                or_(
+                    and_(Chat.kind == "channel", Chat.is_public.is_(True)),
+                    and_(
+                        ChatMember.id.is_not(None),
+                        or_(
+                            ChatMember.cleared_at.is_(None),
+                            Message.created_at > ChatMember.cleared_at,
+                        ),
+                    ),
+                ),
+            )
+        )
+    ).all()
+    now = utcnow()
+    return any(
+        not lifetime or pinned or _as_utc(created) >= now - timedelta(seconds=lifetime)
+        for created, pinned, lifetime in rows
+    )
+
+
+async def _may_read_published_upload(
+    session: AsyncSession, viewer: User, owner: uuid.UUID, community_id: uuid.UUID | None
+) -> bool:
+    author = await session.get(User, owner)
+    if author is None:
+        return False
+    try:
+        if community_id is not None:
+            await _require_community_content_access(session, community_id, viewer.id)
+        await require_content_access(session, author, viewer)
+        await refuse_if_blocked_with(session, owner, viewer)
+    except HTTPException:
+        return False
+    return True
+
+
+def _post_has_upload(session: AsyncSession, links: tuple[str, ...]) -> Any:
+    # Old posts may store a single image, newer ones can reference the file from a gallery.
+    if session.get_bind().dialect.name == "postgresql":
+        array = case(
+            (func.json_typeof(Post.image_urls) == "array", Post.image_urls),
+            else_=sql_cast(literal("[]"), JSON),
+        )
+        gallery = func.json_array_elements_text(array).table_valued("value")
+    else:
+        gallery = func.json_each(Post.image_urls).table_valued("value")
+    return or_(
+        Post.image_url.in_(links), Post.video_url.in_(links),
+        select(literal(1)).select_from(gallery).where(gallery.c.value.in_(links)).correlate(Post).exists(),
+    )
+
+
+async def _may_read_post_upload(
+    session: AsyncSession, viewer: User, owner: uuid.UUID, links: tuple[str, ...], *, document: bool = False
+) -> bool:
+    field = Post.file_url.in_(links) if document else _post_has_upload(session, links)
+    posts = (await session.scalars(select(Post).where(
+        Post.author_id == owner, field,
+        or_(Post.publish_at.is_(None), Post.publish_at <= utcnow()),
+    ))).all()
+    for post in posts:
+        try:
+            await require_post_access(session, post, viewer)
+        except HTTPException:
+            continue
+        return True
+    return False
+
+
+def _upload_range(header: str | None, size: int) -> tuple[int, int] | None:
+    if not header or not header.startswith("bytes=") or "," in header:
+        return None
+    match = re.fullmatch(r"bytes=(\d{0,20})-(\d{0,20})", header)
+    if not match or not any(match.groups()) or not size:
+        raise ValueError("Invalid range")
+    first, last = match.groups()
+    start = int(first) if first else max(0, size - int(last))
+    end = min(size, int(last) + 1) if first and last else size
+    if not 0 <= start < end:
+        raise ValueError("Unsatisfiable range")
+    return start, end
+
+
+async def _serve_upload(
+    request: Request, folder: str, name: str, *, protected: bool, download: bool = False
+) -> Response:
+    if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name) is None:
+        raise _missing_upload()
+    root = (MEDIA_ROOT / folder).resolve()
+    target = (root / name).resolve()
+    if target.parent != root or not target.is_file():
+        raise _missing_upload()
+    headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"}
+    if protected:
+        headers.update(PROTECTED_UPLOAD_HEADERS)
+    media_type = "application/octet-stream" if download else guess_type(name)[0]
+    try:
+        encrypted = await run_in_threadpool(read_upload_header, target)
+    except (OSError, InvalidTag, ValueError):
+        raise _missing_upload() from None
+    if encrypted is None:
+        return FileResponse(target, headers=headers, media_type=media_type, filename=name if download else None)
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{name}"'
+    headers["Accept-Ranges"] = "bytes"
+    # An encrypted resource has no reusable HTTP validator. If-Range therefore requests a fresh body.
+    selected = None
+    if "if-range" not in request.headers:
+        try:
+            selected = _upload_range(request.headers.get("range"), encrypted.size)
+        except ValueError:
+            headers["Content-Range"] = f"bytes */{encrypted.size}"
+            return Response(status_code=416, headers=headers)
+    start, end = selected or (0, encrypted.size)
+    headers["Content-Length"] = str(end - start)
+    if selected:
+        headers["Content-Range"] = f"bytes {start}-{end - 1}/{encrypted.size}"
+    status_code = 206 if selected else 200
+    if request.method == "HEAD" or start == end:
+        return Response(status_code=status_code, media_type=media_type, headers=headers)
+    return StreamingResponse(encrypted.chunks(start, end), status_code, headers, media_type)
+
+
+@app.api_route("/media/{folder}/{file_name}", methods=["GET", "HEAD"], include_in_schema=False)
+async def read_uploaded_media(
+    request: Request, folder: str, file_name: str, session: SessionDep
+) -> Response:
+    if folder in PUBLIC_UPLOADS:
+        return await _serve_upload(request, folder, file_name, protected=False)
+    if folder not in {*CHAT_UPLOADS, "posts", "stories"}:
+        raise _missing_upload()
+    owner = _upload_owner(file_name)
+    if owner is None:
+        raise _missing_upload()
+    viewer = await _authenticated_user(request, session)
+    links = _upload_links(request, f"/media/{folder}/{file_name}")
+    allowed = False
+    if folder in CHAT_UPLOADS:
+        allowed = await _may_read_chat_upload(session, viewer, links)
+    elif viewer.id == owner:
+        allowed = True  # Preview an upload while composing a post or story.
+    elif folder == "posts":
+        allowed = await _may_read_post_upload(session, viewer, owner, links)
+    # A shared native upload may later be used by a story rather than a post.
+    # Access follows the published object; knowing the uploaded URL grants none.
+    if not allowed and folder in {"posts", "stories"}:
+        stories = (await session.scalars(select(ProfileStory).where(
+            ProfileStory.author_id == owner, ProfileStory.media_url.in_(links),
+            or_(ProfileStory.highlight.is_(True), ProfileStory.expires_at.is_(None), ProfileStory.expires_at > utcnow()),
+        ))).all()
+        for story in stories:
+            if await _may_read_published_upload(session, viewer, owner, story.community_id) and await _may_read_story_audience(session, story, viewer):
+                allowed = True
+                break
+    if not allowed:
+        raise _missing_upload()
+    return await _serve_upload(request, folder, file_name, protected=True)
+
+
+@app.api_route("/api/feed/files/{stored_name}", methods=["GET", "HEAD"], tags=["feed"])
+async def download_post_file(request: Request, stored_name: str, session: SessionDep) -> Response:
+    owner = _upload_owner(stored_name)
+    if owner is None:
+        raise _missing_upload()
+    viewer = await _authenticated_user(request, session)
+    links = _upload_links(request, f"/api/feed/files/{stored_name}")
+    allowed = (
+        viewer.id == owner
+        or await _may_read_chat_upload(session, viewer, links, document=True)
+        or await _may_read_post_upload(session, viewer, owner, links, document=True)
+    )
+    if not allowed:
+        raise _missing_upload()
+    return await _serve_upload(request, "files", stored_name, protected=True, download=True)
+
+
+@app.api_route("/api/chats/files/{stored_name}", methods=["GET", "HEAD"], tags=["chats"])
+async def download_chat_file(request: Request, stored_name: str, session: SessionDep) -> Response:
+    if _upload_owner(stored_name) is None:
+        raise _missing_upload()
+    viewer = await _authenticated_user(request, session)
+    links = _upload_links(request, f"/api/chats/files/{stored_name}")
+    if not await _may_read_chat_upload(session, viewer, links, document=True):
+        raise _missing_upload()
+    return await _serve_upload(request, "chat-files", stored_name, protected=True, download=True)
 
 
 @app.post("/api/feed/{post_id}/view", response_model=PostViewReceipt, tags=["feed"])
@@ -5397,14 +7069,23 @@ async def record_post_view(
     post = await session.get(Post, post_id)
     if post is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
-    await refuse_if_blocked_with(session, post.author_id, me)
+    await require_post_access(session, post, me)
+    # Serialise first reads on this post before checking its per-reader unique row.
+    views_total = await session.scalar(
+        update(Post)
+        .where(Post.id == post_id)
+        .values(views_total=func.coalesce(Post.views_total, 0) + 1)
+        .returning(Post.views_total)
+        .execution_options(synchronize_session=False)
+    )
+    if views_total is None:
+        raise HTTPException(404, "Публикация не найдена")
     seen = await session.scalar(
-        select(PostView).where(PostView.post_id == post_id, PostView.user_id == me.id)
+        select(PostView.id).where(PostView.post_id == post_id, PostView.user_id == me.id)
     )
     recorded = seen is None
     if recorded:
         session.add(PostView(post_id=post_id, user_id=me.id))
-    post.views_total = (post.views_total or 0) + 1
     await session.commit()
     unique_views = int(
         await session.scalar(
@@ -5414,7 +7095,7 @@ async def record_post_view(
     )
     return PostViewReceipt(
         recorded=recorded,
-        views_count=max(post.views_total or 0, unique_views),
+        views_count=max(views_total, unique_views),
         unique_views_count=unique_views,
     )
 
@@ -5424,7 +7105,8 @@ async def delete_post(post_id: uuid.UUID, session: SessionDep, me: CurrentUser) 
     post = await session.get(Post, post_id)
     if post is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
-    if post.author_id != me.id:
+    # The owner of a wall keeps it tidy: what others wrote on it is theirs to remove too.
+    if me.id not in (post.author_id, post.wall_owner_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Нельзя удалить чужую публикацию"
         )
@@ -5465,11 +7147,16 @@ async def edit_post(
     """
     post = await _own_post(session, post_id, me)
     await _check_post_size(session, me, payload.content, post.image_urls)
+    link = post.link_url if payload.preserve_link else payload.link_url
+    retained = [post.image_url, *(post.image_urls or []), post.video_url, post.file_url, link]
+    if not payload.content and (post.poll_options or not any(x and x.strip() for x in retained)):
+        raise HTTPException(422, "Добавьте текст или вложение. Для опроса нужен вопрос")
     post.content = payload.content
     if payload.sensitive is not None:
         post.sensitive = payload.sensitive
-    post.link_url = payload.link_url
-    post.link_title = payload.link_title or None
+    if not payload.preserve_link:
+        post.link_url = payload.link_url
+        post.link_title = payload.link_title or None
     post.music = await resolve_post_music(payload.content)
     if not _is_scheduled(post):
         post.edited_at = utcnow()
@@ -5495,12 +7182,16 @@ async def reschedule_post(
     disappearing publication is a different feature with different consequences.
     """
     post = await _own_post(session, post_id, me)
-    if post.publish_at is not None and not _is_scheduled(post):
+    if not _is_scheduled(post):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Эта публикация уже вышла — время изменить нельзя",
         )
-    post.publish_at = await _resolve_publish_at(session, me, payload.publish_at)
+    new_time = await _resolve_publish_at(session, me, payload.publish_at)
+    if post.publish_at and new_time is None and post.poll_duration_days:
+        # Publishing a queued poll now starts its clock now, even if it was written days ago.
+        post.created_at = utcnow()
+    post.publish_at = new_time
     await session.commit()
     await session.refresh(post)
     return await render_post(session, post, me, me)
@@ -5534,8 +7225,10 @@ async def unpin_post(post_id: uuid.UUID, session: SessionDep, me: CurrentUser) -
 @app.post("/api/feed/{post_id}/mute", response_model=DetailResponse, tags=["feed"])
 async def mute_post(post_id: uuid.UUID, session: SessionDep, me: CurrentUser) -> DetailResponse:
     """Stop being notified about this post — likes, comments and replies alike."""
-    if await session.get(Post, post_id) is None:
+    post = await session.get(Post, post_id)
+    if post is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
+    await require_post_access(session, post, me)
     existing = await session.scalar(
         select(PostMute).where(PostMute.post_id == post_id, PostMute.user_id == me.id)
     )
@@ -5659,6 +7352,7 @@ async def report_post(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Нельзя пожаловаться на свою публикацию",
         )
+    await require_post_access(session, post, me)
     return await file_report(session, me, "post", str(post_id), payload)
 
 
@@ -5703,7 +7397,7 @@ async def toggle_post_like(post_id: uuid.UUID, session: SessionDep, me: CurrentU
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
     post, author = row
-    await refuse_if_blocked_with(session, author.id, me)
+    await require_post_access(session, post, me, author=author)
     like = await session.scalar(
         select(PostLike).where(PostLike.post_id == post.id, PostLike.user_id == me.id)
     )
@@ -5769,11 +7463,7 @@ async def read_post(post_id: uuid.UUID, session: SessionDep, me: CurrentUser) ->
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
     post, author = row
-    # A queued post has no readers yet, and a link to one is a link to nothing — the same answer
-    # as for a post that does not exist, because to everybody but its author it does not.
-    if _is_scheduled(post) and post.author_id != me.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
-    await require_content_access(session, author, me)
+    await require_post_access(session, post, me, author=author)
     return await render_post(session, post, author, me)
 
 
@@ -5859,9 +7549,7 @@ async def read_comments(
     post = await session.get(Post, post_id)
     if post is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
-    author = await session.get(User, post.author_id)
-    if author is not None:
-        await require_content_access(session, author, me)
+    await require_post_access(session, post, me)
     query = (
         select(PostComment, User)
         .join(User, PostComment.author_id == User.id)
@@ -6028,8 +7716,16 @@ async def create_comment(
     post = await session.get(Post, post_id)
     if post is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
-    # Someone who blocked me does not get answered by me, and I am not answered by them.
-    await refuse_if_blocked_with(session, post.author_id, me)
+    await require_post_access(session, post, me)
+    if post.author_id != me.id:
+        author_settings = await session.get(UserSettings, post.author_id)
+        rule = (author_settings.comment_access if author_settings else None) or "everyone"
+        if rule == "nobody" or (
+            rule == "followers" and not await _follows(session, me.id, post.author_id)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Автор ограничил комментарии"
+            )
     if payload.parent_id is not None:
         parent = await session.get(PostComment, payload.parent_id)
         if parent is None or parent.post_id != post.id:
@@ -6091,8 +7787,7 @@ async def _toggle_post_relation(
     post = await session.get(Post, post_id)
     if post is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Публикация не найдена")
-    # Saving or republishing someone's words across a block is not a thing either side wants.
-    await refuse_if_blocked_with(session, post.author_id, me)
+    await require_post_access(session, post, me)
     user_id = me.id
     relation = await session.scalar(
         select(model).where(model.post_id == post_id, model.user_id == user_id)
@@ -6191,7 +7886,8 @@ async def render_chat_summary(session: AsyncSession, chat: Chat, me: User) -> Ch
             .where(ChatMember.chat_id == chat.id)
         )
     ).all()
-    peer = next((member for member in members if member.id != me.id), None)
+    is_channel = chat.kind == "channel"
+    peer = None if is_channel else next((member for member in members if member.id != me.id), None)
     peer_premium = await premium_user_ids(session, [peer.id] if peer else [])
     # Both directions in one query: a chat can be closed by either side, and the two states
     # read differently — one offers "разблокировать", the other explains why writing fails.
@@ -6233,6 +7929,7 @@ async def render_chat_summary(session: AsyncSession, chat: Chat, me: User) -> Ch
             last_row.Message,
             last_row.User,
             me.id,
+            chat=chat,
             # Costs nothing unless the row really is a shared story: the helper returns at once
             # when there is no id to look up.
             story=await _shared_story(session, last_row.Message.story_id),
@@ -6242,7 +7939,9 @@ async def render_chat_summary(session: AsyncSession, chat: Chat, me: User) -> Ch
     )
     # `is_group` wins over `kind`: rows that predate the column were all backfilled to
     # "direct", and a group must not be mislabelled because of that default.
-    kind = "group" if chat.is_group else (chat.kind or "direct")
+    kind = "channel" if is_channel else "group" if chat.is_group else (chat.kind or "direct")
+    can_publish = bool(is_channel and mine and (chat.owner_id == me.id or mine.is_channel_admin))
+    discussion = is_channel and await session.scalar(select(Chat.id).where(Chat.discussion_channel_id == chat.id))
     # Only the saved-messages chat is «Избранное». A direct chat with nobody on the other side
     # is one whose peer deleted their account, and calling that "Избранное" hid real history
     # behind a name that means something else entirely.
@@ -6275,15 +7974,27 @@ async def render_chat_summary(session: AsyncSession, chat: Chat, me: User) -> Ch
         autodelete_seconds=chat.autodelete_seconds or 0,
         peer_blocked=peer_blocked,
         blocked_by_peer=blocked_by_peer,
-        is_public=bool(chat.is_public),
+        is_public=bool(chat.is_public and not chat.is_secret),
         # The code is the link, so only somebody already inside is handed it.
-        invite_code=chat.invite_code if (mine is not None and chat.is_group) else None,
+        invite_code=(
+            chat.invite_code
+            if mine is not None and chat.is_group and not chat.is_secret and (not is_channel or can_publish)
+            else None
+        ),
         # A private group is the owner's to invite into; a public one anybody in it can bring
         # people to, which is what its link means anyway.
         can_invite=bool(
-            chat.is_group and mine is not None and (chat.is_public or chat.owner_id == me.id)
+            chat.is_group
+            and mine is not None
+            and chat.discussion_channel_id is None
+            and (chat.owner_id == me.id or (not is_channel and chat.is_public and not chat.is_secret))
         ),
         is_owner=chat.owner_id == me.id,
+        can_publish=can_publish,
+        channel_handle=chat.channel_handle if chat.is_public or can_publish else None,
+        channel_description=chat.channel_description,
+        channel_reactions=chat.channel_reactions,
+        has_discussion=bool(discussion),
     )
 
 
@@ -6469,7 +8180,9 @@ async def update_chat_state(
 AUTODELETE_LABELS = {0: "выключено", 86400: "1 день", 604800: "1 неделя", 2592000: "1 месяц"}
 
 
-async def purge_expired_messages(session: AsyncSession, chat: Chat) -> None:
+async def purge_expired_messages(
+    session: AsyncSession, chat: Chat, *, commit: bool = True
+) -> None:
     """
     Drop whatever has outlived the chat's auto-delete window.
 
@@ -6488,7 +8201,8 @@ async def purge_expired_messages(session: AsyncSession, chat: Chat) -> None:
             Message.is_service.is_(False),
         )
     )
-    await session.commit()
+    if commit:
+        await session.commit()
 
 
 @app.patch("/api/chats/{chat_id}/autodelete", response_model=ChatSummary, tags=["chats"])
@@ -6496,10 +8210,11 @@ async def update_chat_autodelete(
     chat_id: uuid.UUID, payload: ChatAutodeleteUpdate, session: SessionDep, me: CurrentUser
 ) -> ChatSummary:
     """Auto-delete belongs to the conversation, so the change is announced to everyone in it."""
-    await require_chat_member(session, chat_id, me.id)
+    member = await require_chat_member(session, chat_id, me.id)
     chat = await session.get(Chat, chat_id)
     if chat is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Чат не найден")
+    _require_channel_publisher(chat, member)
     if chat.autodelete_seconds != payload.seconds:
         chat.autodelete_seconds = payload.seconds
         label = AUTODELETE_LABELS[payload.seconds]
@@ -6553,9 +8268,11 @@ async def mark_chat_read(
     somebody reads, instead of on their next poll.
     """
     member = await require_chat_member(session, chat_id, me.id)
-    now = utcnow()
-    member.last_read_at = now
-    member.marked_unread = False
+    if not await _mark_read(session, member, me):
+        # Read unseen: the reader's own badge clears, nobody else is told.
+        await session.commit()
+        return DetailResponse(detail="chat_read")
+    now = member.last_read_at or utcnow()
     await enqueue_wire_chat_event(
         session,
         chat_id,
@@ -6582,10 +8299,8 @@ async def read_all_chats(session: SessionDep, me: CurrentUser) -> DetailResponse
     members = (
         await session.scalars(select(ChatMember).where(ChatMember.user_id == me.id))
     ).all()
-    now = utcnow()
     for member in members:
-        member.last_read_at = now
-        member.marked_unread = False
+        await _mark_read(session, member, me)
     await session.commit()
     return DetailResponse(detail="chats_read")
 
@@ -6645,12 +8360,7 @@ async def _revive_chat(session: AsyncSession, chat_id: uuid.UUID, user_id: uuid.
 
 @app.post("/api/chats/secret/{username}", response_model=ChatSummary, tags=["chats"])
 async def create_secret_chat(username: str, session: SessionDep, me: CurrentUser) -> ChatSummary:
-    """
-    A secret chat is its own conversation, never folded into the existing direct one.
-
-    Only the marking is real here: messages are stored like any other, so the client says
-    so plainly rather than promising encryption the server does not perform.
-    """
+    """Open the peer's separate conversation for end-to-end encrypted messages."""
     target = await resolve_user(session, username)
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
@@ -6750,6 +8460,18 @@ async def start_e2ee_session(username: str, session: SessionDep, me: CurrentUser
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
     if await _blocked_between(session, me.id, target.id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=BLOCKED_CHAT_DETAIL)
+    peer_member = aliased(ChatMember)
+    existing_chat = await session.scalar(
+        select(Chat.id)
+        .join(ChatMember, ChatMember.chat_id == Chat.id)
+        .join(peer_member, peer_member.chat_id == Chat.id)
+        .where(Chat.kind == "secret", ChatMember.user_id == me.id, peer_member.user_id == target.id)
+        .limit(1)
+    )
+    if target.id == me.id or existing_chat is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Сначала откройте секретный чат"
+        )
     bundles = await fetch_and_consume_bundles(session, target.id, me.id)
     if not bundles:
         raise HTTPException(
@@ -6788,7 +8510,7 @@ async def open_saved_chat(session: SessionDep, me: CurrentUser) -> ChatSummary:
 async def create_group_chat(
     payload: GroupCreate, session: SessionDep, me: CurrentUser
 ) -> ChatSummary:
-    members = await _resolve_members(session, payload.members, exclude={me.id})
+    members = await _resolve_members(session, payload.members, exclude={me.id}, inviter=me)
     if not members:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Добавьте хотя бы одного участника"
@@ -6845,11 +8567,209 @@ def _new_invite_code() -> str:
     return secrets.token_urlsafe(16)[:22]
 
 
+def _require_channel_publisher(chat: Chat | None, member: ChatMember) -> None:
+    if (
+        chat is not None
+        and chat.kind == "channel"
+        and not (chat.owner_id == member.user_id or member.is_channel_admin)
+    ):
+        raise HTTPException(403, "Публиковать в канале могут только администраторы")
+
+
+async def _managed_chat_channel(
+    session: AsyncSession, chat_id: uuid.UUID, me: User, *, owner_only: bool = False
+) -> Chat:
+    chat = await session.get(Chat, chat_id, with_for_update=True)
+    if chat is None or chat.kind != "channel":
+        raise HTTPException(404, "Канал не найден")
+    member = await require_chat_member(session, chat_id, me.id)
+    if owner_only and chat.owner_id != me.id:
+        raise HTTPException(403, "Действие доступно только владельцу канала")
+    _require_channel_publisher(chat, member)
+    return chat
+
+
+async def _save_chat_channel(session: AsyncSession, chat: Chat, me: User) -> ChatSummary:
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(409, "Этот адрес уже занят") from exc
+    await session.refresh(chat)
+    return await render_chat_summary(session, chat, me)
+
+
+@app.get("/api/chats/channels/handles/{handle}", response_model=SlugAvailability, tags=["chats"])
+async def chat_channel_handle_available(
+    handle: str, session: SessionDep, me: CurrentUser
+) -> SlugAvailability:
+    if not re.fullmatch(r"[a-z][a-z0-9_]{4,31}", handle):
+        return SlugAvailability(slug=handle, available=False, reason="Некорректный адрес")
+    taken = await session.scalar(select(Chat.id).where(Chat.channel_handle == handle))
+    return SlugAvailability(
+        slug=handle, available=taken is None, reason="Этот адрес уже занят" if taken else None
+    )
+
+
+@app.post("/api/chats/channels", response_model=ChatSummary, status_code=201, tags=["chats"])
+async def create_chat_channel(
+    payload: ChatChannelCreate, session: SessionDep, me: CurrentUser
+) -> ChatSummary:
+    if payload.is_public and not payload.handle:
+        raise HTTPException(422, "Укажите адрес публичного канала")
+    chat = Chat(
+        id=uuid.uuid4(),
+        kind="channel",
+        is_group=True,
+        owner_id=me.id,
+        title=payload.title,
+        is_public=payload.is_public,
+        channel_handle=payload.handle if payload.is_public else None,
+        channel_description=payload.description.strip(),
+        invite_code=None if payload.is_public else _new_invite_code(),
+    )
+    session.add(chat)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(409, "Этот адрес уже занят") from exc
+    session.add(ChatMember(chat_id=chat.id, user_id=me.id))
+    session.add(
+        Message(
+            chat_id=chat.id,
+            sender_id=me.id,
+            content=f"Канал «{payload.title}» создан",
+            is_service=True,
+        )
+    )
+    return await _save_chat_channel(session, chat, me)
+
+
+@app.patch("/api/chats/{chat_id}/channel", response_model=ChatSummary, tags=["chats"])
+async def update_chat_channel(
+    chat_id: uuid.UUID, payload: ChatChannelUpdate, session: SessionDep, me: CurrentUser
+) -> ChatSummary:
+    chat = await _managed_chat_channel(
+        session,
+        chat_id,
+        me,
+        owner_only=payload.is_public is not None or payload.handle is not None,
+    )
+    public = chat.is_public if payload.is_public is None else payload.is_public
+    handle = payload.handle or chat.channel_handle
+    if public and not handle:
+        raise HTTPException(422, "Укажите адрес публичного канала")
+    if public != chat.is_public:
+        chat.invite_code = None if public else _new_invite_code()
+    chat.is_public = public
+    chat.channel_handle = handle
+    if payload.title is not None:
+        chat.title = payload.title
+    if payload.description is not None:
+        chat.channel_description = payload.description.strip()
+    if payload.reactions is not None:
+        chat.channel_reactions = payload.reactions
+    return await _save_chat_channel(session, chat, me)
+
+
+@app.post("/api/chats/{chat_id}/channel/avatar", response_model=ChatSummary, tags=["chats"])
+async def upload_chat_channel_avatar(
+    chat_id: uuid.UUID, session: SessionDep, me: CurrentUser, file: Annotated[UploadFile, File()]
+) -> ChatSummary:
+    chat = await _managed_chat_channel(session, chat_id, me)
+    chat.avatar_url = await _store_image(file, "avatars", chat.id)
+    return await _save_chat_channel(session, chat, me)
+
+
+@app.post("/api/chats/{chat_id}/channel/invite", response_model=ChatSummary, tags=["chats"])
+async def rotate_channel_invite(
+    chat_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> ChatSummary:
+    chat = await _managed_chat_channel(session, chat_id, me, owner_only=True)
+    if chat.is_public:
+        raise HTTPException(409, "Приглашение можно обновить только у частного канала")
+    chat.invite_code = _new_invite_code()
+    return await _save_chat_channel(session, chat, me)
+
+
+@app.patch(
+    "/api/chats/{chat_id}/channel/admins/{username}", response_model=DetailResponse, tags=["chats"]
+)
+async def set_channel_admin(
+    chat_id: uuid.UUID,
+    username: str,
+    payload: ChatChannelRoleUpdate,
+    session: SessionDep,
+    me: CurrentUser,
+) -> DetailResponse:
+    await _managed_chat_channel(session, chat_id, me, owner_only=True)
+    user = await resolve_user(session, username)
+    if user is None:
+        raise HTTPException(404, "Пользователь не найден")
+    if user.id == me.id:
+        raise HTTPException(409, "Роль владельца изменить нельзя")
+    member = await require_chat_member(session, chat_id, user.id)
+    member.is_channel_admin = payload.is_admin
+    await session.commit()
+    await announce_chat_activity(session, chat_id, actor_id=me.id)
+    return DetailResponse(detail="channel_role_updated")
+
+
+@app.delete("/api/chats/{chat_id}/channel", response_model=DetailResponse, tags=["chats"])
+async def delete_chat_channel(
+    chat_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> DetailResponse:
+    chat = await _managed_chat_channel(session, chat_id, me, owner_only=True)
+    subscribers = (
+        await session.scalars(select(ChatMember.user_id).where(ChatMember.chat_id == chat_id))
+    ).all()
+    discussion = await session.scalar(select(Chat).where(Chat.discussion_channel_id == chat_id))
+    if discussion is not None:
+        discussion.discussion_channel_id = None
+    await session.delete(chat)
+    await session.commit()
+    for user_id in subscribers:
+        await chat_connections.revoke_member(chat_id, user_id)
+    return DetailResponse(detail="channel_deleted")
+
+
+@app.post("/api/chats/{chat_id}/channel/discussion", response_model=ChatSummary, tags=["chats"])
+async def open_channel_discussion(
+    chat_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> ChatSummary:
+    channel = await session.get(Chat, chat_id, with_for_update=True)
+    if channel is None or channel.kind != "channel":
+        raise HTTPException(404, "Канал не найден")
+    await require_chat_member(session, chat_id, me.id)
+    group = await session.scalar(select(Chat).where(Chat.discussion_channel_id == chat_id))
+    if group is None:
+        if channel.owner_id != me.id:
+            raise HTTPException(403, "Обсуждение может подключить только владелец")
+        group = Chat(
+            title=f"Обсуждение: {channel.title or ''}"[:100],
+            kind="group",
+            is_group=True,
+            owner_id=me.id,
+            discussion_channel_id=chat_id,
+        )
+        session.add(group)
+        await session.flush()
+    member = await session.scalar(
+        select(ChatMember.id).where(ChatMember.chat_id == group.id, ChatMember.user_id == me.id)
+    )
+    if member is None:
+        session.add(ChatMember(chat_id=group.id, user_id=me.id))
+    await session.commit()
+    await session.refresh(group)
+    return await render_chat_summary(session, group, me)
+
+
 async def _group_for_owner(session: AsyncSession, chat_id: uuid.UUID, me: User) -> Chat:
     """A group the caller owns, or the right refusal."""
     await require_chat_member(session, chat_id, me.id)
     chat = await session.get(Chat, chat_id)
-    if chat is None or not chat.is_group:
+    if chat is None or not chat.is_group or chat.kind == "channel" or chat.discussion_channel_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Группа не найдена")
     if chat.owner_id != me.id:
         raise HTTPException(
@@ -6870,6 +8790,10 @@ async def update_group_access(
     again is a door somebody was handed a key to months ago.
     """
     chat = await _group_for_owner(session, chat_id, me)
+    if chat.is_secret and payload.is_public:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Секретная группа должна быть закрытой"
+        )
     if chat.is_public == payload.is_public:
         return await render_chat_summary(session, chat, me)
     chat.is_public = payload.is_public
@@ -6897,7 +8821,7 @@ async def rotate_group_invite(
 ) -> ChatSummary:
     """Mint a new link and kill the old one — the answer to a link that leaked."""
     chat = await _group_for_owner(session, chat_id, me)
-    if not chat.is_public:
+    if chat.is_secret or not chat.is_public:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Ссылка есть только у публичной группы",
@@ -6908,15 +8832,18 @@ async def rotate_group_invite(
     return await render_chat_summary(session, chat, me)
 
 
-async def _chat_by_invite(session: AsyncSession, code: str) -> Chat:
+async def _chat_by_invite(session: AsyncSession, code: str, *, lock: bool = False) -> Chat:
     """The group behind a link, or a refusal that does not leak whether it ever existed."""
-    chat = await session.scalar(
-        select(Chat).where(Chat.invite_code == code.strip(), Chat.is_public.is_(True))
+    query = select(Chat).where(
+        Chat.invite_code == code.strip(),
+        Chat.is_secret.is_(False),
+        or_(Chat.is_public.is_(True), Chat.kind == "channel"),
     )
+    chat = await session.scalar(query.with_for_update() if lock else query)
     if chat is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Ссылка недействительна — группа закрыта или ссылка обновлена",
+            detail="Ссылка недействительна или обновлена",
         )
     return chat
 
@@ -6926,7 +8853,10 @@ async def preview_group_invite(
     code: str, session: SessionDep, me: CurrentUser
 ) -> GroupInvitePreview:
     """What the link shows before anybody walks in."""
-    chat = await _chat_by_invite(session, code)
+    return await _chat_invite_preview(session, await _chat_by_invite(session, code), me)
+
+
+async def _chat_invite_preview(session: AsyncSession, chat: Chat, me: User) -> GroupInvitePreview:
     members = int(
         await session.scalar(
             select(func.count()).select_from(ChatMember).where(ChatMember.chat_id == chat.id)
@@ -6942,8 +8872,10 @@ async def preview_group_invite(
         title=chat.title or "Группа",
         avatar_url=chat.avatar_url,
         members_count=members,
-        owner=compact_user(owner) if owner else None,
+        owner=compact_user(owner) if owner and chat.kind != "channel" else None,
         is_member=mine is not None,
+        is_channel=chat.kind == "channel",
+        description=chat.channel_description,
     )
 
 
@@ -6952,29 +8884,106 @@ async def join_group_by_invite(
     code: str, session: SessionDep, me: CurrentUser
 ) -> ChatSummary:
     """Walk into a public group through its link."""
-    chat = await _chat_by_invite(session, code)
+    return await _join_chat_from_link(session, await _chat_by_invite(session, code, lock=True), me)
+
+
+async def _join_chat_from_link(session: AsyncSession, chat: Chat, me: User) -> ChatSummary:
     existing = await session.scalar(
         select(ChatMember).where(ChatMember.chat_id == chat.id, ChatMember.user_id == me.id)
     )
     if existing is None:
         session.add(ChatMember(chat_id=chat.id, user_id=me.id))
-        session.add(
-            Message(
-                chat_id=chat.id,
-                sender_id=me.id,
-                content=f"{me.display_name} присоединился(ась) по ссылке",
-                is_service=True,
+        if chat.kind != "channel":
+            session.add(
+                Message(
+                    chat_id=chat.id,
+                    sender_id=me.id,
+                    content=f"{me.display_name} присоединился(ась) по ссылке",
+                    is_service=True,
+                )
             )
-        )
         await session.commit()
         await session.refresh(chat)
     return await render_chat_summary(session, chat, me)
 
 
+async def _public_chat_channel(session: AsyncSession, handle: str, *, lock: bool = False) -> Chat:
+    query = select(Chat).where(
+        Chat.kind == "channel", Chat.is_public.is_(True), Chat.channel_handle == handle.lower()
+    )
+    chat = await session.scalar(query.with_for_update() if lock else query)
+    if chat is None:
+        raise HTTPException(404, "Канал не найден")
+    return chat
+
+
+@app.get("/api/chats/channels/public/{handle}", response_model=GroupInvitePreview, tags=["chats"])
+async def public_chat_channel_preview(
+    handle: str, session: SessionDep, me: CurrentUser
+) -> GroupInvitePreview:
+    return await _chat_invite_preview(session, await _public_chat_channel(session, handle), me)
+
+
+@app.post("/api/chats/channels/public/{handle}", response_model=ChatSummary, tags=["chats"])
+async def subscribe_to_public_chat_channel(
+    handle: str, session: SessionDep, me: CurrentUser
+) -> ChatSummary:
+    return await _join_chat_from_link(
+        session, await _public_chat_channel(session, handle, lock=True), me
+    )
+
+
+@app.get(
+    "/api/chats/channels/public/{handle}/posts",
+    response_model=list[ChatChannelPostPreview],
+    tags=["chats"],
+)
+async def public_chat_channel_posts(
+    handle: str, session: SessionDep, me: CurrentUser
+) -> list[ChatChannelPostPreview]:
+    channel = await _public_chat_channel(session, handle)
+    await purge_expired_messages(session, channel)
+    hidden = (
+        select(MessageHide.id)
+        .where(MessageHide.message_id == Message.id, MessageHide.user_id == me.id)
+        .exists()
+    )
+    posts = await session.execute(
+        select(Message, User)
+        .join(User, User.id == Message.sender_id)
+        .join(Chat, Chat.id == Message.chat_id)
+        .where(
+            Message.chat_id == channel.id,
+            Chat.is_public.is_(True),
+            Chat.channel_handle == handle.lower(),
+            Message.is_service.is_(False),
+            ~hidden,
+        )
+        .order_by(Message.created_at.desc())
+        .limit(30)
+    )
+    return [
+        ChatChannelPostPreview.model_validate(post).model_copy(update={
+            "sender_kind": "channel" if _as_channel(channel, post) else "user",
+            "sender": _channel_identity(channel) if _as_channel(channel, post) else compact_user(sender),
+        })
+        for post, sender in posts
+    ]
+
+
 async def _resolve_members(
-    session: AsyncSession, usernames: list[str], *, exclude: set[uuid.UUID]
+    session: AsyncSession,
+    usernames: list[str],
+    *,
+    exclude: set[uuid.UUID],
+    inviter: User | None = None,
 ) -> list[User]:
-    """Turn a list of handles into users, refusing the whole call on the first bad one."""
+    """
+    Turn a list of handles into users, refusing the whole call on the first bad one.
+
+    With an `inviter`, each person's own rule about being put into group chats is honoured:
+    everyone, only people they follow, or nobody.
+    """
     resolved: list[User] = []
     seen: set[uuid.UUID] = set(exclude)
     for username in usernames:
@@ -6985,9 +8994,30 @@ async def _resolve_members(
             )
         if user.id in seen:
             continue
+        if inviter is not None and not await _may_add_to_group(session, user, inviter):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"@{user.username} не принимает приглашения в беседы",
+            )
         seen.add(user.id)
         resolved.append(user)
     return resolved
+
+
+async def _may_add_to_group(session: AsyncSession, user: User, inviter: User) -> bool:
+    settings = await session.get(UserSettings, user.id)
+    rule = settings.who_can_add_to_groups if settings else "everyone"
+    if rule == "nobody":
+        return False
+    if rule == "following":
+        return bool(
+            await session.scalar(
+                select(Follow.id).where(
+                    Follow.follower_id == user.id, Follow.following_id == inviter.id
+                )
+            )
+        )
+    return True
 
 
 @app.patch("/api/chats/{chat_id}", response_model=ChatSummary, tags=["chats"])
@@ -6999,7 +9029,7 @@ async def update_group_chat(
     chat = await session.get(Chat, chat_id)
     if chat is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Чат не найден")
-    if not chat.is_group:
+    if not chat.is_group or chat.kind == "channel":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Переименовать можно только группу"
         )
@@ -7027,13 +9057,15 @@ async def add_group_members(
     chat_id: uuid.UUID, payload: GroupMembersAdd, session: SessionDep, me: CurrentUser
 ) -> ChatSummary:
     await require_chat_member(session, chat_id, me.id)
-    chat = await session.get(Chat, chat_id)
+    chat = await session.get(Chat, chat_id, with_for_update=True)
     if chat is None or not chat.is_group:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Участников можно добавить только в группу"
         )
+    if chat.discussion_channel_id is not None:
+        raise HTTPException(409, "В обсуждение входят через связанный канал")
     # A private group is entered by the owner's invitation only — that is what makes it private.
-    if not chat.is_public and chat.owner_id != me.id:
+    if (chat.kind == "channel" or chat.is_secret or not chat.is_public) and chat.owner_id != me.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="В закрытую группу приглашает только её владелец",
@@ -7045,13 +9077,13 @@ async def add_group_members(
             )
         ).all()
     )
-    added = await _resolve_members(session, payload.members, exclude=existing)
+    added = await _resolve_members(session, payload.members, exclude=existing, inviter=me)
     if not added:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Эти пользователи уже в группе"
         )
     session.add_all([ChatMember(chat_id=chat.id, user_id=user.id) for user in added])
-    for user in added:
+    for user in added if chat.kind != "channel" else []:
         session.add(
             Message(
                 chat_id=chat.id,
@@ -7062,6 +9094,7 @@ async def add_group_members(
         )
     await session.commit()
     await session.refresh(chat)
+    await announce_chat_activity(session, chat_id, actor_id=me.id)
     return await render_chat_summary(session, chat, me)
 
 
@@ -7070,7 +9103,7 @@ async def remove_group_member(
     chat_id: uuid.UUID, username: str, session: SessionDep, me: CurrentUser
 ) -> DetailResponse:
     await require_chat_member(session, chat_id, me.id)
-    chat = await session.get(Chat, chat_id)
+    chat = await session.get(Chat, chat_id, with_for_update=True)
     if chat is None or not chat.is_group:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Это не групповой чат"
@@ -7078,6 +9111,8 @@ async def remove_group_member(
     target = await resolve_user(session, username)
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+    if chat.kind == "channel" and target.id == chat.owner_id:
+        raise HTTPException(409, "Владелец не может отписаться от своего канала")
     # Anyone can leave; removing someone else is the owner's call.
     if target.id != me.id and chat.owner_id != me.id:
         raise HTTPException(
@@ -7089,20 +9124,105 @@ async def remove_group_member(
     if member is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Участник не найден")
     await session.delete(member)
-    session.add(
-        Message(
-            chat_id=chat.id,
-            sender_id=me.id,
-            content=(
-                f"{target.display_name} вышел(ла) из группы"
-                if target.id == me.id
-                else f"{target.display_name} удалён(а) из группы"
-            ),
-            is_service=True,
+    discussion_id = None
+    if chat.kind == "channel":
+        discussion_id = await session.scalar(select(Chat.id).where(Chat.discussion_channel_id == chat_id))
+        if discussion_id is not None:
+            await session.execute(delete(ChatMember).where(
+                ChatMember.chat_id == discussion_id, ChatMember.user_id == target.id,
+            ))
+    if chat.kind != "channel":
+        session.add(
+            Message(
+                chat_id=chat.id,
+                sender_id=me.id,
+                content=(
+                    f"{target.display_name} вышел(ла) из группы"
+                    if target.id == me.id
+                    else f"{target.display_name} удалён(а) из группы"
+                ),
+                is_service=True,
+            )
         )
-    )
     await session.commit()
+    await chat_connections.revoke_member(chat_id, target.id)
+    if discussion_id is not None:
+        await chat_connections.revoke_member(discussion_id, target.id)
+    await announce_chat_activity(session, chat_id, actor_id=me.id)
     return DetailResponse(detail="member_removed")
+
+
+def _chat_membership_revision(member_ids: Iterable[uuid.UUID]) -> str:
+    # Membership row ids change even when the same account is removed and later re-added.
+    return hashlib.sha256(b"".join(sorted(member_id.bytes for member_id in member_ids))).hexdigest()
+
+
+async def _chat_member_list(session: AsyncSession, chat: Chat) -> ChatMembershipSnapshot:
+    rows = (
+        await session.execute(
+            select(User, ChatMember)
+            .join(ChatMember, ChatMember.user_id == User.id)
+            .where(ChatMember.chat_id == chat.id)
+            .order_by(ChatMember.joined_at)
+        )
+    ).all()
+    premium = await premium_user_ids(session, [user.id for user, _ in rows])
+    return ChatMembershipSnapshot(
+        members=[
+            ChatMemberOut(
+                user=compact_user(user, is_premium=user.id in premium),
+                joined_at=entry.joined_at,
+                is_owner=chat.owner_id == user.id,
+                is_channel_admin=entry.is_channel_admin,
+            )
+            for user, entry in rows
+        ],
+        revision=_chat_membership_revision(entry.id for _, entry in rows),
+    )
+
+
+@app.get("/api/chats/{chat_id}/members", response_model=ChatMembershipSnapshot, tags=["chats"])
+async def read_chat_members(
+    chat_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> ChatMembershipSnapshot:
+    member = await require_chat_member(session, chat_id, me.id)
+    chat = await session.get(Chat, chat_id)
+    if chat is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Чат не найден")
+    _require_channel_publisher(chat, member)
+    return await _chat_member_list(session, chat)
+
+
+def _visible_chat_history(chat: Chat, member: ChatMember) -> Select[tuple[Message, User]]:
+    """One visibility rule for paged messages and all of the conversation shelves."""
+    hidden = (
+        select(MessageHide.id)
+        .where(MessageHide.user_id == member.user_id, MessageHide.message_id == Message.id)
+        .exists()
+    )
+    window = (
+        select(Message, User)
+        .join(User, Message.sender_id == User.id)
+        .where(Message.chat_id == chat.id, ~hidden)
+    )
+    if member.cleared_at is not None:
+        window = window.where(Message.created_at > member.cleared_at)
+    if chat.autodelete_seconds:
+        cutoff = utcnow() - timedelta(seconds=chat.autodelete_seconds)
+        window = window.where(
+            or_(Message.created_at >= cutoff, Message.pinned_at.is_not(None), Message.is_service)
+        )
+    return window.order_by(Message.created_at.desc(), Message.id.desc())
+
+
+@app.get("/api/chats/{chat_id}/summary", response_model=ChatSummary, tags=["chats"])
+async def read_chat_summary(chat_id: uuid.UUID, session: SessionDep, me: CurrentUser) -> ChatSummary:
+    """Refresh one membership and its publishing rights without loading the chat directory."""
+    await require_chat_member(session, chat_id, me.id)
+    chat = await session.get(Chat, chat_id)
+    if chat is None:
+        raise HTTPException(404, "Чат не найден")
+    return await render_chat_summary(session, chat, me)
 
 
 @app.get("/api/chats/{chat_id}/info", response_model=ChatInfo, tags=["chats"])
@@ -7112,37 +9232,20 @@ async def read_chat_info(chat_id: uuid.UUID, session: SessionDep, me: CurrentUse
     chat = await session.get(Chat, chat_id)
     if chat is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Чат не найден")
-    rows = (
-        await session.execute(
-            select(User, ChatMember)
-            .join(ChatMember, ChatMember.user_id == User.id)
-            .where(ChatMember.chat_id == chat_id)
-            .order_by(ChatMember.joined_at)
-        )
-    ).all()
-    premium = await premium_user_ids(session, [user.id for user, _ in rows])
-    members = [
-        ChatMemberOut(
-            user=compact_user(user, is_premium=user.id in premium),
-            joined_at=entry.joined_at,
-            is_owner=chat.owner_id == user.id,
-        )
-        for user, entry in rows
-    ]
-    history = select(Message, User).join(User, Message.sender_id == User.id).where(
-        Message.chat_id == chat_id
+    members = (
+        [] if chat.kind == "channel" and chat.owner_id != me.id and not member.is_channel_admin
+        else (await _chat_member_list(session, chat)).members
     )
-    if member.cleared_at is not None:
-        history = history.where(Message.created_at > member.cleared_at)
-    messages = (await session.execute(history.order_by(Message.created_at.desc()))).all()
+    messages = (await session.execute(_visible_chat_history(chat, member))).all()
     links = [
         ChatLink(
             url=url,
             message_id=message.id,
-            sender_name=sender.display_name,
+            sender_name=_message_author_name(chat, message, sender),
             created_at=message.created_at,
         )
         for message, sender in messages
+        if not message.is_service  # The pin notice repeats a preview of the original link.
         for url in LINK_PATTERN.findall(message.content or "")
     ]
     gift_ids = [message.gift_id for message, _ in messages if message.gift_id]
@@ -7155,11 +9258,13 @@ async def read_chat_info(chat_id: uuid.UUID, session: SessionDep, me: CurrentUse
             kind=cast("Literal['image', 'video']", message.media_kind or "image"),
             url=message.media_url,
             message_id=message.id,
-            sender_name=sender.display_name,
+            sender_name=_message_author_name(chat, message, sender),
             created_at=message.created_at,
         )
         for message, sender in messages
-        if message.media_url
+        # A voice message or a video circle is something said, not a picture: it stays out of
+        # the media shelf.
+        if message.media_url and message.media_kind not in {"voice", "round"}
     ]
     files = [
         ChatAttachment(
@@ -7168,7 +9273,7 @@ async def read_chat_info(chat_id: uuid.UUID, session: SessionDep, me: CurrentUse
             name=message.file_name,
             size=message.file_size,
             message_id=message.id,
-            sender_name=sender.display_name,
+            sender_name=_message_author_name(chat, message, sender),
             created_at=message.created_at,
         )
         for message, sender in messages
@@ -7248,6 +9353,11 @@ async def send_chat_gift(
     chat = await session.get(Chat, chat_id)
     if chat is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Чат не найден")
+    if chat.kind == "channel":
+        raise HTTPException(409, "В каналах нельзя отправлять подарки")
+    _refuse_in_secret_chat(chat, "отправка подарков")
+    if payload.claimable and payload.quantity != 1:
+        raise HTTPException(422, "Открытый подарок отправляется по одному")
     model = await session.scalar(
         select(GiftModel)
         .where(func.lower(GiftModel.slug) == payload.slug.strip().lower())
@@ -7265,66 +9375,121 @@ async def send_chat_gift(
 
     owner = recipient if recipient is not None else me
     note = (payload.message or "").strip() or None
-    gift = await _mint_gift(
-        session,
-        model,
-        owner=owner,
-        buyer=me,
-        message=note,
-        hide_sender=payload.hide_my_name,
-    )
-    # An open drop is minted to the sender, but the note belongs to whoever takes it.
-    if payload.claimable:
-        gift.message = note
-    label = f"«{gift.name}» #{gift.serial_number}"
-    sender_label = "Кто-то" if payload.hide_my_name else me.display_name
-    message = Message(
-        chat_id=chat_id,
-        sender_id=me.id,
-        content=(
-            f"🎁 Подарок {label} — нажмите, чтобы забрать"
-            if payload.claimable
-            else f"🎁 Подарок {label}"
-            + (f" для {recipient.display_name}" if recipient and chat.is_group else "")
+    cards: list[tuple[Message, Gift]] = []
+    for _ in range(payload.quantity):
+        gift = await _mint_gift(
+            session, model, owner=owner, buyer=me, message=note, hide_sender=payload.hide_my_name
         )
-        + (f" — {note}" if note else ""),
-        gift_id=gift.id,
-        gift_claimable=payload.claimable,
-    )
-    session.add(message)
+        if payload.claimable:
+            gift.message = note
+        label = f"«{gift.name}» #{gift.serial_number}"
+        caption = f"🎁 Подарок {label}"
+        if payload.claimable:
+            caption += " — нажмите, чтобы забрать"
+        elif recipient and chat.is_group:
+            caption += f" для {recipient.display_name}"
+        if note:
+            caption += f" — {note}"
+        message = Message(
+            id=uuid.uuid4(),
+            chat_id=chat_id,
+            sender_id=me.id,
+            content=caption,
+            gift_id=gift.id,
+            gift_claimable=payload.claimable,
+        )
+        session.add(message)
+        cards.append((message, gift))
+        await enqueue_wire_chat_event(
+            session, chat_id, "chat.message_created",
+            {"message_id": str(message.id)}, actor_id=me.id,
+        )
     if recipient is not None:
+        sender_label = "Кто-то" if payload.hide_my_name else me.display_name
+        first_gift = cards[0][1]
+        summary = f"«{first_gift.name}»"
+        summary += f" ×{len(cards)}" if len(cards) > 1 else f" #{first_gift.serial_number}"
         session.add(
             Notification(
                 user_id=recipient.id,
                 actor_id=None if payload.hide_my_name else me.id,
                 kind=NotificationKind.GIFT,
-                text=f"{sender_label} подарил(а) вам {label}",
-                entity_id=str(gift.id),
+                text=f"{sender_label} подарил(а) вам {summary}",
+                entity_id=str(first_gift.id),
             )
         )
-    await enqueue_wire_chat_event(
-        session,
-        chat_id,
-        "chat.message_created",
-        {"message_id": str(message.id)},
-        actor_id=me.id,
-    )
     await session.commit()
-    await session.refresh(message)
     author_premium, author_emblem = await _sender_marks(session, me.id)
-    outgoing = message_out(
-        message,
-        me,
-        me.id,
-        gift=compact_gift(gift),
-        sender_premium=author_premium,
-        sender_name_gift=author_emblem,
-    )
-    await chat_connections.broadcast(
-        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
-    )
+    outgoing = [
+        message_out(
+            message, me, me.id, gift=compact_gift(gift),
+            sender_premium=author_premium, sender_name_gift=author_emblem,
+        )
+        for message, gift in cards
+    ]
+    for result in outgoing:
+        await chat_connections.broadcast(
+            chat_id, {"type": "message", "message": broadcast_payload(result)}
+        )
     # A gift is a message too, so the list has to move for everybody the same way it does for text.
     await announce_chat_activity(session, chat_id, actor_id=me.id)
+    return outgoing[0]
+
+
+@app.post(
+    "/api/chats/{chat_id}/gifts/{gift_id}/transfer",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def send_owned_chat_gift(
+    chat_id: uuid.UUID, gift_id: uuid.UUID, payload: GiftTransferCreate, session: SessionDep, me: CurrentUser
+) -> ChatMessage:
+    await require_chat_member(session, chat_id, me.id)
+    chat = await session.get(Chat, chat_id)
+    if chat is None:
+        raise HTTPException(404, "Чат не найден")
+    if chat.kind == "channel":
+        raise HTTPException(409, "В каналах нельзя отправлять подарки")
+    _refuse_in_secret_chat(chat, "отправка подарков")
+    recipient = await resolve_user(session, payload.to_username)
+    if recipient is None or not await session.scalar(select(ChatMember.id).where(
+        ChatMember.chat_id == chat_id, ChatMember.user_id == recipient.id
+    )):
+        raise HTTPException(404, "Получатель не участник чата")
+    gift = await _owned_gift_for_transfer(session, gift_id, me)
+    await _transfer_owned_gift(session, gift, me, recipient, payload.note)
+    message = await _add_transfer_card(session, chat, gift, me, recipient, payload.note)
+    await session.commit()
+    return await _publish_transfer_card(session, chat, gift, me, message)
+
+
+async def _add_transfer_card(
+    session: AsyncSession, chat: Chat, gift: Gift, sender: User, recipient: User, note: str | None,
+) -> Message:
+    label = f"«{gift.name}» #{gift.serial_number}"
+    message = Message(
+        id=uuid.uuid4(), chat_id=chat.id, sender_id=sender.id, gift_id=gift.id,
+        content=f"🎁 Подарок {label}" + (f" для {recipient.display_name}" if chat.is_group else "")
+        + (f" — {note}" if note else ""),
+    )
+    session.add(message)
+    await enqueue_wire_chat_event(
+        session, chat.id, "chat.message_created", {"message_id": str(message.id)}, actor_id=sender.id
+    )
+    return message
+
+
+async def _publish_transfer_card(
+    session: AsyncSession, chat: Chat, gift: Gift, sender: User, message: Message,
+) -> ChatMessage:
+    await session.refresh(message)
+    premium, emblem = await _sender_marks(session, sender.id)
+    outgoing = message_out(
+        message, sender, sender.id, gift=compact_gift(gift), sender_premium=premium, sender_name_gift=emblem,
+    )
+    await chat_connections.broadcast(chat.id, {"type": "message", "message": broadcast_payload(outgoing)})
+    await announce_chat_activity(session, chat.id, actor_id=sender.id)
     return outgoing
 
 
@@ -7434,35 +9599,37 @@ async def read_messages(
     session: SessionDep,
     me: CurrentUser,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    before: Annotated[
+        uuid.UUID | None,
+        Query(description="Page backwards: only messages older than this one."),
+    ] = None,
+    mark_read: bool = True,
 ) -> list[ChatMessage]:
     member = await require_chat_member(session, chat_id, me.id)
     chat = await session.get(Chat, chat_id)
-    if chat is not None:
-        # Reading is the other moment a message could outlive its window, so it is enforced here.
+    if chat is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Чат не найден")
+    if before is None:
         await purge_expired_messages(session, chat)
-    hidden = set(
-        (
-            await session.scalars(
-                select(MessageHide.message_id)
-                .join(Message, Message.id == MessageHide.message_id)
-                .where(MessageHide.user_id == me.id, Message.chat_id == chat_id)
-            )
-        ).all()
-    )
-    window = (
-        select(Message, User)
-        .join(User, Message.sender_id == User.id)
-        .where(Message.chat_id == chat_id, Message.id.notin_(hidden) if hidden else true())
-    )
-    if member.cleared_at is not None:
-        window = window.where(Message.created_at > member.cleared_at)
-    rows = (
-        await session.execute(window.order_by(Message.created_at.desc()).limit(limit))
-    ).all()
-    # Opening the conversation is what marks it read; there is no separate "seen" call.
-    member.last_read_at = utcnow()
-    member.marked_unread = False
-    await session.commit()
+    window = _visible_chat_history(chat, member)
+    if before is not None:
+        # History is paged by a message rather than a timestamp, so a client never has to
+        # round-trip the server's clock format; a message outside this chat pages nowhere.
+        anchor = await session.scalar(
+            select(Message.created_at).where(Message.id == before, Message.chat_id == chat_id)
+        )
+        if anchor is None:
+            return []
+        # Match the complete ORDER BY, including rows sharing the cursor timestamp.
+        window = window.where(
+            or_(Message.created_at < anchor, and_(Message.created_at == anchor, Message.id < before))
+        )
+    rows = (await session.execute(window.limit(limit))).all()
+    if before is None and mark_read:
+        # Opening the conversation is what marks it read; there is no separate "seen" call. An
+        # older page or background encrypted-key sync does not indicate the newest message was seen.
+        await _mark_read(session, member, me)
+        await session.commit()
     ordered = list(reversed(rows))
     quotes = await _message_quotes(
         session, [message.reply_to_id for message, _ in ordered if message.reply_to_id]
@@ -7483,12 +9650,17 @@ async def read_messages(
     stories = await _message_stories(
         session, [message.story_id for message, _ in ordered if message.story_id]
     )
+    offers = await _message_gift_offers(
+        session, [message.gift_offer_id for message, _ in ordered if message.gift_offer_id]
+    )
+    polls = await _message_polls(session, [message.id for message, _ in ordered], me.id)
     peers_read_at = await _peers_read_at(session, chat_id, me.id)
     return [
         message_out(
             message,
             sender,
             me.id,
+            chat=chat,
             quote=quotes.get(message.reply_to_id),
             reactions=reactions.get(message.id),
             sender_premium=sender.id in premium,
@@ -7502,9 +9674,76 @@ async def read_messages(
             if message.forwarded_from_id
             else None,
             story=stories.get(message.story_id) if message.story_id else None,
+            gift_offer=offers.get(message.gift_offer_id) if message.gift_offer_id else None,
+            poll=polls.get(message.id),
         )
         for message, sender in ordered
     ]
+
+
+def _poll_out(
+    poll: ChatPoll, votes: list[ChatPollVote], me_id: uuid.UUID, users: dict[uuid.UUID, User]
+) -> ChatPollOut:
+    counts: dict[int, int] = {}
+    ticked_by: dict[int, uuid.UUID] = {}
+    for vote in sorted(votes, key=lambda item: item.created_at):
+        counts[vote.option] = counts.get(vote.option, 0) + 1
+        ticked_by.setdefault(vote.option, vote.user_id)
+    mine = {vote.option for vote in votes if vote.user_id == me_id}
+    checklist = poll.kind == "checklist"
+    return ChatPollOut(
+        kind="checklist" if checklist else "poll",
+        question=poll.question,
+        multiple=poll.multiple,
+        options=[
+            ChatPollOption(
+                text=text,
+                votes=counts.get(index, 0),
+                mine=index in mine,
+                done_by=compact_user(users[ticked_by[index]])
+                if checklist and ticked_by.get(index) in users
+                else None,
+            )
+            for index, text in enumerate(poll.options or [])
+        ],
+        voters=len({vote.user_id for vote in votes}),
+    )
+
+
+async def _message_polls(
+    session: AsyncSession, ids: list[uuid.UUID], me_id: uuid.UUID
+) -> dict[uuid.UUID, ChatPollOut]:
+    """Every poll and checklist on a page of messages, with counts, in three queries."""
+    if not ids:
+        return {}
+    polls = (await session.scalars(select(ChatPoll).where(ChatPoll.message_id.in_(ids)))).all()
+    if not polls:
+        return {}
+    votes = (
+        await session.scalars(
+            select(ChatPollVote).where(
+                ChatPollVote.message_id.in_([poll.message_id for poll in polls])
+            )
+        )
+    ).all()
+    by_message: dict[uuid.UUID, list[ChatPollVote]] = defaultdict(list)
+    for vote in votes:
+        by_message[vote.message_id].append(vote)
+    voter_ids = {vote.user_id for vote in votes}
+    users = (
+        {
+            user.id: user
+            for user in (
+                await session.scalars(select(User).where(User.id.in_(voter_ids)))
+            ).all()
+        }
+        if voter_ids
+        else {}
+    )
+    return {
+        poll.message_id: _poll_out(poll, by_message[poll.message_id], me_id, users)
+        for poll in polls
+    }
 
 
 async def _message_stories(
@@ -7542,6 +9781,28 @@ async def _message_gifts(
         return {}
     gifts = (await session.scalars(select(Gift).where(Gift.id.in_(set(gift_ids))))).all()
     return {gift.id: compact_gift(gift) for gift in gifts}
+
+
+def gift_offer_out(offer: GiftOffer) -> MessageGiftOffer:
+    return MessageGiftOffer(
+        id=offer.id,
+        amount_stars=offer.amount_stars,
+        status=offer.status,
+        resolved_at=offer.resolved_at,
+        expires_at=offer.expires_at,
+    )
+
+
+async def _message_gift_offers(
+    session: AsyncSession, offer_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, MessageGiftOffer]:
+    """Offer cards for a window of messages, in one query."""
+    if not offer_ids:
+        return {}
+    offers = (
+        await session.scalars(select(GiftOffer).where(GiftOffer.id.in_(set(offer_ids))))
+    ).all()
+    return {offer.id: gift_offer_out(offer) for offer in offers}
 
 
 async def _message_reactions(
@@ -7585,7 +9846,8 @@ async def _message_quotes(
         return {}
     rows = (
         await session.execute(
-            select(Message, User)
+            select(Message, User, Chat)
+            .join(Chat, Message.chat_id == Chat.id)
             .join(User, Message.sender_id == User.id)
             .where(Message.id.in_(set(ids)))
         )
@@ -7593,25 +9855,69 @@ async def _message_quotes(
     return {
         message.id: MessageQuote(
             id=message.id,
-            sender_name=sender.display_name,
+            sender_name=_message_author_name(chat, message, sender),
             content=message.content[:160],
         )
-        for message, sender in rows
+        for message, sender, chat in rows
     }
 
 
-async def create_chat_message(  # noqa: C901, PLR0913
+async def _require_current_group_revision(
+    session: AsyncSession, chat_id: uuid.UUID, sender_id: uuid.UUID, revision: str | None
+) -> None:
+    # Hold the same lock as add/remove until the ciphertext commits. A group send based on a
+    # stale roster must never be relayed under keys distributed to the old roster.
+    await session.get(Chat, chat_id, with_for_update=True)
+    rows = (
+        await session.execute(
+            select(ChatMember.id, ChatMember.user_id)
+            .where(ChatMember.chat_id == chat_id)
+            .with_for_update()
+        )
+    ).all()
+    if all(user_id != sender_id for _, user_id in rows):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нет доступа к чату")
+    if revision != _chat_membership_revision(member_id for member_id, _ in rows):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Состав группы изменился. Обновите ключи и отправьте сообщение снова",
+        )
+
+
+def _require_secret_chat_ciphertext(
+    chat: Chat, sender_id: uuid.UUID, content: str, *, has_unencrypted_fields: bool
+) -> None:
+    if has_unencrypted_fields:
+        _refuse_in_secret_chat(chat, "этот тип сообщения")
+    if not valid_ciphertext_envelope(content, is_group=chat.is_group, sender_id=sender_id):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Требуется зашифрованное сообщение в формате GRAM",
+        )
+
+
+async def create_chat_message(  # noqa: C901, PLR0912, PLR0913, PLR0915
     session: AsyncSession,
     chat_id: uuid.UUID,
     me: User,
     content: str,
     *,
     reply_to_id: uuid.UUID | None = None,
+    send_as: Literal["self", "channel"] | None = None,
+    forwarded_channel: str | None = None,
     forwarded_from_id: uuid.UUID | None = None,
     media_url: str | None = None,
     media_kind: str | None = None,
     document: tuple[str, str, int] | None = None,
     story_id: uuid.UUID | None = None,
+    dice_value: int | None = None,
+    voice: tuple[int, str] | None = None,
+    sticker: str | None = None,
+    poll: ChatPollCreate | None = None,
+    effect: str | None = None,
+    group_revision: str | None = None,
+    message_id: uuid.UUID | None = None,
+    defer_delivery: bool = False,
 ) -> ChatMessage:
     member = await require_chat_member(session, chat_id, me.id)
     if reply_to_id is not None:
@@ -7622,22 +9928,50 @@ async def create_chat_message(  # noqa: C901, PLR0913
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Сообщение для ответа не найдено"
             )
     chat = await session.get(Chat, chat_id)
+    _require_channel_publisher(chat, member)
+    _validate_signature(chat, me, send_as)
+    channel_post = chat is not None and chat.kind == "channel"
+    as_channel = bool(channel_post and send_as != "self")
+    display_id = chat_id if as_channel else me.id
+    display_name = (chat.title or "Канал") if as_channel and chat else me.display_name
+    is_secret = chat is not None and (chat.kind == "secret" or bool(chat.is_secret))
     if chat is not None:
         await _refuse_if_blocked(session, chat, me)
-        # Whatever has outlived the window goes before the new message arrives, so the thread
-        # is never briefly longer than the chat's own rule allows.
-        await purge_expired_messages(session, chat)
+        if is_secret:
+            _require_secret_chat_ciphertext(
+                chat,
+                me.id,
+                content,
+                has_unencrypted_fields=any(
+                    item is not None
+                    for item in (
+                        forwarded_from_id,
+                        media_url,
+                        media_kind,
+                        document,
+                        story_id,
+                        dice_value,
+                        voice,
+                        sticker,
+                        poll,
+                    )
+                ),
+            )
+        if is_secret and chat.is_group:
+            await _require_current_group_revision(session, chat_id, me.id, group_revision)
+        # Purge within the send transaction so the retry receipt commits with the message.
+        await purge_expired_messages(session, chat, commit=False)
     # A secret chat is end-to-end encrypted: `content` is opaque ciphertext the server cannot read,
     # so it must never leak into a notification preview, a search index or the bot. The preview is
     # replaced with a neutral marker while the ciphertext is still stored and delivered verbatim.
-    # Both a 1:1 secret chat (kind == "secret") and a secret group (is_secret) qualify.
-    is_secret = chat is not None and (chat.kind == "secret" or bool(chat.is_secret))
     message = Message(
-        id=uuid.uuid4(),
+        id=message_id or uuid.uuid4(),
         chat_id=chat_id,
         sender_id=me.id,
         content=content,
         reply_to_id=reply_to_id,
+        published_as_self=(send_as == "self") if channel_post else None,
+        forwarded_channel=forwarded_channel,
         forwarded_from_id=forwarded_from_id,
         media_url=media_url,
         media_kind=media_kind,
@@ -7645,11 +9979,30 @@ async def create_chat_message(  # noqa: C901, PLR0913
         file_name=document[1] if document else None,
         file_size=document[2] if document else None,
         story_id=story_id,
+        dice_value=dice_value,
+        voice_duration_ms=voice[0] if voice else None,
+        voice_peaks=voice[1] if voice else None,
+        sticker=sticker,
+        effect=effect,
     )
     session.add(message)
+    if poll is not None:
+        # The message row first: the poll points at it.
+        await session.flush()
+        session.add(
+            ChatPoll(
+                message_id=message.id,
+                kind=poll.kind,
+                question=poll.question,
+                options=poll.options,
+                multiple=poll.multiple and poll.kind == "poll",
+            )
+        )
     # Writing into a chat is the clearest possible sign it is not deleted or unread.
     member.cleared_at = None
     member.marked_unread = False
+    # A reply ends «Нечиталка» for this chat: the others now see how far the writer had read.
+    member.shown_read_at = None
     # Load all members once: notification muting and durable transport delivery are different
     # concerns. Muted members skip the notification but must still receive chat invalidation events.
     member_rows = (
@@ -7662,7 +10015,13 @@ async def create_chat_message(  # noqa: C901, PLR0913
     ]
     # A wordless message still has to say something in the list and in the notification, so it
     # is named by what it carries.
-    if media_kind == "video":
+    if media_kind == "voice":
+        wordless = "Голосовое сообщение"
+    elif media_kind == "round":
+        wordless = "Видеосообщение"
+    elif sticker:
+        wordless = "Стикер"
+    elif media_kind == "video":
         wordless = "Видео"
     elif media_url:
         wordless = "Фото"
@@ -7679,9 +10038,9 @@ async def create_chat_message(  # noqa: C901, PLR0913
         session.add(
             Notification(
                 user_id=recipient_id,
-                actor_id=me.id,
+                actor_id=None if as_channel else me.id,
                 kind=NotificationKind.MESSAGE,
-                text=f"{me.display_name}: {preview}",
+                text=f"{display_name}: {preview}",
                 entity_id=str(chat_id),
             )
         )
@@ -7694,17 +10053,22 @@ async def create_chat_message(  # noqa: C901, PLR0913
                     payload={
                         "chat_id": str(chat_id),
                         "message_id": str(message.id),
-                        "actor_id": str(me.id),
+                        "actor_id": str(display_id),
                     },
                     idempotency_key=f"message:{message.id}:{recipient_id}",
                 )
             )
-    await session.commit()
+    # Multi-target post shares commit once, then broadcast every queued message.
+    if defer_delivery:
+        await session.flush()
+    else:
+        await session.commit()
     await session.refresh(message)
     # Everybody in the chat, muted included, so their chat list moves without being re-opened.
     # The per-chat socket only reaches whoever has that conversation on screen; this is what makes
     # a badge appear while the reader is somewhere else entirely.
-    await announce_chat_activity(session, chat_id, actor_id=me.id)
+    if not defer_delivery:
+        await announce_chat_activity(session, chat_id, actor_id=display_id)
     quotes = await _message_quotes(session, [reply_to_id] if reply_to_id else [])
     forwarded = (
         compact_user(await session.get(User, forwarded_from_id) or me)
@@ -7721,11 +10085,20 @@ async def create_chat_message(  # noqa: C901, PLR0913
         message,
         me,
         me.id,
+        chat=chat,
         quote=quotes.get(reply_to_id) if reply_to_id else None,
         sender_premium=me.id in author_premium,
         sender_name_gift=author_emblem.get(me.id),
         forwarded_from=forwarded,
         story=shared,
+        poll=ChatPollOut(
+            kind=poll.kind,
+            question=poll.question,
+            multiple=poll.multiple and poll.kind == "poll",
+            options=[ChatPollOption(text=text) for text in poll.options],
+        )
+        if poll is not None
+        else None,
     )
 
 
@@ -7903,8 +10276,351 @@ async def _refuse_if_blocked(session: AsyncSession, chat: Chat, me: User) -> Non
 async def send_message(
     chat_id: uuid.UUID, payload: MessageCreate, session: SessionDep, me: CurrentUser
 ) -> ChatMessage:
+    if payload.client_message_id is not None:
+        await require_chat_member(session, chat_id, me.id)
+        chat = await session.get(Chat, chat_id)
+        if chat is not None and chat.is_group and (chat.is_secret or chat.kind == "secret"):
+            await session.get(Chat, chat_id, with_for_update=True)
+        replay = await _claim_chat_send(session, chat_id, me, payload.client_message_id)
+        if replay is not None:
+            return replay
     outgoing = await create_chat_message(
-        session, chat_id, me, payload.content, reply_to_id=payload.reply_to_id
+        session,
+        chat_id,
+        me,
+        payload.content,
+        send_as=payload.send_as,
+        reply_to_id=payload.reply_to_id,
+        effect=payload.effect,
+        group_revision=payload.group_revision,
+        message_id=payload.client_message_id,
+    )
+    await chat_connections.broadcast(
+        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    return outgoing
+
+
+async def _claim_chat_send(
+    session: AsyncSession, chat_id: uuid.UUID, me: User, message_id: uuid.UUID
+) -> ChatMessage | None:
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    claimed = await session.scalar(
+        insert(ChatSendReceipt)
+        .values(message_id=message_id, chat_id=chat_id, sender_id=me.id)
+        .on_conflict_do_nothing(index_elements=[ChatSendReceipt.message_id])
+        .returning(ChatSendReceipt.message_id)
+    )
+    if claimed is not None:
+        existing_id = await session.scalar(select(Message.id).where(Message.id == message_id))
+        if existing_id is None:
+            return None
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="ID сообщения уже занят")
+    receipt = await session.get(ChatSendReceipt, message_id)
+    if receipt is None or receipt.chat_id != chat_id or receipt.sender_id != me.id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="ID сообщения уже занят")
+    chat = await session.get(Chat, chat_id)
+    if chat is not None:
+        await purge_expired_messages(session, chat, commit=False)
+    previous = await session.scalar(
+        select(Message).where(
+            Message.id == message_id,
+            Message.chat_id == chat_id,
+            Message.sender_id == me.id,
+            ~select(MessageHide.id)
+            .where(MessageHide.message_id == message_id, MessageHide.user_id == me.id)
+            .exists(),
+        )
+    )
+    if previous is None:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="Сообщение уже удалено")
+    reply_to = previous.reply_to_id
+    quotes = await _message_quotes(session, [reply_to] if reply_to else [])
+    return message_out(
+        previous,
+        me,
+        me.id,
+        chat=chat,
+        quote=quotes.get(reply_to) if reply_to else None,
+        sender_premium=me.id in await premium_user_ids(session, [me.id]),
+        sender_name_gift=(await name_gift_map(session, [me.id])).get(me.id),
+    )
+
+
+@app.post(
+    "/api/chats/{chat_id}/polls",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def send_chat_poll(
+    chat_id: uuid.UUID, payload: ChatPollCreate, session: SessionDep, me: CurrentUser
+) -> ChatMessage:
+    """
+    A poll (one answer, or several when `multiple`) or a checklist that members tick off. The
+    message text is the question with a mark, so lists and notifications read naturally.
+    """
+    await require_chat_member(session, chat_id, me.id)
+    _refuse_in_secret_chat(await session.get(Chat, chat_id), "опросы и чек-листы")
+    question = payload.question.strip()
+    options = [option.strip() for option in payload.options if option.strip()]
+    need = 2 if payload.kind == "poll" else 1
+    if not question or len(options) < need or len(set(options)) != len(options):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Нужен вопрос и хотя бы два разных варианта"
+            if payload.kind == "poll"
+            else "Нужен заголовок и хотя бы один пункт, без повторов",
+        )
+    poll = payload.model_copy(update={"question": question, "options": options})
+    mark = "📊" if poll.kind == "poll" else "☑️"
+    outgoing = await create_chat_message(
+        session, chat_id, me, f"{mark} {question}", reply_to_id=poll.reply_to_id,
+        poll=poll, send_as=poll.send_as,
+    )
+    await chat_connections.broadcast(
+        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    return outgoing
+
+
+@app.post(
+    "/api/chats/{chat_id}/messages/{message_id}/vote",
+    response_model=ChatPollOut,
+    tags=["chats"],
+)
+async def vote_in_chat_poll(
+    chat_id: uuid.UUID,
+    message_id: uuid.UUID,
+    payload: ChatPollVoteIn,
+    session: SessionDep,
+    me: CurrentUser,
+) -> ChatPollOut:
+    """
+    Answer a poll (my whole answer at once; an empty list takes it back), or tick and untick
+    checklist items — anyone in the chat may, as with a shared shopping list.
+    """
+    await require_chat_member(session, chat_id, me.id)
+    message = await session.get(Message, message_id)
+    poll = await session.get(ChatPoll, message_id)
+    if message is None or message.chat_id != chat_id or poll is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Опрос не найден")
+    picked = sorted(set(payload.options))
+    if any(not 0 <= option < len(poll.options or []) for option in picked):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Такого варианта нет"
+        )
+    if poll.kind == "poll":
+        if len(picked) > 1 and not poll.multiple:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="В этом опросе можно выбрать только один вариант",
+            )
+        await session.execute(
+            delete(ChatPollVote).where(
+                ChatPollVote.message_id == message_id, ChatPollVote.user_id == me.id
+            )
+        )
+        for option in picked:
+            session.add(ChatPollVote(message_id=message_id, user_id=me.id, option=option))
+    else:
+        ticked = {
+            vote.option: vote
+            for vote in (
+                await session.scalars(
+                    select(ChatPollVote).where(
+                        ChatPollVote.message_id == message_id, ChatPollVote.option.in_(picked)
+                    )
+                )
+            ).all()
+        }
+        for option in picked:
+            if option in ticked:
+                await session.delete(ticked[option])
+            else:
+                session.add(ChatPollVote(message_id=message_id, user_id=me.id, option=option))
+    await session.commit()
+    # Counts are shared but "mine" is not, so the frame only says which message to re-read.
+    await chat_connections.broadcast(
+        chat_id, {"type": "poll_voted", "message_id": str(message_id)}
+    )
+    return (await _message_polls(session, [message_id], me.id))[message_id]
+
+
+VOICE_MAX_MS = 10 * 60 * 1000
+VOICE_MAX_BARS = 100
+
+
+@app.post(
+    "/api/chats/{chat_id}/voice",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def send_voice(  # noqa: PLR0913
+    chat_id: uuid.UUID,
+    session: SessionDep,
+    me: CurrentUser,
+    *,
+    file: Annotated[UploadFile, File()],
+    duration_ms: Annotated[int, Form(ge=300, le=VOICE_MAX_MS)],
+    peaks: Annotated[str, Form(max_length=400)] = "",
+    send_as: Annotated[Literal["self", "channel"] | None, Form()] = None,
+    reply_to_id: Annotated[uuid.UUID | None, Form()] = None,
+    client_message_id: Annotated[uuid.UUID | None, Form()] = None,
+) -> ChatMessage:
+    """
+    A voice message: the recording as the browser made it (WEBM/Opus or MP4/AAC, checked from its
+    own bytes like every clip), its length and the waveform the recorder measured.
+
+    Refused in a secret chat: the recording would reach the server unencrypted.
+    """
+    member = await require_chat_member(session, chat_id, me.id)
+    chat = await session.get(Chat, chat_id)
+    _require_channel_publisher(chat, member)
+    _validate_signature(chat, me, send_as)
+    if chat is not None and (chat.kind == "secret" or bool(chat.is_secret)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="В секретном чате голосовые пока недоступны",
+        )
+    if client_message_id is not None:
+        replay = await _claim_chat_send(session, chat_id, me, client_message_id)
+        if replay is not None:
+            return replay
+    bars = [
+        min(31, max(0, int(part)))
+        for part in peaks.split(",")[:VOICE_MAX_BARS]
+        if part.strip().isdigit()
+    ]
+    url = await _store_video(
+        file, "voice", me.id, await upload_ceiling(session, me, MAX_VIDEO_BYTES)
+    )
+    outgoing = await create_chat_message(
+        session,
+        chat_id,
+        me,
+        "",
+        send_as=send_as,
+        reply_to_id=reply_to_id,
+        media_url=url,
+        media_kind="voice",
+        voice=(duration_ms, ",".join(str(bar) for bar in bars)),
+        message_id=client_message_id,
+    )
+    await chat_connections.broadcast(
+        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    return outgoing
+
+
+ROUND_MAX_MS = 60 * 1000
+
+
+def _refuse_in_secret_chat(chat: Chat | None, what: str) -> None:
+    """A secret chat's server must never hold readable content, so these sends are refused there."""
+    if chat is not None and (chat.kind == "secret" or bool(chat.is_secret)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"В секретном чате {what} пока недоступны",
+        )
+
+
+@app.post(
+    "/api/chats/{chat_id}/round",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def send_round(  # noqa: PLR0913
+    chat_id: uuid.UUID,
+    session: SessionDep,
+    me: CurrentUser,
+    *,
+    file: Annotated[UploadFile, File()],
+    duration_ms: Annotated[int, Form(ge=300, le=ROUND_MAX_MS + 2000)],
+    send_as: Annotated[Literal["self", "channel"] | None, Form()] = None,
+    reply_to_id: Annotated[uuid.UUID | None, Form()] = None,
+) -> ChatMessage:
+    """
+    A video circle, as in the reference: up to a minute from the front camera, shown round in the
+    thread. The clip is checked from its own bytes like every other video.
+    """
+    member = await require_chat_member(session, chat_id, me.id)
+    chat = await session.get(Chat, chat_id)
+    _require_channel_publisher(chat, member)
+    _validate_signature(chat, me, send_as)
+    _refuse_in_secret_chat(chat, "видеосообщения")
+    url = await _store_video(
+        file, "round", me.id, await upload_ceiling(session, me, MAX_VIDEO_BYTES)
+    )
+    outgoing = await create_chat_message(
+        session,
+        chat_id,
+        me,
+        "",
+        send_as=send_as,
+        reply_to_id=reply_to_id,
+        media_url=url,
+        media_kind="round",
+        voice=(min(duration_ms, ROUND_MAX_MS), ""),
+    )
+    await chat_connections.broadcast(
+        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    return outgoing
+
+
+@app.post(
+    "/api/chats/{chat_id}/sticker",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def send_sticker(
+    chat_id: uuid.UUID, payload: StickerSend, session: SessionDep, me: CurrentUser
+) -> ChatMessage:
+    """
+    A sticker: one of the gift designs, drawn big and animated in the thread. Any design in the
+    catalogue can be sent — owning the gift is what a profile sticker needs, not a chat one.
+    """
+    await require_chat_member(session, chat_id, me.id)
+    _refuse_in_secret_chat(await session.get(Chat, chat_id), "стикеры")
+    design = DESIGN_BY_SLUG.get(payload.slug)
+    if design is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Стикер не найден")
+    outgoing = await create_chat_message(
+        session, chat_id, me, "", reply_to_id=payload.reply_to_id, sticker=design.slug,
+        send_as=payload.send_as,
+    )
+    await chat_connections.broadcast(
+        chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    return outgoing
+
+
+@app.post(
+    "/api/chats/{chat_id}/dice",
+    response_model=ChatMessage,
+    status_code=status.HTTP_201_CREATED,
+    tags=["chats"],
+)
+async def roll_dice(chat_id: uuid.UUID, session: SessionDep, me: CurrentUser,
+                    send_as: Literal["self", "channel"] | None = None) -> ChatMessage:
+    """
+    Throw a die into the chat, as in the reference: the face is rolled here, not by the client.
+
+    Refused in a secret chat, whose messages the server must never be able to read — a die is
+    plain text by nature.
+    """
+    chat = await session.get(Chat, chat_id)
+    if chat is not None and (chat.kind == "secret" or bool(chat.is_secret)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="В секретном чате кубик недоступен",
+        )
+    outgoing = await create_chat_message(
+        session, chat_id, me, "🎲", dice_value=secrets.randbelow(6) + 1, send_as=send_as
     )
     await chat_connections.broadcast(
         chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
@@ -7925,7 +10641,9 @@ async def send_message_media(  # noqa: PLR0913
     *,
     file: Annotated[UploadFile, File()],
     caption: Annotated[str, Form(max_length=2000)] = "",
+    send_as: Annotated[Literal["self", "channel"] | None, Form()] = None,
     reply_to_id: Annotated[uuid.UUID | None, Form()] = None,
+    client_message_id: Annotated[uuid.UUID | None, Form()] = None,
 ) -> ChatMessage:
     """
     Send a picture, a clip or a document, with the text beside it as its caption.
@@ -7937,7 +10655,15 @@ async def send_message_media(  # noqa: PLR0913
     Membership is checked before the bytes are stored, so a stranger cannot use a chat id as
     free file hosting.
     """
-    await require_chat_member(session, chat_id, me.id)
+    member = await require_chat_member(session, chat_id, me.id)
+    chat = await session.get(Chat, chat_id)
+    _require_channel_publisher(chat, member)
+    _validate_signature(chat, me, send_as)
+    _refuse_in_secret_chat(chat, "вложения")
+    if client_message_id is not None:
+        replay = await _claim_chat_send(session, chat_id, me, client_message_id)
+        if replay is not None:
+            return replay
     declared = (file.content_type or "").lower()
     media_url: str | None = None
     media_kind: str | None = None
@@ -7951,10 +10677,9 @@ async def send_message_media(  # noqa: PLR0913
         media_url = await _store_image(file, "chats", me.id)
         media_kind = "image"
     else:
-        # Documents share the one store the feed's own attachments use, and are handed back
-        # only as downloads by `download_post_file`.
+        # A chat document stays in the chat's access scope and is always downloaded.
         url, name, size, _label = await _store_document(
-            file, "files", me.id, await upload_ceiling(session, me, MAX_FILE_BYTES)
+            file, "chat-files", me.id, await upload_ceiling(session, me, MAX_FILE_BYTES)
         )
         document = (url, name, size)
     outgoing = await create_chat_message(
@@ -7962,10 +10687,12 @@ async def send_message_media(  # noqa: PLR0913
         chat_id,
         me,
         caption.strip(),
+        send_as=send_as,
         reply_to_id=reply_to_id,
         media_url=media_url,
         media_kind=media_kind,
         document=document,
+        message_id=client_message_id,
     )
     await chat_connections.broadcast(
         chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
@@ -7992,6 +10719,14 @@ async def forward_messages(
     second card claiming the same serial in another chat would be a lie about who holds it.
     """
     await require_chat_member(session, chat_id, me.id)
+    source_chat = await session.get(Chat, chat_id)
+    _refuse_in_secret_chat(source_chat, "пересылка сообщений")
+    target_ids = tuple(dict.fromkeys(payload.chat_ids))
+    for target_id in target_ids:
+        member = await require_chat_member(session, target_id, me.id)
+        target_chat = await session.get(Chat, target_id)
+        _require_channel_publisher(target_chat, member)
+        _refuse_in_secret_chat(target_chat, "пересылка сообщений")
     originals = (
         await session.scalars(
             select(Message)
@@ -8003,19 +10738,37 @@ async def forward_messages(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщения не найдены")
     sent = 0
     skipped = 0
-    for target_id in dict.fromkeys(payload.chat_ids):
-        await require_chat_member(session, target_id, me.id)
+    for target_id in target_ids:
         for original in originals:
-            if original.is_service or original.gift_id is not None:
+            if original.is_service or original.gift_id is not None or original.premium_gift_days:
                 skipped += 1
                 continue
+            origin_channel = original.forwarded_channel
+            origin_user = original.forwarded_from_id
+            if not origin_channel and not origin_user:
+                if source_chat is not None and _as_channel(source_chat, original):
+                    origin_channel = _channel_identity(source_chat).model_dump_json()
+                else:
+                    origin_user = original.sender_id
             outgoing = await create_chat_message(
                 session,
                 target_id,
                 me,
                 original.content,
-                forwarded_from_id=original.forwarded_from_id or original.sender_id,
+                forwarded_from_id=origin_user,
+                forwarded_channel=origin_channel,
                 media_url=original.media_url,
+                # The copy is the same kind of thing: a clip stays a clip, a file a file, a voice
+                # message keeps its waveform and a die the face it landed on.
+                media_kind=original.media_kind,
+                document=(original.file_url, original.file_name or "file", original.file_size or 0)
+                if original.file_url
+                else None,
+                dice_value=original.dice_value,
+                voice=(original.voice_duration_ms, original.voice_peaks or "")
+                if original.voice_duration_ms
+                else None,
+                sticker=original.sticker,
             )
             await chat_connections.broadcast(
                 target_id, {"type": "message", "message": broadcast_payload(outgoing)}
@@ -8034,7 +10787,8 @@ async def _own_message(
     session: AsyncSession, chat_id: uuid.UUID, message_id: uuid.UUID, me: User
 ) -> Message:
     """Fetch a message the caller may act on as its author, or fail with the right status."""
-    await require_chat_member(session, chat_id, me.id)
+    member = await require_chat_member(session, chat_id, me.id)
+    _require_channel_publisher(await session.get(Chat, chat_id), member)
     message = await session.scalar(
         select(Message).where(Message.id == message_id, Message.chat_id == chat_id)
     )
@@ -8058,11 +10812,13 @@ async def edit_message(
     me: CurrentUser,
 ) -> ChatMessage:
     message = await _own_message(session, chat_id, message_id, me)
+    chat = await session.get(Chat, chat_id)
+    _refuse_in_secret_chat(chat, "редактирование сообщений")
     if message.is_service:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Служебное сообщение нельзя изменить"
         )
-    if message.gift_id is not None:
+    if message.gift_id is not None or message.premium_gift_days:
         # The card's text states a serial and a recipient; letting the sender rewrite it would
         # let them misrepresent what was actually given.
         raise HTTPException(
@@ -8075,7 +10831,7 @@ async def edit_message(
         chat_id,
         "chat.message_edited",
         {"message_id": str(message_id)},
-        actor_id=me.id,
+        actor_id=chat_id if chat and chat.kind == "channel" else me.id,
     )
     await session.commit()
     await session.refresh(message)
@@ -8085,6 +10841,7 @@ async def edit_message(
         message,
         me,
         me.id,
+        chat=chat,
         quote=quotes.get(message.reply_to_id) if message.reply_to_id else None,
         sender_premium=author_premium,
         sender_name_gift=author_emblem,
@@ -8124,12 +10881,13 @@ async def delete_message(
             )
         # The row goes away entirely — no tombstone in its place. Replies survive because
         # `reply_to_id` is ON DELETE SET NULL, so only the quote disappears with it.
+        context_chat = await session.get(Chat, chat_id)
         await enqueue_wire_chat_event(
             session,
             chat_id,
             "chat.message_deleted",
             {"message_id": str(message_id)},
-            actor_id=me.id,
+            actor_id=chat_id if _as_channel(context_chat, message) else me.id,
         )
         await session.delete(message)
         await session.commit()
@@ -8167,6 +10925,9 @@ async def toggle_reaction(
     reactions on one message.
     """
     await require_chat_member(session, chat_id, me.id)
+    chat = await session.get(Chat, chat_id)
+    if chat is not None and chat.kind == "channel" and not chat.channel_reactions:
+        raise HTTPException(403, "Реакции в канале отключены")
     rows = (
         await session.execute(
             select(Message, User)
@@ -8207,6 +10968,7 @@ async def toggle_reaction(
         message,
         sender,
         me.id,
+        chat=chat,
         quote=quotes.get(message.reply_to_id) if message.reply_to_id else None,
         reactions=reactions.get(message_id),
         sender_premium=author_premium,
@@ -8225,7 +10987,9 @@ async def pin_message(
     chat_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep, me: CurrentUser
 ) -> ChatMessage:
     """Pinning is shared state in a direct chat, so any member may pin or unpin."""
-    await require_chat_member(session, chat_id, me.id)
+    member = await require_chat_member(session, chat_id, me.id)
+    chat = await session.get(Chat, chat_id)
+    _require_channel_publisher(chat, member)
     rows = (
         await session.execute(
             select(Message, User)
@@ -8256,7 +11020,8 @@ async def pin_message(
             Message(
                 chat_id=chat_id,
                 sender_id=me.id,
-                content=f"📌 {me.display_name} закрепил(а): «{preview}»",
+                content=(f"📌 Закреплено: «{preview}»" if chat and chat.kind == "channel"
+                         else f"📌 {me.display_name} закрепил(а): «{preview}»"),
                 is_service=True,
             )
         )
@@ -8265,13 +11030,13 @@ async def pin_message(
         chat_id,
         "chat.message_pinned",
         {"message_id": str(message_id), "pinned": pinning},
-        actor_id=me.id,
+        actor_id=chat_id if chat and chat.kind == "channel" else me.id,
     )
     await session.commit()
     await session.refresh(message)
     author_premium, author_emblem = await _sender_marks(session, message.sender_id)
     outgoing = message_out(
-        message, sender, me.id, sender_premium=author_premium, sender_name_gift=author_emblem
+        message, sender, me.id, chat=chat, sender_premium=author_premium, sender_name_gift=author_emblem
     )
     await chat_connections.broadcast(
         chat_id, {"type": "message_pinned", "message": broadcast_payload(outgoing)}
@@ -8761,6 +11526,7 @@ async def bot_report_payment(
         entity_type="star_purchase",
         entity_id=str(order.id),
     )
+    await referral_purchase_share(session, order.user_id, order.stars)
     order.status = "paid"
     order.paid_at = utcnow()
     order.telegram_user_id = body.telegram_user_id
@@ -9315,6 +12081,7 @@ async def _settle_crypto_invoice(
             entity_type="crypto_invoice",
             entity_id=str(invoice.id),
         )
+        await referral_purchase_share(session, invoice.user_id, invoice.stars)
         invoice.status = "paid"
         invoice.credited_at = utcnow()
         invoice.provider_note = None
@@ -10366,17 +13133,26 @@ PREMIUM_PERIOD_DAYS = 30
 # ---------------------------------------------------------------------------------------------
 # The composer allowed 560 characters before any of this existed, so a free account gains room
 # here rather than losing it, and Premium is four times that.
-FREE_POST_LENGTH = 1000
-PREMIUM_POST_LENGTH = 4000
+FREE_POST_LENGTH = 2000
+PREMIUM_POST_LENGTH = 4096
 FREE_POST_IMAGES = MAX_POST_IMAGES
 PREMIUM_POST_IMAGES = 10
-FREE_BIO_LENGTH = 280
+FREE_BIO_LENGTH = 500
 PREMIUM_BIO_LENGTH = 560
 # The cover holds four gift showcases; one of them is anyone's. `COVER_SLOTS` below names them.
 COVER_SLOT_COUNT = 4
 # Uploads: the same files, four times the ceiling. Nothing is transcoded here, so this is purely
 # how much a reader may be asked to pull down.
 PREMIUM_UPLOAD_FACTOR = 4
+# Posts a free account may publish in ten minutes; Premium has no pause.
+FREE_POSTS_PER_WINDOW = 10
+POST_WINDOW_MINUTES = 10
+# Links on a profile.
+FREE_PROFILE_LINKS = 6
+PREMIUM_PROFILE_LINKS = 12
+# Channels shown on a profile.
+FREE_PROFILE_CHANNELS = 3
+PREMIUM_PROFILE_CHANNELS = 6
 # How far ahead a publication may be queued.
 SCHEDULE_HORIZON_DAYS = 365
 
@@ -10420,7 +13196,9 @@ PREMIUM_BENEFITS: tuple[tuple[str, str, str, str, bool], ...] = (
     ("name-color", "Цвет ника", "Премиум-палитра имени в профиле, ленте и чатах. Выбранный цвет остаётся с вами и после окончания подписки.", "palette", False),
     ("premium-badge", "Premium-значок", "Фирменная звезда рядом с ником и до 7 особых галочек.", "badge-check", False),
     ("emoji-status", "Эмодзи-статус", "Эмодзи рядом с именем в профиле, ленте и чатах.", "sparkles", False),
-    ("double-limits", "Расширенные лимиты", "Длиннее посты и описание, больше фото в одной публикации. Сравнение ниже.", "gauge", False),
+    ("profile-style", "Стиль профиля", "Шрифт и эффект ника, живая рамка, кольца аватара и анимированный фон профиля.", "palette", False),
+    ("double-limits", "Без лимитов", "Публикуй без пауз, посты до 4096 символов, длиннее описание, больше фото и каналов в профиле. Сравнение ниже.", "gauge", False),
+    ("ghost-read", "Нечиталка", "Читайте сообщения так, чтобы собеседник не видел «прочитано», пока вы не ответите.", "eye-off", False),
     ("scheduled-posts", "Отложенные публикации", "Пишите сейчас — выйдет в выбранное время. Своя очередь запланированного в профиле.", "clock", False),
     ("large-files", "Большие файлы", "Вчетверо больший размер видео, документов и вложений в чатах.", "upload", False),
     ("gift-showcase", "Витрина подарков", "Подарок рядом с именем и три дополнительных места в шапке профиля.", "gift", False),
@@ -10428,16 +13206,20 @@ PREMIUM_BENEFITS: tuple[tuple[str, str, str, str, bool], ...] = (
     ("voice-to-text", "Голос в текст", "Расшифровка голосовых сообщений одним касанием.", "audio-lines", True),
     ("realtime-translation", "Перевод в реальном времени", "Авто-перевод постов и переписки на твой язык.", "languages", True),
     ("custom-emoji", "Кастом-эмодзи в тексте", "Анимированные и кастомные эмодзи в сообщениях и профиле.", "smile-plus", True),
-    ("stories-priority", "Сторис: приоритет и невидимка", "Приоритетная загрузка, скрытый просмотр и расширенные лимиты сторис.", "video", True),
+    ("stories-priority", "Сторис-невидимка", "Смотрите сторис так, что автор не увидит вас среди зрителей.", "video", False),
     ("chat-wallpapers", "Премиум-обои чата", "Эксклюзивные фоны Midnight, Neon и Constellation поверх обычной коллекции.", "image", False),
 )
 
 # The comparison table. Every row here is checked by an endpoint — see the constants above and
 # `_require_premium` at each write — because a table nobody enforces is a false advertisement.
 PREMIUM_LIMITS: tuple[tuple[str, str, int, int], ...] = (
+    # -1 is «no limit»: the sheet draws it as ∞.
+    ("posts-per-window", "Постов за 10 минут", FREE_POSTS_PER_WINDOW, -1),
     ("post-length", "Длина поста", FREE_POST_LENGTH, PREMIUM_POST_LENGTH),
     ("post-photos", "Фото в посте", FREE_POST_IMAGES, PREMIUM_POST_IMAGES),
     ("bio-length", "Описание профиля", FREE_BIO_LENGTH, PREMIUM_BIO_LENGTH),
+    ("profile-links", "Ссылки в профиле", FREE_PROFILE_LINKS, PREMIUM_PROFILE_LINKS),
+    ("profile-channels", "Каналы в профиле", FREE_PROFILE_CHANNELS, PREMIUM_PROFILE_CHANNELS),
     ("special-marks", "Особые галочки", FREE_BADGE_SLOTS, PREMIUM_BADGE_SLOTS),
     ("cover-gifts", "Витрины в шапке", 1, COVER_SLOT_COUNT),
     ("streak-freeze", "Защита серии, дней", 0, 1),
@@ -10616,6 +13398,9 @@ async def gift_premium(
             status_code=status.HTTP_409_CONFLICT,
             detail="Себе Premium не дарят — купите его обычной кнопкой",
         )
+    _refuse_banned_recipient(recipient)
+    await _refuse_closed_inbox(session, recipient, gift=True)
+    await session.scalar(select(User.id).where(User.id == recipient.id).with_for_update())
     existing = await active_premium(session, recipient.id, payload.plan)
     if existing is not None:
         raise HTTPException(
@@ -10660,6 +13445,20 @@ async def gift_premium(
     entitlement.expires_at = now + timedelta(days=PREMIUM_PERIOD_DAYS)
     entitlement.cancelled_at = None
     entitlement.gifted_by_id = me.id
+    await session.flush()
+    chat = await _direct_chat_between(session, me, recipient)
+    message = Message(
+        id=uuid.uuid4(),
+        chat_id=chat.id,
+        sender_id=me.id,
+        content=f"🎁 GRAM Premium на {PREMIUM_PERIOD_DAYS} дней",
+        premium_gift_days=PREMIUM_PERIOD_DAYS,
+        premium_gift_stars=price,
+    )
+    session.add(message)
+    await enqueue_wire_chat_event(
+        session, chat.id, "chat.message_created", {"message_id": str(message.id)}, actor_id=me.id
+    )
     session.add(
         Notification(
             user_id=recipient.id,
@@ -10673,6 +13472,12 @@ async def gift_premium(
         )
     )
     await session.commit()
+    premium, emblem = await _sender_marks(session, me.id)
+    outgoing = message_out(message, me, me.id, sender_premium=premium, sender_name_gift=emblem)
+    await chat_connections.broadcast(
+        chat.id, {"type": "message", "message": broadcast_payload(outgoing)}
+    )
+    await announce_chat_activity(session, chat.id, actor_id=me.id)
     return await premium_out(session, entitlement)
 
 
@@ -10816,10 +13621,13 @@ async def render_community(session: AsyncSession, community: Community, me: User
         is_owner=community.owner_id == me.id,
         role=member.role if member else None,
         posts_count=posts_count,
+        promoted_until=community.promoted_until,
+        is_promoted=_is_promoted(community),
         is_paid=False,
         monthly_price=0,
         usernames=usernames,
         created_at=community.created_at,
+        can_manage=community.owner_id == me.id or (member is not None and member.role == "admin"),
     )
 
 
@@ -10867,12 +13675,112 @@ async def read_communities(
     if mine:
         query = query.where(Community.owner_id == me.id)
     communities = (await session.scalars(query)).all()
+    # One grouped count for the whole list: who joined each channel in the last seven days.
+    week_ago = utcnow() - timedelta(days=7)
+    growth = dict(
+        (
+            await session.execute(
+                select(CommunityMember.community_id, func.count())
+                .where(CommunityMember.joined_at >= week_ago, CommunityMember.role != "owner")
+                .group_by(CommunityMember.community_id)
+            )
+        ).all()
+    )
     rendered: list[CommunityOut] = []
     for community in communities:
         item = await render_community(session, community, me)
+        item.weekly_growth = int(growth.get(community.id, 0))
         if not community.is_private or item.is_member:
             rendered.append(item)
     return rendered
+
+
+# What a channel's owner pays to be promoted, by length. The longer packages cost less a day.
+CHANNEL_PROMOTION_PRICES = {1: 100, 3: 250, 7: 500}
+
+
+def _is_promoted(community: Community) -> bool:
+    until = community.promoted_until
+    if until is None:
+        return False
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=UTC)
+    return until > utcnow()
+
+
+@app.post(
+    "/api/communities/{slug}/promote", response_model=CommunityOut, tags=["communities"]
+)
+async def promote_community(
+    slug: str, payload: CommunityPromotion, session: SessionDep, me: CurrentUser
+) -> CommunityOut:
+    """
+    Put a channel among «Продвигаемые» for one, three or seven days, paid from the owner's stars.
+
+    Buying again while a promotion runs extends it rather than restarting it: the owner paid for
+    days, and none of them may be lost to a second purchase.
+    """
+    community = await _resolve_community(session, slug)
+    if community is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Канал не найден")
+    if community.owner_id != me.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Продвигать канал может только владелец"
+        )
+    price = CHANNEL_PROMOTION_PRICES[payload.days]
+    wallet = await _wallet_for_update(session, me.id)
+    _ledger_change(
+        session,
+        wallet,
+        -price,
+        kind="channel_promotion",
+        description=f"Продвижение канала «{community.title}» на {payload.days} дн.",
+        correlation_id=uuid.uuid4(),
+        entity_type="community",
+        entity_id=str(community.id),
+    )
+    start = community.promoted_until if _is_promoted(community) else None
+    if start is not None and start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    community.promoted_until = (start or utcnow()) + timedelta(days=payload.days)
+    await session.commit()
+    await session.refresh(community)
+    return await render_community(session, community, me)
+
+
+# A new channel's address: 3 to 32 characters, a letter first, then letters, digits and _.
+CHANNEL_SLUG_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,31}$")
+
+
+@app.get(
+    "/api/communities/slug-available", response_model=SlugAvailability, tags=["communities"]
+)
+async def check_channel_slug(
+    session: SessionDep,
+    me: CurrentUser,
+    slug: Annotated[str, Query(min_length=1, max_length=64)],
+) -> SlugAvailability:
+    """
+    Whether «Новый канал» may take this address, asked while the owner types.
+
+    The same rules the create call applies, so a green tick here is never refused there.
+    """
+    wanted = slug.strip().removeprefix("@").lower()
+    if not CHANNEL_SLUG_PATTERN.fullmatch(wanted):
+        return SlugAvailability(
+            slug=wanted,
+            available=False,
+            reason="Ссылка: 3–32 символа — латиница, цифры и _, первой идёт буква",
+        )
+    reason = await _handle_conflict(session, wanted, user_id=me.id)
+    if reason is None:
+        reserved = await session.scalar(
+            select(func.count()).select_from(User).where(func.lower(User.username) == wanted)
+        )
+        if reserved:
+            # My own username: a person and a channel never share one address.
+            reason = "Это имя пользователя уже занято"
+    return SlugAvailability(slug=wanted, available=reason is None, reason=reason)
 
 
 @app.post(
@@ -10884,9 +13792,13 @@ async def read_communities(
 async def create_community(
     payload: CommunityCreate, session: SessionDep, me: CurrentUser
 ) -> CommunityOut:
-    # A channel's address is a handle like any other, so it cannot already be an account, another
-    # channel or somebody else's collectible.
+    # A channel's address is a handle like any other, so it cannot already be an account (mine
+    # included), another channel or somebody else's collectible.
     await _refuse_taken_handle(session, payload.slug, user_id=me.id)
+    if payload.slug.lower() == me.username.lower():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Это имя пользователя уже занято"
+        )
     community = Community(
         slug=payload.slug,
         title=payload.title.strip(),
@@ -10938,6 +13850,31 @@ async def _resolve_community(session: AsyncSession, slug: str) -> Community | No
         )
     )
     return await session.get(Community, attached) if attached else None
+
+
+async def _can_manage_community(session: AsyncSession, community: Community, me: User) -> bool:
+    """The owner, or a subscriber the owner made an administrator."""
+    if community.owner_id == me.id:
+        return True
+    role = await session.scalar(
+        select(CommunityMember.role).where(
+            CommunityMember.community_id == community.id, CommunityMember.user_id == me.id
+        )
+    )
+    return role == "admin"
+
+
+async def _managed_community(session: AsyncSession, slug: str, me: User) -> Community:
+    """A channel the caller runs — as its owner or an administrator — or the right refusal."""
+    community = await _resolve_community(session, slug)
+    if community is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
+    if not await _can_manage_community(session, community, me):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Это доступно владельцу и администраторам канала",
+        )
+    return community
 
 
 async def _owned_community(session: AsyncSession, slug: str, me: User) -> Community:
@@ -11134,13 +14071,7 @@ async def update_community(
 
     The slug stays fixed: it is the channel's address, and links already point at it.
     """
-    community = await _resolve_community(session, slug)
-    if community is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
-    if community.owner_id != me.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Настройки канала доступны владельцу"
-        )
+    community = await _managed_community(session, slug, me)
     # Only the optional columns accept NULL; `title` and `description` are not nullable, so an
     # emptied description stays an empty string rather than breaking the row.
     nullable = {"category", "location", "website_url", "avatar_url", "cover_url"}
@@ -11152,6 +14083,214 @@ async def update_community(
     await session.commit()
     await session.refresh(community)
     return await render_community(session, community, me)
+
+
+@app.post("/api/communities/{slug}/avatar", response_model=CommunityOut, tags=["communities"])
+async def upload_community_avatar(
+    slug: str, session: SessionDep, me: CurrentUser, file: Annotated[UploadFile, File()]
+) -> CommunityOut:
+    """The channel's picture — the camera circle in «Новый канал» and in its settings."""
+    return await _save_community_media(slug, file, "community-avatars", session, me)
+
+
+@app.post("/api/communities/{slug}/cover", response_model=CommunityOut, tags=["communities"])
+async def upload_community_cover(
+    slug: str, session: SessionDep, me: CurrentUser, file: Annotated[UploadFile, File()]
+) -> CommunityOut:
+    """The wide picture at the top of «Настройки канала»."""
+    return await _save_community_media(slug, file, "community-covers", session, me)
+
+
+async def _save_community_media(
+    slug: str, file: UploadFile, folder: str, session: AsyncSession, me: User
+) -> CommunityOut:
+    community = await _managed_community(session, slug, me)
+    kind = (file.content_type or "").lower()
+    url = (
+        await _store_video(file, folder, community.id)
+        if kind.startswith("video/")
+        else await _store_image(file, folder, community.id)
+    )
+    if folder == "community-avatars":
+        community.avatar_url = url
+    else:
+        community.cover_url = url
+    await session.commit()
+    await session.refresh(community)
+    return await render_community(session, community, me)
+
+
+# How many people besides the owner may run one channel.
+MAX_CHANNEL_ADMINS = 10
+
+
+@app.get(
+    "/api/communities/{slug}/members",
+    response_model=list[CommunityMemberOut],
+    tags=["communities"],
+)
+async def read_community_members(
+    slug: str,
+    session: SessionDep,
+    me: CurrentUser,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+) -> list[CommunityMemberOut]:
+    """«Подписчики»: the owner, then administrators, then everyone else, newest first."""
+    community = await _resolve_community(session, slug)
+    if community is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
+    if community.is_private and not await session.scalar(
+        select(CommunityMember.id).where(
+            CommunityMember.community_id == community.id, CommunityMember.user_id == me.id
+        )
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Это закрытое сообщество")
+    rows = (
+        await session.execute(
+            select(CommunityMember, User)
+            .join(User, User.id == CommunityMember.user_id)
+            .where(CommunityMember.community_id == community.id)
+            .order_by(CommunityMember.joined_at.desc())
+            .limit(limit)
+        )
+    ).all()
+    rank = {"owner": 0, "admin": 1}
+    members = [
+        CommunityMemberOut(
+            user=compact_user(user),
+            role="owner"
+            if user.id == community.owner_id
+            else "admin"
+            if member.role == "admin"
+            else "member",
+            joined_at=member.joined_at,
+        )
+        for member, user in rows
+    ]
+    return sorted(members, key=lambda item: rank.get(item.role, 2))
+
+
+@app.post(
+    "/api/communities/{slug}/admins",
+    response_model=list[CommunityMemberOut],
+    tags=["communities"],
+)
+async def add_community_admin(
+    slug: str, payload: CommunityAdminAdd, session: SessionDep, me: CurrentUser
+) -> list[CommunityMemberOut]:
+    """
+    Make a subscriber an administrator: they may post, add stories and change the settings.
+
+    Only a subscriber, so nobody is put in charge of a channel they never chose to follow.
+    """
+    community = await _owned_community(session, slug, me)
+    wanted = payload.username.strip().removeprefix("@").lower()
+    user = await session.scalar(select(User).where(func.lower(User.username) == wanted))
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"@{wanted} не найден"
+        )
+    if user.id == community.owner_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Владелец уже управляет каналом"
+        )
+    member = await session.scalar(
+        select(CommunityMember).where(
+            CommunityMember.community_id == community.id, CommunityMember.user_id == user.id
+        )
+    )
+    if member is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"@{user.username} должен сначала подписаться на канал",
+        )
+    if member.role != "admin":
+        admins = await session.scalar(
+            select(func.count())
+            .select_from(CommunityMember)
+            .where(
+                CommunityMember.community_id == community.id, CommunityMember.role == "admin"
+            )
+        )
+        if (admins or 0) >= MAX_CHANNEL_ADMINS:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Не больше {MAX_CHANNEL_ADMINS} администраторов",
+            )
+        member.role = "admin"
+        await session.commit()
+    return await read_community_members(community.slug, session, me)
+
+
+@app.delete(
+    "/api/communities/{slug}/admins/{username}",
+    response_model=list[CommunityMemberOut],
+    tags=["communities"],
+)
+async def remove_community_admin(
+    slug: str, username: str, session: SessionDep, me: CurrentUser
+) -> list[CommunityMemberOut]:
+    """Take the rights back; the person stays subscribed."""
+    community = await _owned_community(session, slug, me)
+    wanted = username.strip().removeprefix("@").lower()
+    member = await session.scalar(
+        select(CommunityMember)
+        .join(User, User.id == CommunityMember.user_id)
+        .where(
+            CommunityMember.community_id == community.id,
+            func.lower(User.username) == wanted,
+        )
+    )
+    if member is not None and member.role == "admin":
+        member.role = "member"
+        await session.commit()
+    return await read_community_members(community.slug, session, me)
+
+
+@app.get("/api/communities/{slug}/gifts", response_model=list[GiftOut], tags=["communities"])
+async def read_community_gifts(slug: str, session: SessionDep, me: CurrentUser) -> list[GiftOut]:
+    """
+    The channel's «Подарки» tab: gifts sent to it, and its owner's own put on show here.
+
+    Only while the owner holds them — a gift sold or given away has left the channel.
+    """
+    community = await _resolve_community(session, slug)
+    if community is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
+    owner = await session.get(User, community.owner_id)
+    if owner is None:
+        return []
+    gifts = (
+        await session.scalars(
+            select(Gift)
+            .where(Gift.community_id == community.id, Gift.owner_id == community.owner_id)
+            .order_by(Gift.pinned_at.desc().nullslast(), Gift.received_at.desc())
+            .limit(120)
+        )
+    ).all()
+    return [await render_gift(session, gift, owner, me) for gift in gifts]
+
+
+@app.put("/api/gifts/{gift_id}/channel", response_model=GiftOut, tags=["gifts"])
+async def set_gift_channel(
+    gift_id: uuid.UUID, payload: GiftChannelUpdate, session: SessionDep, me: CurrentUser
+) -> GiftOut:
+    """Put one of your gifts on a channel you own, or take it off."""
+    gift = await session.get(Gift, gift_id)
+    if gift is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
+    if gift.owner_id != me.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Вы не владеете этим подарком"
+        )
+    if payload.community_slug is None:
+        gift.community_id = None
+    else:
+        channel = await _owned_community(session, payload.community_slug, me)
+        gift.community_id = channel.id
+    await session.commit()
+    await session.refresh(gift)
+    return await render_gift(session, gift, me, me)
 
 
 @app.post("/api/communities/{slug}/join", response_model=CommunityOut, tags=["communities"])
@@ -11255,10 +14394,10 @@ async def read_community_stories(
     slug: str, session: SessionDep, me: CurrentUser
 ) -> list[ProfileStoryOut]:
     """Stories the channel itself published, newest first, expired ones left out."""
-    del me
     community = await _resolve_community(session, slug)
     if community is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
+    await _require_community_content_access(session, community.id, me.id)
     rows = (
         await session.execute(
             select(ProfileStory, User)
@@ -11292,10 +14431,10 @@ async def create_community_post(
     community = await _resolve_community(session, slug)
     if community is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщество не найдено")
-    if community.owner_id != me.id:
+    if not await _can_manage_community(session, community, me):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Публиковать в сообществе может только владелец",
+            detail="Публиковать в канале могут владелец и администраторы",
         )
     await _check_post_size(session, me, payload.content, payload.image_urls)
     publish_at = await _resolve_publish_at(session, me, payload.publish_at)
@@ -11308,16 +14447,20 @@ async def create_community_post(
         image_urls=gallery or ([payload.image_url] if payload.image_url else None),
         video_url=payload.video_url,
         poll_options=_poll_options(payload),
+        poll_duration_days=payload.poll_duration_days,
         file_url=payload.file_url,
         file_name=payload.file_name,
         file_size=payload.file_size,
         sensitive=payload.sensitive,
+        background=payload.background,
         link_url=payload.link_url,
         link_title=(payload.link_title or None),
         music=await resolve_post_music(payload.content),
         publish_at=publish_at,
     )
-    session.add(post)
+    replay = await _insert_publication(session, me, post, payload)
+    if replay is not None:
+        return replay
     await session.commit()
     await session.refresh(post)
     return await render_post(session, post, me, me, community=community)
@@ -12649,8 +15792,10 @@ def gift_model_out(
     model: GiftModel, minted: dict[str, int], resale: dict[str, list[int]]
 ) -> GiftModelOut:
     made = minted.get(model.slug, 0)
-    remaining = max(0, model.edition_size - made)
+    regular = is_regular_design(model.slug)
+    remaining = None if regular else max(0, model.edition_size - made)
     prices = resale.get(model.slug, [])
+    design = DESIGN_BY_SLUG.get(model.slug)
     pools = (
         list(model.models_pool or []),
         list(model.backdrops_pool or []),
@@ -12666,11 +15811,12 @@ def gift_model_out(
         rarity=model.rarity,
         price_stars=model.price_stars,
         upgrade_price_stars=(
-            DESIGN_BY_SLUG[model.slug].upgrade_price_stars
-            if model.slug in DESIGN_BY_SLUG
+            design.upgrade_price_stars
+            if design is not None
             else max(25, round(model.price_stars / 4 / 5) * 5)
         ),
-        edition_size=model.edition_size,
+        can_upgrade=bool(design and design.can_upgrade),
+        edition_size=0 if regular else model.edition_size,
         minted=made,
         remaining=remaining,
         limited=model.limited,
@@ -12701,7 +15847,7 @@ def sort_catalog(rows: list[GiftModelOut], sort: str) -> list[GiftModelOut]:
     if sort == "rarity":
         return sorted(rows, key=lambda row: (RARITY_RANK.get(row.rarity, 9), -row.price_stars))
     if sort == "supply":
-        return sorted(rows, key=lambda row: (row.edition_size, row.name))
+        return sorted(rows, key=lambda row: (row.remaining is None, row.edition_size, row.name))
     return rows
 
 
@@ -12842,24 +15988,39 @@ def market_item_out(
         owner=compact_user(owner),
         listed_at=gift.listed_at,
         is_mine=gift.owner_id == me.id,
+        upgraded=gift.upgraded_at is not None,
     )
 
 
-async def listed_gifts(
-    session: AsyncSession, me: User, *, design: str | None = None, limit: int = 60
-) -> list[GiftMarketOut]:
-    """Everything currently for sale outright, newest listing first."""
+def gift_listings_query(design: str | None) -> Select[tuple[Gift, User, GiftCollectible]]:
     query = (
         select(Gift, User, GiftCollectible)
+        .select_from(Gift)
         .join(User, Gift.owner_id == User.id)
         .outerjoin(GiftCollectible, GiftCollectible.gift_id == Gift.id)
         .where(Gift.sale_price_stars.is_not(None))
-        .order_by(Gift.listed_at.desc().nullslast(), Gift.sale_price_stars)
-        .limit(limit)
     )
-    if design:
-        query = query.where(Gift.slug.like(f"{design}-%"))
-    rows = (await session.execute(query)).all()
+    if design is not None:
+        # A mint appends its numeric serial; older copies may have only the design name.
+        query = query.where(Gift.slug.regexp_match(rf"^{re.escape(design)}(-[0-9]+)?$"))
+    return query
+
+
+async def listed_gifts(
+    session: AsyncSession,
+    me: User,
+    query: Select[tuple[Gift, User, GiftCollectible]],
+    *,
+    sort: str = "recent",
+) -> list[GiftMarketOut]:
+    order = {
+        "recent": (Gift.listed_at.desc().nullslast(), Gift.sale_price_stars),
+        "price-asc": (Gift.sale_price_stars.asc(), Gift.serial_number),
+        "price-desc": (Gift.sale_price_stars.desc(), Gift.serial_number),
+        "number": (Gift.serial_number.asc(), Gift.sale_price_stars),
+    }
+    page = query.order_by(*order[sort], Gift.id)
+    rows = (await session.execute(page)).all()
     return [market_item_out(gift, owner, collectible, me) for gift, owner, collectible in rows]
 
 
@@ -12877,14 +16038,1806 @@ async def read_gift_market(
     Offers ask an owner to consider a number; a listing is an answer already given, so this
     is the shelf where "купить" means one action instead of a negotiation.
     """
-    items = await listed_gifts(
-        session, me, design=design.strip().lower() if design else None, limit=limit
+    query = gift_listings_query(design.strip().lower() if design else None)
+    return await listed_gifts(session, me, query.limit(limit), sort=sort)
+
+
+# Gift auctions — an owner's lot, as the reference runs them.
+AUCTION_STEP_PERCENT = 5
+# A bid this close to the end pushes the end back to this far away, so a lot cannot be sniped.
+AUCTION_SNIPE_WINDOW = timedelta(minutes=1)
+AUCTION_SWEEP_SECONDS = 30
+
+
+def _next_min_bid(auction: GiftAuction) -> int:
+    if auction.current_bid is None:
+        return auction.start_price
+    return max(
+        auction.current_bid + 1, -(-auction.current_bid * (100 + AUCTION_STEP_PERCENT) // 100)
     )
-    if sort == "price-asc":
-        items.sort(key=lambda item: item.price_stars)
-    elif sort == "price-desc":
-        items.sort(key=lambda item: -item.price_stars)
-    return items
+
+
+async def _active_auction_id(session: AsyncSession, gift_id: uuid.UUID) -> uuid.UUID | None:
+    return await session.scalar(
+        select(GiftAuction.id).where(
+            GiftAuction.gift_id == gift_id, GiftAuction.status == "active"
+        )
+    )
+
+
+async def _refuse_auctioned(session: AsyncSession, gift_ids: list[uuid.UUID]) -> None:
+    """A gift on the block belongs to the auction until it ends."""
+    if not gift_ids:
+        return
+    busy = await session.scalar(
+        select(GiftAuction.id).where(
+            GiftAuction.gift_id.in_(gift_ids), GiftAuction.status == "active"
+        )
+    )
+    if busy is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Подарок выставлен на аукцион"
+        )
+
+
+async def render_auction(
+    session: AsyncSession, auction: GiftAuction, me: User, *, with_bids: bool = False
+) -> GiftAuctionOut:
+    gift = await session.get(Gift, auction.gift_id)
+    seller = await session.get(User, auction.seller_id)
+    if gift is None or seller is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Лот не найден")
+    collectible = await session.get(GiftCollectible, gift.id)
+    lot = market_item_out(gift, seller, collectible, me)
+    lot.price_stars = auction.current_bid or auction.start_price
+    leader = (
+        await session.get(User, auction.current_bidder_id) if auction.current_bidder_id else None
+    )
+    bids: list[GiftAuctionBidOut] = []
+    if with_bids:
+        rows = (
+            await session.execute(
+                select(GiftAuctionBid, User)
+                .join(User, User.id == GiftAuctionBid.bidder_id)
+                .where(GiftAuctionBid.auction_id == auction.id)
+                .order_by(GiftAuctionBid.amount.desc(), GiftAuctionBid.created_at)
+                .limit(50)
+            )
+        ).all()
+        bids = [
+            GiftAuctionBidOut(
+                id=bid.id, bidder=compact_user(user), amount=bid.amount, created_at=bid.created_at
+            )
+            for bid, user in rows
+        ]
+    return GiftAuctionOut(
+        id=auction.id,
+        lot=lot,
+        seller=compact_user(seller),
+        start_price=auction.start_price,
+        current_bid=auction.current_bid,
+        next_min_bid=_next_min_bid(auction),
+        bids_count=auction.bids_count,
+        status=auction.status,  # type: ignore[arg-type]
+        started_at=auction.started_at,
+        ends_at=auction.ends_at,
+        winner=compact_user(leader) if leader and auction.status == "sold" else None,
+        is_mine=auction.seller_id == me.id,
+        leading=auction.current_bidder_id == me.id,
+        bids=bids,
+    )
+
+
+async def _settle_auction(session: AsyncSession, auction: GiftAuction) -> bool:
+    """
+    Close a lot whose time is up: the gift goes to the leading bid, the held stars to the seller.
+
+    The status is claimed first, so two sweeps or a sweep and a late page load settle it once.
+    """
+    if auction.status != "active" or _as_utc(auction.ends_at) > utcnow():
+        return False
+    outcome = "sold" if auction.current_bidder_id and auction.current_bid else "unsold"
+    claimed = await session.scalar(
+        update(GiftAuction)
+        .where(GiftAuction.id == auction.id, GiftAuction.status == "active")
+        .values(status=outcome, settled_at=utcnow())
+        .returning(GiftAuction.id)
+    )
+    if claimed is None:
+        return False
+    gift = await session.get(Gift, auction.gift_id)
+    if gift is None:
+        return True
+    title = f"«{gift.name}» #{gift.serial_number}"
+    if outcome == "unsold":
+        session.add(
+            Notification(
+                user_id=auction.seller_id,
+                actor_id=None,
+                kind=NotificationKind.GIFT,
+                text=f"Аукцион {title} завершился без ставок — подарок остаётся у вас",
+                entity_id=str(gift.id),
+            )
+        )
+        return True
+    winner_id = auction.current_bidder_id
+    price = auction.current_bid or 0
+    if winner_id is None:  # «sold» was decided from a leader, so this cannot happen
+        return True
+    seller_wallet = await _wallet_for_update(session, auction.seller_id)
+    _ledger_change(
+        session,
+        seller_wallet,
+        price,
+        kind="gift_auction_sale",
+        description=f"Аукцион {gift.name} #{gift.serial_number}",
+        correlation_id=auction.id,
+        counterparty_id=winner_id,
+        entity_type="gift",
+        entity_id=str(gift.id),
+    )
+    await session.execute(
+        delete(GiftShowcase).where(
+            GiftShowcase.user_id == auction.seller_id, GiftShowcase.gift_id == gift.id
+        )
+    )
+    now = utcnow()
+    session.add(
+        GiftTransfer(
+            gift_id=gift.id,
+            from_user_id=auction.seller_id,
+            to_user_id=winner_id,
+            note=f"Аукцион: победная ставка {price} Stars",
+            transferred_at=now,
+        )
+    )
+    gift.owner_id = winner_id
+    gift.received_at = now
+    gift.sale_price_stars = None
+    gift.listed_at = None
+    gift.message = None
+    gift.sender_id = auction.seller_id
+    gift.sender_hidden = False
+    await _release_gift_offers(session, GiftOffer.gift_id == gift.id)
+    session.add_all(
+        [
+            Notification(
+                user_id=winner_id,
+                actor_id=auction.seller_id,
+                kind=NotificationKind.GIFT,
+                text=f"Вы выиграли аукцион: {title} за {price} ★",
+                entity_id=str(gift.id),
+            ),
+            Notification(
+                user_id=auction.seller_id,
+                actor_id=winner_id,
+                kind=NotificationKind.GIFT,
+                text=f"Аукцион {title} завершён: продано за {price} ★",
+                entity_id=str(gift.id),
+            ),
+        ]
+    )
+    return True
+
+
+async def _settle_due_auctions(session: AsyncSession) -> int:
+    """Every lot whose timer has run out. Compared in Python, like the presence sweep."""
+    active = (
+        await session.scalars(select(GiftAuction).where(GiftAuction.status == "active"))
+    ).all()
+    settled = 0
+    for auction in active:
+        if await _settle_auction(session, auction):
+            settled += 1
+    if settled:
+        await session.commit()
+    return settled
+
+
+async def _settle_auctions_forever() -> None:
+    while True:
+        await asyncio.sleep(AUCTION_SWEEP_SECONDS)
+        try:
+            async with SessionFactory() as session:
+                await _settle_due_auctions(session)
+                await _expire_offers(session)
+                await _advance_due_releases(session)
+                await award_referral_contest(session)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # a housekeeping sweep must not take the app down
+            logging.getLogger("gram.auctions").exception("auction sweep failed")
+
+
+@app.post(
+    "/api/gifts/{gift_id}/auction",
+    response_model=GiftAuctionOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["gifts"],
+)
+async def start_gift_auction(
+    gift_id: uuid.UUID, payload: GiftAuctionCreate, session: SessionDep, me: CurrentUser
+) -> GiftAuctionOut:
+    """Put an owned collectible on the block for a start price and a time."""
+    gift = await session.scalar(select(Gift).where(Gift.id == gift_id).with_for_update())
+    if gift is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
+    if gift.owner_id != me.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Вы не владеете этим подарком"
+        )
+    if gift.upgraded_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="На аукцион выставляются только улучшенные подарки",
+        )
+    if gift.sale_price_stars is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Сначала снимите подарок с продажи",
+        )
+    await _refuse_auctioned(session, [gift.id])
+    now = utcnow()
+    auction = GiftAuction(
+        gift_id=gift.id,
+        seller_id=me.id,
+        start_price=payload.start_price,
+        started_at=now,
+        ends_at=now + timedelta(hours=payload.hours),
+    )
+    session.add(auction)
+    await session.commit()
+    await session.refresh(auction)
+    return await render_auction(session, auction, me, with_bids=True)
+
+
+@app.get("/api/gifts/auctions", response_model=list[GiftAuctionOut], tags=["gifts"])
+async def read_gift_auctions(session: SessionDep, me: CurrentUser) -> list[GiftAuctionOut]:
+    """Running lots, the ones ending soonest first — the «Аукционы» tab."""
+    await _settle_due_auctions(session)
+    rows = (
+        await session.scalars(
+            select(GiftAuction)
+            .where(GiftAuction.status == "active")
+            .order_by(GiftAuction.ends_at)
+            .limit(60)
+        )
+    ).all()
+    return [await render_auction(session, auction, me) for auction in rows]
+
+
+@app.get("/api/gifts/auctions/{auction_id}", response_model=GiftAuctionOut, tags=["gifts"])
+async def read_gift_auction(
+    auction_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> GiftAuctionOut:
+    auction = await session.get(GiftAuction, auction_id)
+    if auction is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Лот не найден")
+    if await _settle_auction(session, auction):
+        await session.commit()
+        await session.refresh(auction)
+    return await render_auction(session, auction, me, with_bids=True)
+
+
+@app.post(
+    "/api/gifts/auctions/{auction_id}/bids", response_model=GiftAuctionOut, tags=["gifts"]
+)
+async def bid_on_gift_auction(
+    auction_id: uuid.UUID, payload: GiftAuctionBidCreate, session: SessionDep, me: CurrentUser
+) -> GiftAuctionOut:
+    """
+    Raise the lot. The stars leave now; whoever led before gets theirs back at once.
+
+    The lot row is claimed by the bid count it was read with, so two bids against the same
+    price cannot both win: the second is told the price moved.
+    """
+    auction = await session.get(GiftAuction, auction_id)
+    if auction is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Лот не найден")
+    if await _settle_auction(session, auction):
+        await session.commit()
+    if auction.status != "active":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Аукцион уже завершён")
+    if auction.seller_id == me.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя ставить на свой лот"
+        )
+    minimum = _next_min_bid(auction)
+    if payload.amount < minimum:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"Ставка должна быть от {minimum} ★"
+        )
+    previous_bidder = auction.current_bidder_id
+    previous_bid = auction.current_bid
+    now = utcnow()
+    ends_at = _as_utc(auction.ends_at)
+    if ends_at - now < AUCTION_SNIPE_WINDOW:
+        ends_at = now + AUCTION_SNIPE_WINDOW
+    claimed = await session.scalar(
+        update(GiftAuction)
+        .where(
+            GiftAuction.id == auction.id,
+            GiftAuction.status == "active",
+            GiftAuction.bids_count == auction.bids_count,
+        )
+        .values(
+            current_bid=payload.amount,
+            current_bidder_id=me.id,
+            bids_count=auction.bids_count + 1,
+            ends_at=ends_at,
+        )
+        .returning(GiftAuction.id)
+    )
+    if claimed is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Ставку перебили — обновите лот"
+        )
+    gift = await session.get(Gift, auction.gift_id)
+    title = f"{gift.name} #{gift.serial_number}" if gift else "подарок"
+    # Ordered by id so two bids take the same locks in the same sequence.
+    owners = sorted({me.id, *([previous_bidder] if previous_bidder else [])}, key=str)
+    wallets = {user_id: await _wallet_for_update(session, user_id) for user_id in owners}
+    if previous_bidder and previous_bid:
+        _ledger_change(
+            session,
+            wallets[previous_bidder],
+            previous_bid,
+            kind="gift_auction_refund",
+            description=f"Ставку перебили: {title}",
+            correlation_id=auction.id,
+            entity_type="gift_auction",
+            entity_id=str(auction.id),
+        )
+    _ledger_change(
+        session,
+        wallets[me.id],
+        -payload.amount,
+        kind="gift_auction_bid",
+        description=f"Ставка на аукционе: {title}",
+        correlation_id=auction.id,
+        counterparty_id=auction.seller_id,
+        entity_type="gift_auction",
+        entity_id=str(auction.id),
+    )
+    session.add(GiftAuctionBid(auction_id=auction.id, bidder_id=me.id, amount=payload.amount))
+    if previous_bidder and previous_bidder != me.id:
+        session.add(
+            Notification(
+                user_id=previous_bidder,
+                actor_id=me.id,
+                kind=NotificationKind.GIFT,
+                text=f"Вашу ставку на {title} перебили: {payload.amount} ★. Звёзды вернулись",
+                entity_id=str(auction.gift_id),
+            )
+        )
+    await session.commit()
+    await session.refresh(auction)
+    return await render_auction(session, auction, me, with_bids=True)
+
+
+@app.post(
+    "/api/gifts/auctions/{auction_id}/cancel", response_model=GiftAuctionOut, tags=["gifts"]
+)
+async def cancel_gift_auction(
+    auction_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> GiftAuctionOut:
+    """The seller may take a lot back while nobody has bid on it."""
+    auction = await session.get(GiftAuction, auction_id)
+    if auction is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Лот не найден")
+    if auction.seller_id != me.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Это не ваш лот")
+    claimed = await session.scalar(
+        update(GiftAuction)
+        .where(
+            GiftAuction.id == auction.id,
+            GiftAuction.status == "active",
+            GiftAuction.bids_count == 0,
+        )
+        .values(status="cancelled", settled_at=utcnow())
+        .returning(GiftAuction.id)
+    )
+    if claimed is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Лот со ставками отменить нельзя — дождитесь конца",
+        )
+    await session.commit()
+    await session.refresh(auction)
+    return await render_auction(session, auction, me, with_bids=True)
+
+
+# Round releases — GRAM's own auctions of new gifts, as the reference runs them.
+
+
+def _per_round(release: GiftRelease) -> int:
+    return -(-release.total_gifts // release.rounds)
+
+
+def _ranked_bids(release_id: uuid.UUID) -> Select[tuple[GiftReleaseBid]]:
+    return (
+        select(GiftReleaseBid)
+        .where(GiftReleaseBid.release_id == release_id, GiftReleaseBid.status == "active")
+        .order_by(GiftReleaseBid.amount.desc(), GiftReleaseBid.raised_at, GiftReleaseBid.id)
+    )
+
+
+async def _refund_release_bid(session: AsyncSession, bid: GiftReleaseBid, title: str) -> None:
+    wallet = await _wallet_for_update(session, bid.bidder_id)
+    _ledger_change(
+        session,
+        wallet,
+        bid.amount,
+        kind="gift_release_refund",
+        description=f"Возврат ставки: {title}",
+        correlation_id=bid.id,
+        entity_type="gift_release",
+        entity_id=str(bid.release_id),
+    )
+    bid.status = "refunded"
+
+
+async def _award_release_round(session: AsyncSession, release: GiftRelease) -> None:
+    """Give this round's gifts to the best bids; a mint that fails returns that bid instead."""
+    model = await session.scalar(select(GiftModel).where(GiftModel.slug == release.model_slug))
+    places = min(_per_round(release), release.gifts_left)
+    winners = (await session.scalars(_ranked_bids(release.id).limit(places))).all()
+    for bid in winners:
+        bidder = await session.get(User, bid.bidder_id)
+        if model is None or bidder is None:
+            await _refund_release_bid(session, bid, release.title)
+            continue
+        try:
+            gift = await _mint_gift(session, model, owner=bidder, buyer=bidder, free=True)
+        except HTTPException:
+            await _refund_release_bid(session, bid, release.title)
+            continue
+        bid.status = "won"
+        bid.won_round = release.current_round
+        bid.gift_id = gift.id
+        release.gifts_left -= 1
+        session.add(
+            Notification(
+                user_id=bid.bidder_id,
+                actor_id=None,
+                kind=NotificationKind.GIFT,
+                text=(
+                    f"Ваша ставка {bid.amount} ★ выиграла в раунде {release.current_round}: "
+                    f"«{model.name}» #{gift.serial_number} теперь ваш"
+                ),
+                entity_id=str(gift.id),
+            )
+        )
+
+
+async def _finish_release(session: AsyncSession, release: GiftRelease, outcome: str) -> None:
+    """Close the release and return every bid that did not win."""
+    release.status = outcome
+    for bid in (await session.scalars(_ranked_bids(release.id))).all():
+        await _refund_release_bid(session, bid, release.title)
+        session.add(
+            Notification(
+                user_id=bid.bidder_id,
+                actor_id=None,
+                kind=NotificationKind.GIFT,
+                text=f"«{release.title}» завершён — ставка {bid.amount} ★ вернулась полностью",
+                entity_id=str(release.id),
+            )
+        )
+
+
+async def _advance_release(session: AsyncSession, release: GiftRelease) -> bool:
+    """
+    Bring a release up to now: start it, close every round whose time is up, finish it.
+
+    Each round is claimed by number before its winners are picked, so two sweeps (or a sweep and
+    a page load) can never pick a round twice. Returns whether anything changed.
+    """
+    now = utcnow()
+    changed = False
+    if release.status == "scheduled" and _as_utc(release.starts_at) <= now:
+        started = await session.scalar(
+            update(GiftRelease)
+            .where(GiftRelease.id == release.id, GiftRelease.status == "scheduled")
+            .values(
+                status="active",
+                current_round=1,
+                round_ends_at=_as_utc(release.starts_at)
+                + timedelta(minutes=release.round_minutes),
+            )
+            .returning(GiftRelease.id)
+        )
+        if started is None:
+            return False
+        await session.refresh(release)
+        changed = True
+    while (
+        release.status == "active"
+        and release.round_ends_at is not None
+        and _as_utc(release.round_ends_at) <= now
+    ):
+        claimed = await session.scalar(
+            update(GiftRelease)
+            .where(
+                GiftRelease.id == release.id,
+                GiftRelease.status == "active",
+                GiftRelease.awarded_round < release.current_round,
+            )
+            .values(awarded_round=release.current_round)
+            .returning(GiftRelease.id)
+        )
+        if claimed is None:
+            break
+        await _award_release_round(session, release)
+        changed = True
+        if release.current_round >= release.rounds or release.gifts_left <= 0:
+            await _finish_release(session, release, "finished")
+            break
+        release.current_round += 1
+        release.round_ends_at = _as_utc(release.round_ends_at) + timedelta(
+            minutes=release.round_minutes
+        )
+    if changed:
+        await session.commit()
+        await session.refresh(release)
+    return changed
+
+
+async def _advance_due_releases(session: AsyncSession) -> None:
+    open_releases = (
+        await session.scalars(
+            select(GiftRelease).where(GiftRelease.status.in_(["scheduled", "active"]))
+        )
+    ).all()
+    for release in open_releases:
+        await _advance_release(session, release)
+
+
+async def render_release(
+    session: AsyncSession, release: GiftRelease, me: User, *, with_bids: bool = False
+) -> GiftReleaseOut:
+    model = await session.scalar(select(GiftModel).where(GiftModel.slug == release.model_slug))
+    if model is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Дизайн не найден")
+    minted, resale = await catalog_metrics(session)
+    ranked = list((await session.scalars(_ranked_bids(release.id))).all())
+    places = min(_per_round(release), release.gifts_left)
+    mine = next((bid for bid in ranked if bid.bidder_id == me.id), None)
+    won = await session.scalar(
+        select(func.count())
+        .select_from(GiftReleaseBid)
+        .where(
+            GiftReleaseBid.release_id == release.id,
+            GiftReleaseBid.bidder_id == me.id,
+            GiftReleaseBid.status == "won",
+        )
+    )
+    shown: list[GiftReleaseBidOut] = []
+    if with_bids:
+        recent = (
+            await session.scalars(
+                select(GiftReleaseBid)
+                .where(GiftReleaseBid.release_id == release.id)
+                .order_by(
+                    (GiftReleaseBid.status == "active").desc(),
+                    GiftReleaseBid.amount.desc(),
+                    GiftReleaseBid.raised_at,
+                )
+                .limit(50)
+            )
+        ).all()
+        for bid in recent:
+            bidder = await session.get(User, bid.bidder_id)
+            if bidder is None:
+                continue
+            shown.append(
+                GiftReleaseBidOut(
+                    id=bid.id,
+                    bidder=compact_user(bidder),
+                    amount=bid.amount,
+                    status=bid.status,  # type: ignore[arg-type]
+                    won_round=bid.won_round,
+                    raised_at=bid.raised_at,
+                )
+            )
+    return GiftReleaseOut(
+        id=release.id,
+        design=gift_model_out(model, minted, resale),
+        title=release.title,
+        description=release.description,
+        total_gifts=release.total_gifts,
+        rounds=release.rounds,
+        per_round=_per_round(release),
+        round_minutes=release.round_minutes,
+        extension_seconds=release.extension_seconds,
+        min_bid=release.min_bid,
+        starts_at=release.starts_at,
+        status=release.status,  # type: ignore[arg-type]
+        current_round=release.current_round,
+        round_ends_at=release.round_ends_at,
+        gifts_left=release.gifts_left,
+        cutoff=ranked[places - 1].amount if places and len(ranked) >= places else None,
+        my_bid=mine.amount if mine else None,
+        my_rank=ranked.index(mine) + 1 if mine else None,
+        my_won=int(won or 0),
+        bids_count=len(ranked),
+        bids=shown,
+    )
+
+
+@app.get("/api/gifts/releases", response_model=list[GiftReleaseOut], tags=["gifts"])
+async def read_gift_releases(session: SessionDep, me: CurrentUser) -> list[GiftReleaseOut]:
+    """Upcoming and running round releases — the gold tiles of the «Аукционы» tab."""
+    await _advance_due_releases(session)
+    rows = (
+        await session.scalars(
+            select(GiftRelease)
+            .where(GiftRelease.status.in_(["scheduled", "active"]))
+            .order_by(GiftRelease.starts_at)
+            .limit(30)
+        )
+    ).all()
+    return [await render_release(session, release, me) for release in rows]
+
+
+@app.get("/api/gifts/releases/{release_id}", response_model=GiftReleaseOut, tags=["gifts"])
+async def read_gift_release(
+    release_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> GiftReleaseOut:
+    release = await session.get(GiftRelease, release_id)
+    if release is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Выпуск не найден")
+    await _advance_release(session, release)
+    return await render_release(session, release, me, with_bids=True)
+
+
+@app.post(
+    "/api/gifts/releases/{release_id}/bids", response_model=GiftReleaseOut, tags=["gifts"]
+)
+async def bid_on_gift_release(
+    release_id: uuid.UUID, payload: GiftAuctionBidCreate, session: SessionDep, me: CurrentUser
+) -> GiftReleaseOut:
+    """
+    Place or raise your bid. A new bid is paid in full, a raise pays only the difference.
+
+    Allowed before the start too («Ранняя ставка»). A bid that reaches the winning places in
+    the round's last moments extends the round, so nobody wins by waiting for the final second.
+    """
+    release = await session.get(GiftRelease, release_id)
+    if release is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Выпуск не найден")
+    await _advance_release(session, release)
+    if release.status not in {"scheduled", "active"}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Выпуск уже завершён")
+    if payload.amount < release.min_bid:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Ставка должна быть от {release.min_bid} ★",
+        )
+    now = utcnow()
+    mine = await session.scalar(
+        select(GiftReleaseBid).where(
+            GiftReleaseBid.release_id == release.id,
+            GiftReleaseBid.bidder_id == me.id,
+            GiftReleaseBid.status == "active",
+        )
+    )
+    previous = mine.amount if mine else 0
+    if mine is not None and payload.amount <= previous:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Новая ставка должна быть больше {previous} ★",
+        )
+    wallet = await _wallet_for_update(session, me.id)
+    if mine is None:
+        mine = GiftReleaseBid(release_id=release.id, bidder_id=me.id, amount=payload.amount)
+        session.add(mine)
+        await session.flush()
+    _ledger_change(
+        session,
+        wallet,
+        -(payload.amount - previous),
+        kind="gift_release_bid",
+        description=(
+            f"Ставка: {release.title}" if not previous else f"Повышение ставки: {release.title}"
+        ),
+        correlation_id=mine.id,
+        entity_type="gift_release",
+        entity_id=str(release.id),
+    )
+    mine.amount = payload.amount
+    mine.raised_at = now
+    await session.flush()
+    if release.status == "active" and release.round_ends_at is not None:
+        ends = _as_utc(release.round_ends_at)
+        window = timedelta(seconds=release.extension_seconds)
+        if window and ends - now < window:
+            ranked = list((await session.scalars(_ranked_bids(release.id))).all())
+            places = min(_per_round(release), release.gifts_left)
+            if mine in ranked[:places]:
+                release.round_ends_at = now + window
+    await session.commit()
+    await session.refresh(release)
+    return await render_release(session, release, me, with_bids=True)
+
+
+# Invites — «Пригласить друзей», as the reference runs them.
+REFERRAL_REWARD_DAYS = 3
+REFERRAL_SHARE_PERCENT = 20
+REFERRAL_MONTHLY_CAP = 10
+REFERRAL_DAYS_TO_QUALIFY = 3
+CONTEST_MIN_FRIENDS = 3
+# «Перевези друзей», every calendar month: places → stars and Premium days.
+CONTEST_PRIZES: tuple[tuple[int, int, int, int], ...] = (
+    (1, 1, 5000, 30),
+    (2, 3, 2000, 30),
+    (4, 10, 0, 30),
+)
+
+
+async def _invite_code(session: AsyncSession, user: User) -> str:
+    """The account's own link code, made once and kept: links already shared keep working."""
+    details = await session.get(UserProfileDetails, user.id)
+    if details is None:
+        details = UserProfileDetails(user_id=user.id)
+        session.add(details)
+    if not details.invite_code:
+        details.invite_code = secrets.token_urlsafe(6).replace("-", "a").replace("_", "b")
+        await session.flush()
+    return details.invite_code
+
+
+async def _attach_referral(session: AsyncSession, user: User, code: str | None) -> None:
+    """Record who brought a new account. An unknown or own code is simply ignored."""
+    cleaned = (code or "").strip()
+    if not cleaned:
+        return
+    inviter_id = await session.scalar(
+        select(UserProfileDetails.user_id).where(UserProfileDetails.invite_code == cleaned)
+    )
+    if inviter_id is None or inviter_id == user.id:
+        return
+    session.add(Referral(inviter_id=inviter_id, invitee_id=user.id))
+
+
+async def _grant_premium_days(session: AsyncSession, user_id: uuid.UUID, days: int) -> None:
+    """Add days to someone's Premium: extends a running one, starts a new one otherwise."""
+    now = utcnow()
+    entitlement = await session.scalar(
+        select(PremiumEntitlement)
+        .where(PremiumEntitlement.user_id == user_id, PremiumEntitlement.plan == "monthly")
+        .with_for_update()
+    )
+    if entitlement is None:
+        entitlement = PremiumEntitlement(user_id=user_id, plan="monthly", price_stars=0)
+        session.add(entitlement)
+    running = (
+        entitlement.active
+        and entitlement.expires_at is not None
+        and _as_utc(entitlement.expires_at) > now
+    )
+    if running:
+        entitlement.expires_at = _as_utc(entitlement.expires_at) + timedelta(days=days)
+    else:
+        entitlement.active = True
+        entitlement.started_at = now
+        entitlement.expires_at = now + timedelta(days=days)
+        entitlement.cancelled_at = None
+        entitlement.price_stars = 0
+
+
+async def _qualify_referral(session: AsyncSession, me: User, visit_days: int) -> None:
+    """
+    Count a friend once they have visited on three days and done something themselves.
+
+    Both get Premium days unless the inviter has had ten rewards this month already — the
+    friend still counts then, for the contest and for the purchase share.
+    """
+    if visit_days < REFERRAL_DAYS_TO_QUALIFY:
+        return
+    referral = await session.scalar(
+        select(Referral).where(Referral.invitee_id == me.id, Referral.qualified_at.is_(None))
+    )
+    if referral is None:
+        return
+    acted = await session.scalar(select(Post.id).where(Post.author_id == me.id).limit(1))
+    acted = acted or await session.scalar(
+        select(PostLike.id).where(PostLike.user_id == me.id).limit(1)
+    )
+    acted = acted or await session.scalar(
+        select(Message.id).where(Message.sender_id == me.id).limit(1)
+    )
+    if not acted:
+        return
+    now = utcnow()
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    rewarded_this_month = await session.scalar(
+        select(func.count())
+        .select_from(Referral)
+        .where(
+            Referral.inviter_id == referral.inviter_id,
+            Referral.rewarded.is_(True),
+            Referral.qualified_at >= month_start,
+        )
+    )
+    referral.qualified_at = now
+    if (rewarded_this_month or 0) >= REFERRAL_MONTHLY_CAP:
+        return
+    referral.rewarded = True
+    for user_id in (referral.inviter_id, me.id):
+        await _grant_premium_days(session, user_id, REFERRAL_REWARD_DAYS)
+    session.add_all(
+        [
+            Notification(
+                user_id=referral.inviter_id,
+                actor_id=me.id,
+                kind=NotificationKind.SYSTEM,
+                text=(
+                    f"{me.display_name} освоился в GRAM — вам обоим по "
+                    f"{REFERRAL_REWARD_DAYS} дня Premium"
+                ),
+                entity_id=str(me.id),
+            ),
+            Notification(
+                user_id=me.id,
+                actor_id=referral.inviter_id,
+                kind=NotificationKind.SYSTEM,
+                text=f"Вы освоились в GRAM — дарим {REFERRAL_REWARD_DAYS} дня Premium",
+                entity_id=str(referral.inviter_id),
+            ),
+        ]
+    )
+
+
+async def referral_purchase_share(
+    session: AsyncSession, buyer_id: uuid.UUID, stars: int
+) -> None:
+    """Give the inviter their share of a real Stars purchase — every one, with no end date."""
+    referral = await session.scalar(select(Referral).where(Referral.invitee_id == buyer_id))
+    share = stars * REFERRAL_SHARE_PERCENT // 100
+    if referral is None or share <= 0:
+        return
+    wallet = await _wallet_for_update(session, referral.inviter_id)
+    _ledger_change(
+        session,
+        wallet,
+        share,
+        kind="referral_share",
+        description=f"{REFERRAL_SHARE_PERCENT}% с покупки звёзд приглашённого друга",
+        correlation_id=uuid.uuid4(),
+        counterparty_id=buyer_id,
+        entity_type="referral",
+        entity_id=str(referral.id),
+    )
+    referral.earned_stars += share
+
+
+def _month_bounds(moment: datetime) -> tuple[datetime, datetime]:
+    start = moment.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    following = (start + timedelta(days=32)).replace(day=1)
+    return start, following
+
+
+async def _contest_leaders(
+    session: AsyncSession, start: datetime, end: datetime, limit: int = 10
+) -> list[tuple[uuid.UUID, int, int]]:
+    """Inviters by friends who settled in during the month, then by friends still on the way."""
+    qualified = (
+        await session.execute(
+            select(Referral.inviter_id, func.count())
+            .where(Referral.qualified_at >= start, Referral.qualified_at < end)
+            .group_by(Referral.inviter_id)
+        )
+    ).all()
+    pending = dict(
+        (
+            await session.execute(
+                select(Referral.inviter_id, func.count())
+                .where(
+                    Referral.qualified_at.is_(None),
+                    Referral.created_at >= start,
+                    Referral.created_at < end,
+                )
+                .group_by(Referral.inviter_id)
+            )
+        ).all()
+    )
+    ranked = sorted(
+        ((user_id, count, pending.get(user_id, 0)) for user_id, count in qualified),
+        key=lambda row: (-row[1], -row[2]),
+    )
+    return ranked[:limit]
+
+
+async def award_referral_contest(session: AsyncSession) -> None:
+    """Pay last month's places once: a prize row per month and place guards the payout."""
+    now = utcnow()
+    this_start, _ = _month_bounds(now)
+    last_start, last_end = _month_bounds(this_start - timedelta(days=1))
+    month = last_start.strftime("%Y-%m")
+    if await session.scalar(
+        select(ReferralContestPrize.id).where(ReferralContestPrize.month == month).limit(1)
+    ):
+        return
+    leaders = await _contest_leaders(session, last_start, last_end)
+    paid = False
+    for place, (user_id, qualified, _) in enumerate(leaders, start=1):
+        if qualified < CONTEST_MIN_FRIENDS:
+            continue
+        prize = next((row for row in CONTEST_PRIZES if row[0] <= place <= row[1]), None)
+        if prize is None:
+            continue
+        _, _, stars, days = prize
+        session.add(
+            ReferralContestPrize(
+                month=month, place=place, user_id=user_id, stars=stars, premium_days=days
+            )
+        )
+        if stars:
+            wallet = await _wallet_for_update(session, user_id)
+            _ledger_change(
+                session,
+                wallet,
+                stars,
+                kind="referral_contest",
+                description=f"«Перевези друзей», {month}: {place} место",
+                correlation_id=uuid.uuid4(),
+                entity_type="referral_contest",
+                entity_id=month,
+            )
+        if days:
+            await _grant_premium_days(session, user_id, days)
+        session.add(
+            Notification(
+                user_id=user_id,
+                actor_id=None,
+                kind=NotificationKind.SYSTEM,
+                text=f"«Перевези друзей» за {month}: {place} место — приз уже у вас",
+                entity_id=month,
+            )
+        )
+        paid = True
+    if paid:
+        await session.commit()
+
+
+@app.get("/api/invites", response_model=InviteOverviewOut, tags=["invites"])
+async def read_invites(session: SessionDep, me: CurrentUser) -> InviteOverviewOut:
+    """«Пригласить друзей»: my link, my friends, and where I stand this month."""
+    code = await _invite_code(session, me)
+    # A friend who acted after their third visit counts now, not on their next visit.
+    waiting = (
+        await session.execute(
+            select(User, UserProfileDetails)
+            .join(Referral, Referral.invitee_id == User.id)
+            .outerjoin(UserProfileDetails, UserProfileDetails.user_id == User.id)
+            .where(Referral.inviter_id == me.id, Referral.qualified_at.is_(None))
+        )
+    ).all()
+    for friend, details in waiting:
+        await _qualify_referral(session, friend, (details.streak_total if details else 0) or 0)
+    await session.commit()
+    rows = (
+        await session.execute(
+            select(Referral, User)
+            .join(User, User.id == Referral.invitee_id)
+            .where(Referral.inviter_id == me.id)
+            .order_by(Referral.created_at.desc())
+        )
+    ).all()
+    now = utcnow()
+    start, end = _month_bounds(now)
+    leaders = await _contest_leaders(session, start, end)
+    leader_users = {
+        user.id: user
+        for user in (
+            await session.scalars(select(User).where(User.id.in_([row[0] for row in leaders])))
+        ).all()
+    } if leaders else {}
+    rewards_this_month = sum(
+        1
+        for referral, _ in rows
+        if referral.rewarded and referral.qualified_at and _as_utc(referral.qualified_at) >= start
+    )
+    my_place = next((index for index, row in enumerate(leaders, 1) if row[0] == me.id), None)
+    return InviteOverviewOut(
+        code=code,
+        came=len(rows),
+        qualified=sum(1 for referral, _ in rows if referral.qualified_at),
+        earned_stars=sum(referral.earned_stars for referral, _ in rows),
+        reward_days=REFERRAL_REWARD_DAYS,
+        share_percent=REFERRAL_SHARE_PERCENT,
+        monthly_cap=REFERRAL_MONTHLY_CAP,
+        rewards_this_month=rewards_this_month,
+        friends=[
+            InviteFriendOut(
+                user=compact_user(user),
+                joined_at=referral.created_at,
+                qualified=referral.qualified_at is not None,
+                earned_stars=referral.earned_stars,
+            )
+            for referral, user in rows
+        ],
+        contest_ends_at=end,
+        contest_min_friends=CONTEST_MIN_FRIENDS,
+        prizes=[
+            InviteContestPrize(
+                places=str(first) if first == last else f"{first}–{last}",
+                stars=stars,
+                premium_days=days,
+            )
+            for first, last, stars, days in CONTEST_PRIZES
+        ],
+        leaders=[
+            InviteLeaderOut(
+                place=index,
+                user=compact_user(leader_users[user_id]),
+                qualified=qualified,
+                pending=pending,
+            )
+            for index, (user_id, qualified, pending) in enumerate(leaders, 1)
+            if user_id in leader_users
+        ],
+        my_place=my_place,
+    )
+
+
+# Winter Pass — the reference's seasonal pass. Terms and tables live in app/season_pass.py.
+
+
+def _period_start(period: str, now: datetime) -> tuple[datetime, str]:
+    if period == "season":
+        return winter.SEASON_STARTS, "season"
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "day":
+        return day, day.strftime("%Y-%m-%d")
+    monday = day - timedelta(days=day.weekday())
+    return monday, monday.strftime("%G-W%V")
+
+
+async def _task_count(
+    session: AsyncSession, me: User, action: str, since: datetime, until: datetime
+) -> int:
+    """
+    How much of one kind of thing someone did since a moment, counted from what is stored.
+
+    Only what is done for others counts, as on the reference: likes and comments on other
+    people's posts (each post once), messages, new follows. Your own posts count as posts.
+    """
+    if action == "payday":
+        query = select(func.count()).select_from(SeasonClaim).where(
+            SeasonClaim.user_id == me.id,
+            SeasonClaim.season == payday.CLAIM_NAMESPACE,
+            SeasonClaim.key.startswith("payday:"),
+            SeasonClaim.created_at >= since,
+            SeasonClaim.created_at <= until,
+            SeasonClaim.created_at < winter.SEASON_ENDS,
+        )
+    elif action == "message":
+        has_recipient = select(ChatMember.id).where(
+            ChatMember.chat_id == Message.chat_id, ChatMember.user_id != me.id
+        ).exists()
+        query = (
+            select(func.count())
+            .select_from(Message)
+            .join(Chat, Chat.id == Message.chat_id)
+            .where(
+                Message.sender_id == me.id,
+                Message.created_at >= since,
+                Message.created_at < until,
+                Message.is_service.is_(False),
+                Chat.kind != "saved",
+                has_recipient,
+            )
+        )
+    elif action == "like":
+        query = (
+            select(func.count(func.distinct(PostLike.post_id)))
+            .join(Post, Post.id == PostLike.post_id)
+            .where(
+                PostLike.user_id == me.id,
+                PostLike.created_at >= since,
+                PostLike.created_at < until,
+                Post.author_id != me.id,
+                Post.hidden_at.is_(None),
+            )
+        )
+    elif action == "repost":
+        query = (
+            select(func.count(func.distinct(PostRepost.post_id)))
+            .join(Post, Post.id == PostRepost.post_id)
+            .where(
+                PostRepost.user_id == me.id,
+                PostRepost.created_at >= since,
+                PostRepost.created_at < until,
+                Post.author_id != me.id,
+                Post.hidden_at.is_(None),
+            )
+        )
+    elif action == "comment":
+        query = (
+            select(func.count(func.distinct(PostComment.post_id)))
+            .join(Post, Post.id == PostComment.post_id)
+            .where(
+                PostComment.author_id == me.id,
+                PostComment.created_at >= since,
+                PostComment.created_at < until,
+                Post.author_id != me.id,
+                Post.hidden_at.is_(None),
+                PostComment.hidden_at.is_(None),
+                func.coalesce(PostComment.content_length, func.length(func.trim(PostComment.content)))
+                >= winter.COMMENT_MIN_CHARS,
+            )
+        )
+    elif action == "post":
+        query = select(func.count()).select_from(Post).where(
+            Post.author_id == me.id,
+            Post.created_at >= since,
+            Post.created_at < until,
+            Post.hidden_at.is_(None),
+            or_(
+                func.coalesce(Post.content_length, func.length(func.trim(Post.content))) >= winter.POST_MIN_CHARS,
+                Post.image_url.is_not(None),
+                Post.video_url.is_not(None),
+            ),
+        )
+    elif action == "follow":
+        query = select(func.count()).select_from(Follow).where(
+            Follow.follower_id == me.id, Follow.created_at >= since, Follow.created_at < until
+        )
+    elif action == "story":
+        query = select(func.count()).select_from(ProfileStory).where(
+            ProfileStory.author_id == me.id,
+            ProfileStory.community_id.is_(None),
+            ProfileStory.created_at >= since,
+            ProfileStory.created_at < until,
+        )
+    elif action == "gift":
+        # The catalogue ledger keeps the original recipient even after resale. Channel gifts
+        # use the owner's account too, because the channel itself does not own the item.
+        query = select(func.count()).select_from(StarLedger).where(
+            StarLedger.user_id == me.id,
+            StarLedger.kind == "gift_purchase",
+            StarLedger.entity_type == "gift_model",
+            StarLedger.counterparty_id.is_not(None),
+            StarLedger.counterparty_id != me.id,
+            StarLedger.amount < 0,
+            StarLedger.created_at >= since,
+            StarLedger.created_at < until,
+        )
+    else:
+        return 0
+    return int(await session.scalar(query) or 0)
+
+
+async def _pass_visit_count(
+    session: AsyncSession, me: User, period: str, since: datetime, until: datetime
+) -> int:
+    details = await session.get(UserProfileDetails, me.id)
+    seen = details.streak_updated_at if details else None
+    most_recent = _as_utc(seen) if seen else None
+    has_recent_visit = most_recent is not None and since <= most_recent < until
+    if period == "day":
+        return int(has_recent_visit)
+    # Completed daily visit tasks are the persisted proof of earlier visits in this season.
+    keys = set(
+        await session.scalars(
+            select(SeasonClaim.key).where(
+                SeasonClaim.user_id == me.id,
+                SeasonClaim.season == winter.SEASON_KEY,
+                SeasonClaim.key.startswith("task:visit:"),
+                SeasonClaim.created_at >= since,
+                SeasonClaim.created_at < until,
+            )
+        )
+    )
+    if has_recent_visit and most_recent is not None:
+        keys.add(f"task:visit:{most_recent.date().isoformat()}")
+    return len(keys)
+
+
+async def _pass_task_counts(
+    session: AsyncSession, me: User, now: datetime, passes: Collection[SeasonPass]
+) -> dict[tuple[str, str], int]:
+    if not passes or now < winter.SEASON_STARTS:
+        return {}
+    end = min(now, winter.SEASON_ENDS)
+    current_period = min(now, winter.SEASON_ENDS - timedelta(microseconds=1))
+    bought_at = min(_as_utc(row.bought_at) for row in passes)
+    counts = {}
+    for task in winter.TASKS:
+        group = (task.period, task.action)
+        if group in counts:
+            continue
+        start, _ = _period_start(task.period, current_period)
+        since = max(start, winter.SEASON_STARTS)
+        if task.period == "season":
+            since = max(since, bought_at)
+        if task.action == "visit":
+            counts[group] = await _pass_visit_count(session, me, task.period, since, end)
+        else:
+            counts[group] = await _task_count(session, me, task.action, since, end)
+    return counts
+
+
+async def _claim_pass_task_xp(
+    session: AsyncSession,
+    me: User,
+    passes: Collection[SeasonPass],
+    claimed: set[str],
+) -> int:
+    now = utcnow()
+    if not winter.season_open(now):
+        return 0
+    counts = await _pass_task_counts(session, me, now, passes)
+    xp = 0
+    for task in winter.TASKS:
+        _, period = _period_start(task.period, now)
+        key = f"task:{task.key}:{period}"
+        if key in claimed or counts[(task.period, task.action)] < task.target:
+            continue
+        claim = SeasonClaim(user_id=me.id, season=winter.SEASON_KEY, key=key)
+        if task.key == "visit":
+            details = await session.get(UserProfileDetails, me.id)
+            if details and details.streak_updated_at:
+                claim.created_at = _as_utc(details.streak_updated_at)
+        session.add(claim)
+        claimed.add(key)
+        xp += task.xp
+    return xp
+
+
+async def _season_claimed(session: AsyncSession, me: User) -> set[str]:
+    return set(
+        (
+            await session.scalars(
+                select(SeasonClaim.key).where(
+                    SeasonClaim.user_id == me.id, SeasonClaim.season == winter.SEASON_KEY
+                )
+            )
+        ).all()
+    )
+
+
+async def _pass_entitlements(
+    session: AsyncSession, user_id: uuid.UUID, *, styles: bool
+) -> set[str]:
+    """Wardrobe rewards remain selectable after the season and Premium end."""
+    keys = await session.scalars(
+        select(SeasonClaim.key).where(
+            SeasonClaim.user_id == user_id, SeasonClaim.key.startswith("cosmetic:")
+        )
+    )
+    entitlements = {key.split(":", 3)[3] for key in keys}
+    if styles:
+        return {value for value in entitlements if not value.startswith("badge:")}
+    return {value.removeprefix("badge:") for value in entitlements if value.startswith("badge:")}
+
+
+async def _lock_pass_inventory(session: AsyncSession) -> None:
+    # A write acquires the transaction lock even on SQLite, where FOR UPDATE is ignored.
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    statement = insert(SeasonInventory).values(season=winter.SEASON_KEY)
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=[SeasonInventory.season], set_={"season": statement.excluded.season}
+        )
+    )
+
+
+async def _lock_pass_progress(session: AsyncSession, user_id: uuid.UUID) -> SeasonProgress:
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    statement = insert(SeasonProgress).values(user_id=user_id, season=winter.SEASON_KEY, xp=0)
+    return (
+        await session.scalars(
+            statement.on_conflict_do_update(
+                index_elements=[SeasonProgress.user_id, SeasonProgress.season],
+                set_={"xp": SeasonProgress.xp},
+            )
+            .returning(SeasonProgress)
+            .execution_options(populate_existing=True)
+        )
+    ).one()
+
+
+async def _lock_payday_wallet(session: AsyncSession, user_id: uuid.UUID) -> PaydayWallet:
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    statement = insert(PaydayWallet).values(user_id=user_id)
+    return (
+        await session.scalars(
+            statement.on_conflict_do_update(
+                index_elements=[PaydayWallet.user_id], set_={"tickets": PaydayWallet.tickets}
+            )
+            .returning(PaydayWallet)
+            .execution_options(populate_existing=True)
+        )
+    ).one()
+
+
+async def _pay_pass_tickets(
+    session: AsyncSession, user_id: uuid.UUID, level: int, claimed: set[str]
+) -> None:
+    total = 0
+    for reward in winter.FULL_TRACK[:level]:
+        key = f"tickets:full:{reward.level}"
+        if key not in claimed:
+            session.add(SeasonClaim(user_id=user_id, season=winter.SEASON_KEY, key=key))
+            claimed.add(key)
+            total += reward.tickets
+    if total:
+        wallet = await _lock_payday_wallet(session, user_id)
+        wallet.tickets += total
+
+
+async def _render_payday(session: AsyncSession, user_id: uuid.UUID, now: datetime) -> PaydayOut:
+    wallet = await session.get(PaydayWallet, user_id)
+    today = payday.claim_day(now)
+    last = wallet.last_claim_day if wallet else None
+    gap = (today - last).days if last else None
+    streak = wallet.streak if wallet else 0
+    if gap is not None and gap > payday.CONSECUTIVE_DAYS:
+        protected = (
+            gap == payday.PREMIUM_GRACE_GAP
+            and wallet is not None
+            and not wallet.premium_grace_used
+            and await has_premium(session, user_id)
+        )
+        if not protected:
+            streak = 0
+    return PaydayOut(
+        tickets=wallet.tickets if wallet else 0,
+        streak=streak,
+        today_claimed=gap is not None and gap <= 0,
+        next_claim_at=payday.next_claim_at(today),
+        daily_tickets=payday.DAILY_TICKETS,
+        milestones=[
+            PaydayMilestoneOut(days=days, tickets=tickets)
+            for days, tickets in payday.MILESTONES.items()
+        ],
+        premium_cost=payday.PREMIUM_COST,
+        premium_days=payday.PREMIUM_DAYS,
+        premium_grace_used=bool(wallet and streak and wallet.premium_grace_used),
+    )
+
+
+async def _pay_pass_reward(session: AsyncSession, me: User, reward: winter.Reward) -> None:
+    if reward.kind == "premium":
+        await _grant_premium_days(session, me.id, reward.amount)
+        return
+    stars = reward.amount
+    if reward.kind == "gift" and reward.gift:
+        model = await session.scalar(select(GiftModel).where(GiftModel.slug == reward.gift))
+        if model is not None:
+            try:
+                await _mint_gift(session, model, owner=me, buyer=me, free=True)
+            except HTTPException:
+                # The edition ran out: the level pays the gift's price in stars instead.
+                stars = model.price_stars
+            else:
+                return
+        else:
+            stars = 300
+    wallet = await _wallet_for_update(session, me.id)
+    _ledger_change(
+        session,
+        wallet,
+        stars,
+        kind="pass_reward",
+        description=f"Winter Pass: награда уровня {reward.level}",
+        correlation_id=uuid.uuid4(),
+        entity_type="season_pass",
+        entity_id=winter.SEASON_KEY,
+    )
+
+
+def _queue_pass_cosmetics(
+    session: AsyncSession, user_id: uuid.UUID, track: str, level: int, claimed: set[str]
+) -> None:
+    for milestone, cosmetics in winter.COSMETICS[track].items():
+        if milestone > level:
+            continue
+        for cosmetic in cosmetics:
+            key = winter.cosmetic_key(track, milestone, cosmetic)
+            if key not in claimed:
+                session.add(SeasonClaim(user_id=user_id, season=winter.SEASON_KEY, key=key))
+                claimed.add(key)
+
+
+async def _sync_pass(
+    session: AsyncSession, me: User, progress: SeasonProgress | None = None
+) -> None:
+    """
+    Settle a pass holder's season: XP for every task finished, then every reached level's reward.
+
+    Runs on the day's first visit and whenever the pass page is opened. Claims are keyed per task
+    and period and per level, so running it again never pays twice.
+    """
+    passes = (
+        await session.scalars(
+            select(SeasonPass).where(
+                SeasonPass.user_id == me.id, SeasonPass.season == winter.SEASON_KEY
+            )
+        )
+    ).all()
+    if not passes:
+        return
+    if progress is None:
+        progress = await _lock_pass_progress(session, me.id)
+    claimed = await _season_claimed(session, me)
+    progress.xp = (progress.xp or 0) + await _claim_pass_task_xp(session, me, passes, claimed)
+    full = next((row for row in passes if row.track == "full"), None)
+    if full is not None:
+        await _pay_pass_tickets(
+            session, me.id, winter.level_for(progress.xp, full.bonus_levels), claimed
+        )
+    for pass_row in passes:
+        track = winter.FULL_TRACK if pass_row.track == "full" else winter.LITE_TRACK
+        level = winter.level_for(progress.xp or 0, pass_row.bonus_levels)
+        _queue_pass_cosmetics(session, me.id, pass_row.track, level, claimed)
+        for reward in track:
+            key = f"reward:{pass_row.track}:{reward.level}"
+            if reward.level > level or key in claimed:
+                continue
+            session.add(SeasonClaim(user_id=me.id, season=winter.SEASON_KEY, key=key))
+            claimed.add(key)
+            await _pay_pass_reward(session, me, reward)
+    await session.flush()
+
+
+async def render_pass(session: AsyncSession, me: User) -> PassOut:
+    passes = {
+        row.track: row
+        for row in (
+            await session.scalars(
+                select(SeasonPass).where(
+                    SeasonPass.user_id == me.id, SeasonPass.season == winter.SEASON_KEY
+                )
+            )
+        ).all()
+    }
+    progress = await session.scalar(
+        select(SeasonProgress).where(
+            SeasonProgress.user_id == me.id, SeasonProgress.season == winter.SEASON_KEY
+        )
+    )
+    xp = progress.xp if progress else 0
+    claimed = await _season_claimed(session, me)
+    sold = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(SeasonPass)
+            .where(SeasonPass.season == winter.SEASON_KEY, SeasonPass.track == "full")
+        )
+        or 0
+    )
+    gift_slugs = {
+        reward.gift for reward in (*winter.FULL_TRACK, *winter.LITE_TRACK) if reward.gift
+    }
+    minted, resale = await catalog_metrics(session)
+    designs = {
+        model.slug: gift_model_out(model, minted, resale)
+        for model in (
+            await session.scalars(select(GiftModel).where(GiftModel.slug.in_(gift_slugs)))
+        ).all()
+    }
+    now = utcnow()
+    current_period = min(now, winter.SEASON_ENDS - timedelta(microseconds=1))
+    last_question = treasure.released_days(winter.SEASON_STARTS, winter.SEASON_ENDS, now)
+    counts = await _pass_task_counts(session, me, now, passes.values())
+    tasks = []
+    for task in winter.TASKS:
+        _, period = _period_start(task.period, current_period)
+        claim = f"task:{task.key}:{period}" in claimed
+        count = counts.get((task.period, task.action), 0)
+        tasks.append(
+            PassTaskOut(
+                key=task.key,
+                period=task.period,
+                title=task.title,
+                hint=task.hint,
+                target=task.target,
+                progress=task.target if claim else min(count, task.target),
+                xp=task.xp,
+                done=claim,
+            )
+        )
+
+    def cosmetics_out(track: str, level: int) -> list[PassCosmeticOut]:
+        return [
+            PassCosmeticOut(
+                kind=cosmetic.kind,
+                slot=cosmetic.slot,
+                slug=cosmetic.slug,
+                title=cosmetic.title,
+                title_en=cosmetic.title_en,
+                claimed=winter.cosmetic_key(track, level, cosmetic) in claimed,
+            )
+            for cosmetic in winter.COSMETICS[track].get(level, ())
+        ]
+
+    def track_out(track: str, rewards: tuple[winter.Reward, ...]) -> list[PassRewardOut]:
+        return [
+            PassRewardOut(
+                level=reward.level,
+                kind=reward.kind,
+                amount=reward.amount,
+                gift=designs.get(reward.gift) if reward.gift else None,
+                claimed=f"reward:{track}:{reward.level}" in claimed,
+                cosmetics=cosmetics_out(track, reward.level),
+                tickets=reward.tickets,
+            )
+            for reward in rewards
+        ]
+
+    full = passes.get("full")
+    return PassOut(
+        season=winter.SEASON_KEY,
+        number=winter.SEASON_NUMBER,
+        title=winter.SEASON_TITLE,
+        starts_at=winter.SEASON_STARTS,
+        ends_at=winter.SEASON_ENDS,
+        open=winter.season_open(now),
+        max_passes=winter.SEASON_MAX_PASSES,
+        sold=sold,
+        prices=winter.PRICES,
+        levels=winter.LEVELS,
+        xp_per_level=winter.XP_PER_LEVEL,
+        bonus_levels=winter.BONUS_LEVELS,
+        has_full=full is not None,
+        has_lite="lite" in passes,
+        full_bonus=full.bonus_levels if full else 0,
+        xp=xp,
+        level_full=winter.level_for(xp, full.bonus_levels) if full else 0,
+        level_lite=winter.level_for(xp) if "lite" in passes else 0,
+        tasks=tasks,
+        treasures=[
+            PassTreasureOut(
+                day=day,
+                available_on=treasure.available_on(winter.SEASON_STARTS, day),
+                question=question,
+                question_en=question_en,
+                xp=treasure.xp_for(day),
+                solved=treasure.claim_key(winter.SEASON_STARTS, day) in claimed,
+                is_today=day == last_question and winter.season_open(now),
+            )
+            for day in range(max(1, last_question - len(treasure.QUESTIONS) + 1), last_question + 1)
+            for question, question_en, _ in (treasure.question_for(day),)
+        ],
+        full_track=track_out("full", winter.FULL_TRACK),
+        lite_track=track_out("lite", winter.LITE_TRACK),
+        full_activation=cosmetics_out("full", 0),
+        lite_activation=cosmetics_out("lite", 0),
+        payday=await _render_payday(session, me.id, now),
+    )
+
+
+@app.post("/api/pass/payday/claim", response_model=PassOut, tags=["pass"])
+async def claim_payday(session: SessionDep, me: CurrentUser) -> PassOut:
+    progress = await _lock_pass_progress(session, me.id)
+    wallet = await _lock_payday_wallet(session, me.id)
+    now = utcnow()
+    today = payday.claim_day(now)
+    last = wallet.last_claim_day
+    if last is None or today > last:
+        gap = (today - last).days if last else 0
+        if gap == payday.CONSECUTIVE_DAYS:
+            wallet.streak += 1
+        elif (
+            gap == payday.PREMIUM_GRACE_GAP
+            and not wallet.premium_grace_used
+            and await has_premium(session, me.id)
+        ):
+            wallet.streak += 1
+            wallet.premium_grace_used = True
+        else:
+            wallet.streak = 1
+            wallet.premium_grace_used = False
+        wallet.last_claim_day = today
+        wallet.tickets += payday.DAILY_TICKETS + payday.MILESTONES.get(wallet.streak, 0)
+        session.add(
+            SeasonClaim(
+                user_id=me.id,
+                season=payday.CLAIM_NAMESPACE,
+                key=payday.claim_key(today),
+                created_at=now,
+            )
+        )
+    await _sync_pass(session, me, progress)
+    await session.commit()
+    return await render_pass(session, me)
+
+
+@app.post("/api/pass/payday/exchange", response_model=PassOut, tags=["pass"])
+async def exchange_payday_tickets(session: SessionDep, me: CurrentUser) -> PassOut:
+    progress = await _lock_pass_progress(session, me.id)
+    wallet = await _lock_payday_wallet(session, me.id)
+    await _sync_pass(session, me, progress)
+    if wallet.tickets < payday.PREMIUM_COST:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Недостаточно купонов")
+    wallet.tickets -= payday.PREMIUM_COST
+    await _grant_premium_days(session, me.id, payday.PREMIUM_DAYS)
+    await session.commit()
+    return await render_pass(session, me)
+
+
+@app.get("/api/pass", response_model=PassOut, tags=["pass"])
+async def read_pass(session: SessionDep, me: CurrentUser) -> PassOut:
+    """The Winter Pass page. Opening it settles what my tasks and levels have earned."""
+    await _sync_pass(session, me)
+    await session.commit()
+    return await render_pass(session, me)
+
+
+@app.post("/api/pass/treasure", response_model=PassOut, tags=["pass"])
+async def answer_pass_treasure(
+    payload: PassTreasureAnswer, session: SessionDep, me: CurrentUser
+) -> PassOut:
+    now = utcnow()
+    if not winter.season_open(now):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Сезон сейчас закрыт")
+    if not await session.scalar(
+        select(SeasonPass.id)
+        .where(SeasonPass.user_id == me.id, SeasonPass.season == winter.SEASON_KEY)
+        .limit(1)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Для ответа нужен Winter Pass или Lite"
+        )
+    progress = await _lock_pass_progress(session, me.id)
+    now = utcnow()
+    today = treasure.released_days(winter.SEASON_STARTS, winter.SEASON_ENDS, now)
+    if today != payload.day or not winter.season_open(now):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Вопрос дня уже сменился"
+        )
+    if not treasure.matches_answer(today, payload.answer):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Ответ не подошёл"
+        )
+    key = treasure.claim_key(winter.SEASON_STARTS, today)
+    if key not in await _season_claimed(session, me):
+        session.add(SeasonClaim(user_id=me.id, season=winter.SEASON_KEY, key=key))
+        progress.xp += treasure.xp_for(today)
+        await session.flush()
+        await _sync_pass(session, me, progress)
+    await session.commit()
+    return await render_pass(session, me)
+
+
+@app.post("/api/pass/buy", response_model=PassOut, tags=["pass"])
+async def buy_pass(payload: PassBuy, session: SessionDep, me: CurrentUser) -> PassOut:
+    """
+    Buy the season's pass — for yourself, or the full pass as a present for a friend.
+
+    Only so many full passes exist in a season; Lite is not counted against them.
+    """
+    if not winter.season_open(utcnow()):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Сезон сейчас закрыт")
+    recipient = me
+    if payload.gift_to:
+        if payload.product == "lite":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="В подарок отправляется только полный пропуск",
+            )
+        found = await resolve_user(session, payload.gift_to)
+        if found is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Получатель не найден"
+            )
+        _refuse_banned_recipient(found)
+        recipient = found
+    track = "lite" if payload.product == "lite" else "full"
+    if track == "full":
+        await _lock_pass_inventory(session)
+    progress = await _lock_pass_progress(session, recipient.id)
+    if await session.scalar(
+        select(SeasonPass.id).where(
+            SeasonPass.user_id == recipient.id,
+            SeasonPass.season == winter.SEASON_KEY,
+            SeasonPass.track == track,
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Этот пропуск уже есть" if recipient.id == me.id
+            else f"У @{recipient.username} уже есть этот пропуск",
+        )
+    if track == "full":
+        sold = int(
+            await session.scalar(
+                select(func.count())
+                .select_from(SeasonPass)
+                .where(SeasonPass.season == winter.SEASON_KEY, SeasonPass.track == "full")
+            )
+            or 0
+        )
+        if sold >= winter.SEASON_MAX_PASSES:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Пропуска этого сезона закончились"
+            )
+    price = winter.PRICES[payload.product]
+    wallet = await _wallet_for_update(session, me.id)
+    bought_at = utcnow()
+    if not winter.season_open(bought_at):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Сезон сейчас закрыт")
+    _ledger_change(
+        session,
+        wallet,
+        -price,
+        kind="season_pass",
+        description=(
+            f"Winter Pass для @{recipient.username}" if recipient.id != me.id
+            else ("Winter Pass Lite" if track == "lite" else "Winter Pass")
+        ),
+        correlation_id=uuid.uuid4(),
+        counterparty_id=recipient.id if recipient.id != me.id else None,
+        entity_type="season_pass",
+        entity_id=winter.SEASON_KEY,
+    )
+    session.add(
+        SeasonPass(
+            user_id=recipient.id,
+            season=winter.SEASON_KEY,
+            track=track,
+            bonus_levels=winter.BONUS_LEVELS if payload.product == "full_plus" else 0,
+            price_stars=price,
+            gifted_by_id=me.id if recipient.id != me.id else None,
+            bought_at=bought_at,
+        )
+    )
+    if recipient.id != me.id:
+        session.add(
+            Notification(
+                user_id=recipient.id,
+                actor_id=me.id,
+                kind=NotificationKind.SYSTEM,
+                text=f"{me.display_name} подарил(а) вам Winter Pass — все 100 уровней наград",
+                entity_id=winter.SEASON_KEY,
+            )
+        )
+    await session.flush()
+    await _sync_pass(session, recipient, progress)
+    await session.commit()
+    return await render_pass(session, me)
+
+
+@app.get("/api/gifts/catalog/{slug}/resale", response_model=GiftResalePage, tags=["gifts"])
+async def read_gift_resale(
+    slug: Annotated[str, Path(max_length=80)],
+    filters: Annotated[GiftResaleQuery, Query()],
+    session: SessionDep,
+    me: CurrentUser,
+) -> GiftResalePage:
+    design = await session.scalar(
+        select(GiftModel.slug).where(GiftModel.slug == slug.strip().lower())
+    )
+    if design is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
+    base = gift_listings_query(design)
+    matching = base
+    facets = {}
+    for name, column, selected in (
+        ("model", GiftCollectible.model, filters.model),
+        ("backdrop", GiftCollectible.backdrop, filters.backdrop),
+        ("symbol", GiftCollectible.symbol, filters.symbol),
+    ):
+        counts = (
+            base.with_only_columns(column, func.count())
+            .where(column != "")
+            .group_by(column)
+            .order_by(func.count().desc(), column)
+        )
+        facets[name] = [
+            GiftResaleFacet(name=value, count=count)
+            for value, count in (await session.execute(counts)).all()
+        ]
+        if selected:
+            matching = matching.where(column.in_(selected))
+    total = await session.scalar(matching.with_only_columns(func.count()))
+    page = matching.offset(filters.offset).limit(filters.limit)
+    items = await listed_gifts(session, me, page, sort=filters.sort)
+    return GiftResalePage(items=items, total=total or 0, facets=facets)
 
 
 def _variants(pool: list[dict[str, Any]]) -> list[GiftVariantOut]:
@@ -12915,13 +17868,49 @@ async def read_gift_design(slug: str, session: SessionDep, me: CurrentUser) -> G
         # renders one variant instead of an empty table.
         return list(stored) if stored else [{"name": fallback, "permille": 1000.0}]
 
+    source = giftart.BY_SLUG.get(model.slug)
+    palettes = {item.name: item for item in source.backdrops} if source else {}
+    backdrops = [
+        variant.model_copy(
+            update={
+                "center": palettes[variant.name].center,
+                "edge": palettes[variant.name].edge,
+                "pattern_color": palettes[variant.name].pattern,
+            }
+        )
+        if variant.name in palettes
+        else variant
+        for variant in _variants(pool(model.backdrops_pool, model.backdrop))
+    ]
     return GiftDesignOut(
         **base.model_dump(),
         models=_variants(pool(model.models_pool, model.model_name)),
-        backdrops=_variants(pool(model.backdrops_pool, model.backdrop)),
+        backdrops=backdrops,
         symbols=_variants(pool(model.symbols_pool, model.symbol)),
-        resale=await listed_gifts(session, me, design=model.slug, limit=40),
+        resale=await listed_gifts(session, me, gift_listings_query(model.slug).limit(40)),
     )
+
+
+async def _gift_channel_recipient(
+    session: AsyncSession, slug: str, me: User
+) -> tuple[Community, User]:
+    """A channel to gift and the person who will hold the gift for it — its owner."""
+    channel = await _resolve_community(session, slug)
+    if channel is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Канал не найден")
+    if channel.is_private and not await session.scalar(
+        select(CommunityMember.id).where(
+            CommunityMember.community_id == channel.id, CommunityMember.user_id == me.id
+        )
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Это закрытый канал")
+    owner = await session.get(User, channel.owner_id)
+    if owner is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Канал не найден")
+    if owner.id != me.id:
+        _refuse_banned_recipient(owner)
+        await _refuse_closed_inbox(session, owner, gift=True)
+    return channel, owner
 
 
 @app.post(
@@ -12947,7 +17936,10 @@ async def purchase_gift(
     if model is None or not model.available:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
     recipient = me
-    if payload.to_username and payload.to_username != me.username.lower():
+    channel: Community | None = None
+    if payload.to_community:
+        channel, recipient = await _gift_channel_recipient(session, payload.to_community, me)
+    elif payload.to_username and payload.to_username != me.username.lower():
         resolved = await resolve_user(session, payload.to_username)
         if resolved is None:
             raise HTTPException(
@@ -12970,15 +17962,18 @@ async def purchase_gift(
             hide_sender=payload.hide_my_name,
         )
         minted.append(gift)
+    for gift in minted:
+        gift.community_id = channel.id if channel else None
     if recipient.id != me.id:
         sender_label = "Кто-то" if payload.hide_my_name else me.display_name
         tail = f" ×{len(minted)}" if len(minted) > 1 else ""
+        whom = f"каналу «{channel.title}»" if channel else "вам"
         session.add(
             Notification(
                 user_id=recipient.id,
                 actor_id=None if payload.hide_my_name else me.id,
                 kind=NotificationKind.GIFT,
-                text=f"{sender_label} подарил(а) вам «{model.name}»{tail}",
+                text=f"{sender_label} подарил(а) {whom} «{model.name}»{tail}",
                 entity_id=str(minted[0].id),
             )
         )
@@ -13011,22 +18006,21 @@ async def _mint_gift(  # noqa: PLR0913
     Shared by the storefront and by gifting inside a chat so a collectible is minted exactly
     one way: one serial, one rolled variant of each trait, one ledger entry, one hash.
     """
-    minted = int(
-        await session.scalar(
-            select(func.count()).select_from(Gift).where(Gift.slug.like(f"{model.slug}-%"))
-        )
-        or 0
-    )
-    if minted >= model.edition_size:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Выпуск распродан")
-    # Serials continue past any seeded item, so a mint can never reuse an existing slug.
-    highest = int(
-        await session.scalar(
-            select(func.max(Gift.serial_number)).where(Gift.slug.like(f"{model.slug}-%"))
-        )
-        or 0
-    )
-    serial = max(minted, highest) + 1
+    regular = is_regular_design(model.slug)
+    copies = Gift.slug.like(f"{model.slug}-%")
+    if regular and model.last_regular_serial is not None:
+        serial = model.last_regular_serial + 1
+    else:
+        minted, highest = (
+            await session.execute(
+                select(func.count(Gift.id), func.max(Gift.serial_number)).where(copies)
+            )
+        ).one()
+        if not regular and minted >= model.edition_size:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Выпуск распродан")
+        serial = max(minted, highest or 0) + 1
+    if regular:
+        model.last_regular_serial = serial
     # A staff grant charges nobody: there is no buyer to debit, and inventing one would put a
     # purchase somebody never made into their ledger.
     if not free:
@@ -13055,7 +18049,7 @@ async def _mint_gift(  # noqa: PLR0913
         name=model.name,
         description=model.description,
         serial_number=serial,
-        edition_size=model.edition_size,
+        edition_size=0 if regular else model.edition_size,
         rarity=model.rarity,
         image_url=model.image_url,
         accent=model.accent,
@@ -13072,6 +18066,7 @@ async def _mint_gift(  # noqa: PLR0913
         sender_hidden=hide_sender and owner.id != buyer.id,
         message=message if owner.id != buyer.id else None,
         upgraded_at=None,
+        regular_paid_stars=model.price_stars if regular and not free else None,
     )
     session.add(gift)
     await session.flush()
@@ -13081,7 +18076,9 @@ async def _mint_gift(  # noqa: PLR0913
             model="",
             backdrop="",
             symbol="",
-            traits={"serial_percent": round(serial / max(1, model.edition_size) * 100, 3)},
+            traits={} if regular else {
+                "serial_percent": round(serial / max(1, model.edition_size) * 100, 3)
+            },
             value_stars=model.price_stars,
             provenance_hash=hashlib.sha256(f"{gift.id}:{model.slug}:{serial}".encode()).hexdigest(),
             creator_username="gram",
@@ -13111,6 +18108,7 @@ async def _apply_upgrade(
     `pick_*` bypasses the roll for staff grants: a prize is chosen, not won, and an admin who
     promised somebody a particular model should be able to hand over that model.
     """
+    _require_collectible_design(model.slug)
     source = giftart.BY_SLUG.get(model.slug)
 
     def named(pool: tuple[Any, ...], wanted: str | None) -> Any | None:
@@ -13163,8 +18161,8 @@ async def _apply_upgrade(
     return gift
 
 
-async def _gift_message(session: AsyncSession, sender: User, recipient: User, gift: Gift) -> None:
-    """Post a gift card into the sender's direct chat with the recipient, creating it if new."""
+async def _direct_chat_between(session: AsyncSession, sender: User, recipient: User) -> Chat:
+    """The one direct chat two people share, created (with both members) if they have none."""
     candidate_ids = (
         select(ChatMember.chat_id)
         .where(ChatMember.user_id.in_([sender.id, recipient.id]))
@@ -13186,6 +18184,12 @@ async def _gift_message(session: AsyncSession, sender: User, recipient: User, gi
                 ChatMember(chat_id=chat.id, user_id=recipient.id),
             ]
         )
+    return chat
+
+
+async def _gift_message(session: AsyncSession, sender: User, recipient: User, gift: Gift) -> None:
+    """Post a gift card into the sender's direct chat with the recipient, creating it if new."""
+    chat = await _direct_chat_between(session, sender, recipient)
     caption = f"🎁 Подарок «{gift.name}» #{gift.serial_number}"
     session.add(
         Message(
@@ -13303,6 +18307,78 @@ async def _owned_gift(session: AsyncSession, gift_id: uuid.UUID, me: User) -> Gi
     return gift
 
 
+REGULAR_GIFT_EXCHANGE_WINDOW = timedelta(days=14)
+
+
+def _regular_gift_exchange(gift: Gift) -> tuple[int, datetime] | None:
+    if gift.regular_paid_stars is None or gift.regular_paid_stars <= 1:
+        return None
+    return (
+        gift.regular_paid_stars - 1,
+        _as_utc(gift.received_at) + REGULAR_GIFT_EXCHANGE_WINDOW,
+    )
+
+
+async def _is_pending_gift_drop(session: AsyncSession, gift_id: uuid.UUID) -> bool:
+    pending = select(Message.id).where(
+        Message.gift_id == gift_id, Message.gift_claimable.is_(True)
+    )
+    return bool(await session.scalar(select(pending.exists())))
+
+
+async def _removable_regular_gift(
+    session: AsyncSession, gift_id: uuid.UUID, me: User
+) -> Gift:
+    gift = await _owned_gift(session, gift_id, me)
+    if not is_regular_design(design_slug(gift.slug)) or gift.upgraded_at is not None:
+        raise HTTPException(409, "Действие доступно только для обычных подарков")
+    if await _is_pending_gift_drop(session, gift_id):
+        raise HTTPException(409, "Подарок ждёт получателя в чате")
+    return gift
+
+
+async def _consume_regular_gift(session: AsyncSession, gift: Gift) -> None:
+    if session.get_bind().dialect.name == "sqlite":
+        # Local SQLite does not enable foreign-key cascades.
+        await session.execute(update(Message).where(Message.gift_id == gift.id).values(gift_id=None))
+        for related in (GiftShowcase, GiftCollectible, GiftTransfer, ProfileSticker):
+            await session.execute(delete(related).where(related.gift_id == gift.id))
+    removed = await session.scalar(
+        delete(Gift).where(Gift.id == gift.id, Gift.owner_id == gift.owner_id).returning(Gift.id)
+    )
+    if removed is None:
+        raise HTTPException(404, "Подарок не найден")
+
+
+@app.post("/api/gifts/{gift_id}/exchange", response_model=GiftExchangeOut, tags=["gifts"])
+async def exchange_regular_gift(
+    gift_id: uuid.UUID, session: SessionDep, me: CurrentUser
+) -> GiftExchangeOut:
+    gift = await _removable_regular_gift(session, gift_id, me)
+    exchange = _regular_gift_exchange(gift)
+    if exchange is None:
+        raise HTTPException(409, "У этого подарка нет стоимости для обмена")
+    amount, until = exchange
+    if utcnow() >= until:
+        raise HTTPException(409, "Срок обмена подарка истёк")
+    await _consume_regular_gift(session, gift)
+    wallet = await _wallet_for_update(session, me.id)
+    _ledger_change(
+        session, wallet, amount, kind="gift_exchange",
+        description=f"Обмен подарка {gift.name} на Stars",
+        correlation_id=uuid.uuid4(), entity_type="gift", entity_id=str(gift_id),
+    )
+    await session.commit()
+    return GiftExchangeOut(credited_stars=amount, balance=wallet.balance)
+
+
+@app.delete("/api/gifts/{gift_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["gifts"])
+async def discard_regular_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUser) -> None:
+    gift = await _removable_regular_gift(session, gift_id, me)
+    await _consume_regular_gift(session, gift)
+    await session.commit()
+
+
 @app.post("/api/gifts/{gift_id}/pin", response_model=GiftOut, tags=["gifts"])
 async def pin_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUser) -> GiftOut:
     """
@@ -13330,10 +18406,18 @@ async def unpin_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUser) -
 
 
 @app.get("/api/gifts/{gift_id}", response_model=GiftOut, tags=["gifts"])
-async def read_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUser) -> GiftOut:
+async def read_gift(gift_id: str, session: SessionDep, me: CurrentUser) -> GiftOut:
+    # Old iPhone share links used the unique collectible slug, newer links use its UUID.
+    # Both resolve the same row and go through the same visibility check below.
+    try:
+        selector = Gift.id == uuid.UUID(gift_id)
+    except ValueError:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", gift_id):
+            raise HTTPException(404, "Подарок не найден") from None
+        selector = Gift.slug == gift_id
     row = (
         await session.execute(
-            select(Gift, User).join(User, Gift.owner_id == User.id).where(Gift.id == gift_id)
+            select(Gift, User).join(User, Gift.owner_id == User.id).where(selector)
         )
     ).first()
     if row is None:
@@ -13387,6 +18471,8 @@ async def _set_showcase_slot(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Для витрины можно выбрать только свой подарок",
         )
+    if gift.hidden_in_profile:
+        raise HTTPException(409, "Сначала верните подарок в открытую коллекцию")
     other_slot = await session.scalar(
         select(GiftShowcase).where(GiftShowcase.user_id == me.id, GiftShowcase.gift_id == gift.id)
     )
@@ -13442,29 +18528,57 @@ async def showcase_gift(
 async def transfer_gift(
     gift_id: uuid.UUID, payload: GiftTransferCreate, session: SessionDep, me: CurrentUser
 ) -> GiftOut:
-    gift = await session.scalar(select(Gift).where(Gift.id == gift_id).with_for_update())
-    if gift is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
-    if gift.owner_id != me.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Вы не владеете этим подарком"
-        )
+    gift = await _owned_gift_for_transfer(session, gift_id, me)
     recipient = await resolve_user(session, payload.to_username)
     if recipient is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Получатель не найден")
+    await _transfer_owned_gift(session, gift, me, recipient, payload.note)
+    chat = await _direct_chat_between(session, me, recipient)
+    message = await _add_transfer_card(session, chat, gift, me, recipient, payload.note)
+    await session.commit()
+    await session.refresh(gift)
+    await _publish_transfer_card(session, chat, gift, me, message)
+    return await render_gift(session, gift, recipient, me)
+
+
+async def _owned_gift_for_transfer(session: AsyncSession, gift_id: uuid.UUID, me: User) -> Gift:
+    gift = await _owned_gift(session, gift_id, me)
+    await _refuse_auctioned(session, [gift.id])
+    if gift.upgraded_at is None or is_regular_design(design_slug(gift.slug)):
+        raise HTTPException(409, "Передать можно только улучшенный коллекционный подарок")
+    return gift
+
+
+def _require_collectible_design(slug: str) -> None:
+    if is_regular_design(slug):
+        raise HTTPException(409, "Обычные подарки нельзя улучшать, крафтить или перепродавать")
+
+
+async def _transfer_owned_gift(
+    session: AsyncSession, gift: Gift, me: User, recipient: User, note: str | None,
+) -> None:
     if recipient.id == me.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Подарок уже принадлежит вам"
         )
     _refuse_banned_recipient(recipient)
+    await refuse_if_blocked_with(session, recipient.id, me)
     await _refuse_closed_inbox(session, recipient, gift=True)
+    wallet = await _wallet_for_update(session, me.id)
+    if wallet.balance < GIFT_TRANSFER_FEE_STARS:
+        raise HTTPException(402, f"Для передачи нужно {GIFT_TRANSFER_FEE_STARS} ★")
+    _ledger_change(
+        session, wallet, -GIFT_TRANSFER_FEE_STARS, kind="gift_transfer",
+        description=f"Передача {gift.name} #{gift.serial_number}", correlation_id=uuid.uuid4(),
+        counterparty_id=recipient.id, entity_type="gift", entity_id=str(gift.id),
+    )
     transferred_at = utcnow()
     session.add(
         GiftTransfer(
             gift_id=gift.id,
             from_user_id=me.id,
             to_user_id=recipient.id,
-            note=payload.note,
+            note=note,
             transferred_at=transferred_at,
         )
     )
@@ -13473,6 +18587,7 @@ async def transfer_gift(
     )
     gift.owner_id = recipient.id
     gift.received_at = transferred_at
+    gift.message = note
     # A listing belongs to whoever set it, so handing the item on withdraws it from sale.
     gift.sale_price_stars = None
     gift.listed_at = None
@@ -13485,9 +18600,6 @@ async def transfer_gift(
             entity_id=str(gift.id),
         )
     )
-    await session.commit()
-    await session.refresh(gift)
-    return await render_gift(session, gift, recipient, me)
 
 
 @app.put("/api/gifts/{gift_id}/listing", response_model=GiftOut, tags=["gifts"])
@@ -13507,6 +18619,9 @@ async def update_gift_listing(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Вы не владеете этим подарком"
         )
+    if payload.price_stars is not None:
+        _require_collectible_design(design_slug(gift.slug))
+        await _refuse_auctioned(session, [gift.id])
     gift.sale_price_stars = payload.price_stars
     gift.listed_at = utcnow() if payload.price_stars is not None else None
     await session.commit()
@@ -13515,7 +18630,9 @@ async def update_gift_listing(
 
 
 @app.post("/api/gifts/{gift_id}/buy", response_model=GiftOut, tags=["gifts"])
-async def buy_listed_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUser) -> GiftOut:
+async def buy_listed_gift(
+    gift_id: uuid.UUID, session: SessionDep, me: CurrentUser, payload: GiftMarketBuy | None = None
+) -> GiftOut:
     """
     Buy a listed item outright at its asking price.
 
@@ -13525,15 +18642,32 @@ async def buy_listed_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUs
     gift = await session.scalar(select(Gift).where(Gift.id == gift_id).with_for_update())
     if gift is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
+    _require_collectible_design(design_slug(gift.slug))
     price = gift.sale_price_stars
     if price is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Подарок не выставлен на продажу"
         )
+    if (
+        payload is not None
+        and payload.expected_price_stars is not None
+        and price != payload.expected_price_stars
+    ):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Цена подарка изменилась")
     if gift.owner_id == me.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Подарок уже принадлежит вам"
         )
+    # SQLite has no row-level FOR UPDATE. Claim the observed listing before touching the
+    # wallets; a failed settlement rolls back this update in the same transaction.
+    claimed = await session.scalar(
+        update(Gift)
+        .where(Gift.id == gift.id, Gift.owner_id == gift.owner_id, Gift.sale_price_stars == price)
+        .values(sale_price_stars=None, listed_at=None)
+        .returning(Gift.id)
+    )
+    if claimed is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Лот изменился")
     seller = await session.get(User, gift.owner_id)
     if seller is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Владелец не найден")
@@ -13591,8 +18725,6 @@ async def buy_listed_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUs
     )
     gift.owner_id = me.id
     gift.received_at = bought_at
-    gift.sale_price_stars = None
-    gift.listed_at = None
     # Buying a listed item does not upgrade it: a plain gift stays plain for its new owner,
     # who can roll it themselves. The note belonged to the previous owner.
     gift.message = None
@@ -13626,18 +18758,23 @@ async def buy_listed_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUs
                 entity_id=str(gift.id),
             )
         )
-    await session.execute(
-        update(GiftOffer)
-        .where(GiftOffer.gift_id == gift.id, GiftOffer.status == "pending")
-        .values(status="rejected", resolved_at=bought_at)
-    )
+    await _release_gift_offers(session, GiftOffer.gift_id == gift.id)
     await session.commit()
     await session.refresh(gift)
     return await render_gift(session, gift, me, me)
 
 
+class GiftUpgradeRequest(BaseModel):
+    keep_original_details: bool = True
+
+
 @app.post("/api/gifts/{gift_id}/upgrade", response_model=GiftOut, tags=["gifts"])
-async def upgrade_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUser) -> GiftOut:
+async def upgrade_gift(
+    gift_id: uuid.UUID,
+    session: SessionDep,
+    me: CurrentUser,
+    payload: GiftUpgradeRequest | None = None,
+) -> GiftOut:
     """
     Turn a plain gift into a collectible for stars.
 
@@ -13661,7 +18798,7 @@ async def upgrade_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUser)
     slug = design_slug(gift.slug)
     model = await session.scalar(select(GiftModel).where(GiftModel.slug == slug))
     design = DESIGN_BY_SLUG.get(slug)
-    if model is None or design is None:
+    if model is None or design is None or not design.can_upgrade:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Этот подарок больше не улучшается"
         )
@@ -13683,9 +18820,169 @@ async def upgrade_gift(gift_id: uuid.UUID, session: SessionDep, me: CurrentUser)
         entity_id=str(gift.id),
     )
     await _apply_upgrade(session, gift, model)
+    if payload is not None and not payload.keep_original_details:
+        gift.message = None
+        gift.sender_id = None
+        gift.sender_hidden = False
     await session.commit()
     await session.refresh(gift)
     return await render_gift(session, gift, me, me)
+
+
+# The odds of the anvil by how many gifts are on it, as on the reference: one gift is a long
+# shot, four is close to certain — but never certain, or crafting would just be a slower shop.
+CRAFT_CHANCES: tuple[int, ...] = (20, 45, 70, 95)
+
+
+def craft_chance(count: int) -> int:
+    return CRAFT_CHANCES[max(1, min(count, len(CRAFT_CHANCES))) - 1]
+
+
+def _craft_roll(chance: int) -> bool:
+    """One throw against the odds. Its own function so tests can decide it."""
+    return secrets.randbelow(100) < chance
+
+
+def inherit_trait(owned: list[str | None], pool: tuple[Any, ...]) -> Any | None:
+    """
+    One trait of a crafted gift: inherited from the anvil, or a long shot paid off.
+
+    The fewer gifts on the anvil, the lower the chance — and the rarer the reward. With n of four
+    slots filled, the trait is inherited with chance n/4: one of the gifts is picked at random and
+    passes its own value on, so a backdrop that k of them carry wins k/n of those times — four
+    black backdrops make a black one for certain. Otherwise the trait is the rarest of several
+    fresh rolls (five for a lone gift, fewer as the anvil fills): a single Santa Hat at 20% is a
+    gamble on something better than itself, not a copy of it. A plain gift has no value of its own
+    yet, so it always stands for the fresh, boosted roll.
+    """
+    count = len(owned)
+    if count and secrets.randbelow(len(CRAFT_CHANCES)) < count:
+        pick = owned[secrets.randbelow(count)]
+        found = next((item for item in pool if item.name == pick), None) if pick else None
+        if found is not None:
+            return found
+    return _rarest_of(pool, 1 + len(CRAFT_CHANCES) - max(1, count))
+
+
+def _rarest_of(pool: tuple[Any, ...], rolls: int) -> Any | None:
+    """Roll a trait `rolls` times and keep the rarest."""
+    drawn = [giftart.roll(pool) for _ in range(max(1, rolls))] if pool else []
+    drawn = [item for item in drawn if item is not None]
+    return min(drawn, key=lambda item: item.permille) if drawn else None
+
+
+async def _inherited_traits(
+    session: AsyncSession, gifts: list[Gift], source: Any | None
+) -> list[Any | None]:
+    """The crafted gift's model, backdrop and symbol, each passed on by one of `gifts`."""
+    if source is None:
+        return [None, None, None]
+    owned = {
+        row.gift_id: row
+        for row in await session.scalars(
+            select(GiftCollectible).where(GiftCollectible.gift_id.in_([g.id for g in gifts]))
+        )
+    }
+
+    def carried(field: str) -> list[str | None]:
+        return [
+            getattr(owned[gift.id], field) if gift.upgraded_at and gift.id in owned else None
+            for gift in gifts
+        ]
+
+    return [
+        inherit_trait(carried("model"), source.models),
+        inherit_trait(carried("backdrop"), source.backdrops),
+        inherit_trait(carried("symbol"), source.symbols),
+    ]
+
+
+@app.post(
+    "/api/gifts/craft",
+    response_model=GiftCraftOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["gifts"],
+)
+async def craft_gift(
+    payload: GiftCraftCreate, session: SessionDep, me: CurrentUser
+) -> GiftCraftOut:
+    """
+    Put one to four copies of the same gift on the anvil and try to make a new collectible of it.
+
+    Only one design at a time: a Santa Hat is crafted from Santa Hats. The chance grows with every
+    gift (20 / 45 / 70 / 95%) and never reaches certainty. Either way the gifts on the anvil are
+    gone: success turns them into one new, already upgraded collectible whose model, backdrop and
+    symbol are each inherited from the gifts by share (see `inherit_trait`); failure leaves nothing.
+    A gift on sale cannot go on the anvil — a buyer could be paying for it right now.
+    """
+    ids = list(dict.fromkeys(payload.gift_ids))
+    if len(ids) != len(payload.gift_ids):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Подарки повторяются"
+        )
+    gifts = (
+        await session.scalars(select(Gift).where(Gift.id.in_(ids)).with_for_update())
+    ).all()
+    if len(gifts) != len(ids) or any(gift.owner_id != me.id for gift in gifts):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Крафтить можно только свои подарки"
+        )
+    await _refuse_auctioned(session, [gift.id for gift in gifts])
+    if any(gift.sale_price_stars for gift in gifts):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Снимите подарки с продажи, прежде чем класть их на наковальню",
+        )
+    ordered = sorted(gifts, key=lambda gift: ids.index(gift.id))
+    designs = {design_slug(gift.slug).lower() for gift in ordered}
+    if len(designs) != 1:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="На наковальню кладутся только одинаковые подарки",
+        )
+    target_slug = designs.pop()
+    _require_collectible_design(target_slug)
+    if payload.target and payload.target.strip().lower() != target_slug:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Из этих подарков можно сделать только такой же подарок",
+        )
+    design = await session.scalar(
+        select(GiftModel).where(func.lower(GiftModel.slug) == target_slug)
+    )
+    if design is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Такого подарка нет")
+    chance = craft_chance(len(gifts))
+    success = _craft_roll(chance)
+    burned = [gift.id for gift in gifts]
+    result: Gift | None = None
+    if success:
+        # Minted before the gifts on the anvil are destroyed, so the new serial continues the
+        # run instead of reusing the number of one that just went into the fire.
+        result = await _mint_gift(session, design, owner=me, buyer=me, free=True)
+        lucky = await _inherited_traits(session, ordered, giftart.BY_SLUG.get(design.slug))
+        await _apply_upgrade(
+            session,
+            result,
+            design,
+            pick_model=lucky[0].name if lucky[0] else None,
+            pick_backdrop=lucky[1].name if lucky[1] else None,
+            pick_symbol=lucky[2].name if lucky[2] else None,
+        )
+    await session.execute(delete(GiftShowcase).where(GiftShowcase.gift_id.in_(burned)))
+    await _release_gift_offers(session, GiftOffer.gift_id.in_(burned))
+    for gift in gifts:
+        await session.delete(gift)
+    await session.commit()
+    if result is None:
+        return GiftCraftOut(success=False, chance=chance, burned=burned)
+    await session.refresh(result)
+    return GiftCraftOut(
+        success=True,
+        chance=chance,
+        gift=await render_gift(session, result, me, me),
+        burned=burned,
+    )
 
 
 async def render_offer(session: AsyncSession, offer: GiftOffer) -> GiftOfferOut:
@@ -13704,7 +19001,89 @@ async def render_offer(session: AsyncSession, offer: GiftOffer) -> GiftOfferOut:
         status=offer.status,
         created_at=offer.created_at,
         resolved_at=offer.resolved_at,
+        expires_at=offer.expires_at,
+        held_stars=offer.held_stars,
     )
+
+
+async def _refund_offer(session: AsyncSession, offer: GiftOffer) -> None:
+    """Give the buyer back whatever this offer still holds."""
+    if not offer.held_stars:
+        return
+    wallet = await _wallet_for_update(session, offer.buyer_id)
+    _ledger_change(
+        session,
+        wallet,
+        offer.held_stars,
+        kind="gift_offer_refund",
+        description="Возврат звёзд по предложению",
+        correlation_id=offer.id,
+        counterparty_id=offer.seller_id,
+        entity_type="gift_offer",
+        entity_id=str(offer.id),
+    )
+    offer.held_stars = 0
+
+
+async def _release_gift_offers(
+    session: AsyncSession, *conditions: Any, outcome: str = "rejected"
+) -> list[GiftOffer]:
+    """
+    Close every pending offer that matches, returning each one's held stars.
+
+    Every way an offer can end without being accepted goes through here, so no ending can
+    forget the money: declined, withdrawn, lapsed, or the gift sold, crafted or given away.
+    """
+    offers = list(
+        (
+            await session.scalars(
+                select(GiftOffer).where(GiftOffer.status == "pending", *conditions)
+            )
+        ).all()
+    )
+    now = utcnow()
+    for offer in offers:
+        await _refund_offer(session, offer)
+        offer.status = outcome
+        offer.resolved_at = now
+    return offers
+
+
+async def _expire_offers(session: AsyncSession) -> int:
+    """Lapse offers past their time. Compared in Python, like the other sweeps."""
+    now = utcnow()
+    candidates = (
+        await session.scalars(
+            select(GiftOffer).where(
+                GiftOffer.status == "pending", GiftOffer.expires_at.is_not(None)
+            )
+        )
+    ).all()
+    due = [
+        offer.id
+        for offer in candidates
+        if offer.expires_at and _as_utc(offer.expires_at) <= now
+    ]
+    if not due:
+        return 0
+    lapsed = await _release_gift_offers(session, GiftOffer.id.in_(due), outcome="expired")
+    for offer in lapsed:
+        gift = await session.get(Gift, offer.gift_id)
+        session.add(
+            Notification(
+                user_id=offer.buyer_id,
+                actor_id=None,
+                kind=NotificationKind.GIFT,
+                text=(
+                    f"Предложение {offer.amount_stars} ★ за «{gift.name if gift else 'подарок'}» "
+                    "истекло — звёзды вернулись"
+                ),
+                entity_id=str(offer.gift_id),
+            )
+        )
+    await session.commit()
+    await _refresh_offer_cards(session, [offer.id for offer in lapsed])
+    return len(lapsed)
 
 
 @app.post(
@@ -13719,6 +19098,7 @@ async def create_gift_offer(
     gift = await session.get(Gift, gift_id)
     if gift is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
+    _require_collectible_design(design_slug(gift.slug))
     if gift.owner_id == me.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя сделать предложение себе"
@@ -13730,13 +19110,56 @@ async def create_gift_offer(
             detail="Владелец не принимает предложения по этому подарку",
         )
     await refuse_if_blocked_with(session, gift.owner_id, me)
+    await _refuse_auctioned(session, [gift.id])
     wallet = await _wallet_for_update(session, me.id)
     if wallet.balance < payload.amount_stars:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Недостаточно Stars")
     offer = GiftOffer(
-        gift_id=gift.id, buyer_id=me.id, seller_id=gift.owner_id, amount_stars=payload.amount_stars
+        gift_id=gift.id,
+        buyer_id=me.id,
+        seller_id=gift.owner_id,
+        amount_stars=payload.amount_stars,
+        held_stars=payload.amount_stars,
+        expires_at=utcnow() + timedelta(hours=payload.hours),
     )
     session.add(offer)
+    await session.flush()
+    # The reference freezes the sum until the owner answers, so an offer is money, not a promise.
+    _ledger_change(
+        session,
+        wallet,
+        -payload.amount_stars,
+        kind="gift_offer_hold",
+        description=f"Предложение за «{gift.name}» #{gift.serial_number}",
+        correlation_id=offer.id,
+        counterparty_id=gift.owner_id,
+        entity_type="gift_offer",
+        entity_id=str(offer.id),
+    )
+    # The bid is also a message: the seller answers it from the chat, the way an offer reads in
+    # the reference, and both sides watch the same card turn into "accepted" or "declined".
+    seller = await session.get(User, gift.owner_id)
+    offer_message: Message | None = None
+    if seller is not None:
+        chat = await _direct_chat_between(session, me, seller)
+        offer_message = Message(
+            chat_id=chat.id,
+            sender_id=me.id,
+            content=(
+                f"💫 Предложение {payload.amount_stars} ★ за «{gift.name}» #{gift.serial_number}"
+            ),
+            gift_id=gift.id,
+            gift_offer_id=offer.id,
+        )
+        session.add(offer_message)
+        await session.flush()
+        await enqueue_wire_chat_event(
+            session,
+            chat.id,
+            "chat.message_created",
+            {"message_id": str(offer_message.id)},
+            actor_id=me.id,
+        )
     # Without this the seller had no way to learn an offer arrived, so offers looked inert.
     session.add(
         Notification(
@@ -13752,7 +19175,62 @@ async def create_gift_offer(
     )
     await session.commit()
     await session.refresh(offer)
+    if offer_message is not None:
+        await session.refresh(offer_message)
+        premium, emblem = await _sender_marks(session, me.id)
+        outgoing = message_out(
+            offer_message,
+            me,
+            me.id,
+            gift=compact_gift(gift),
+            gift_offer=gift_offer_out(offer),
+            sender_premium=premium,
+            sender_name_gift=emblem,
+        )
+        await chat_connections.broadcast(
+            offer_message.chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
+        )
+        await announce_chat_activity(session, offer_message.chat_id, actor_id=me.id)
     return await render_offer(session, offer)
+
+
+async def _refresh_offer_cards(session: AsyncSession, offer_ids: list[uuid.UUID]) -> None:
+    """
+    Redraw the chat cards of offers that were just answered.
+
+    The card is the only place most people see an offer, so once it is accepted, declined or
+    withdrawn both sides' open chats have to change with it rather than keep offering buttons
+    that now fail.
+    """
+    if not offer_ids:
+        return
+    rows = (
+        await session.execute(
+            select(Message, User)
+            .join(User, User.id == Message.sender_id)
+            .where(Message.gift_offer_id.in_(set(offer_ids)))
+        )
+    ).all()
+    if not rows:
+        return
+    offers = await _message_gift_offers(session, [message.gift_offer_id for message, _ in rows])
+    gifts = await _message_gifts(
+        session, [message.gift_id for message, _ in rows if message.gift_id]
+    )
+    for message, sender in rows:
+        premium, emblem = await _sender_marks(session, sender.id)
+        frame = message_out(
+            message,
+            sender,
+            sender.id,
+            gift=gifts.get(message.gift_id) if message.gift_id else None,
+            gift_offer=offers.get(message.gift_offer_id) if message.gift_offer_id else None,
+            sender_premium=premium,
+            sender_name_gift=emblem,
+        )
+        await chat_connections.broadcast(
+            message.chat_id, {"type": "message_edited", "message": broadcast_payload(frame)}
+        )
 
 
 @app.get("/api/gifts/offers/outgoing", response_model=list[GiftOfferOut], tags=["gifts"])
@@ -13763,6 +19241,7 @@ async def outgoing_gift_offers(session: SessionDep, me: CurrentUser) -> list[Gif
     Buyers previously had no record of their own bids — an offer vanished from view the
     moment the sheet closed, so a pending bid was indistinguishable from a lost one.
     """
+    await _expire_offers(session)
     offers = (
         await session.scalars(
             select(GiftOffer)
@@ -13782,6 +19261,7 @@ async def incoming_gift_offers(session: SessionDep, me: CurrentUser) -> list[Gif
     Scoped by *current* ownership rather than the offer's recorded seller: once a gift is
     transferred on, its old pending offers are no longer the previous owner's to answer.
     """
+    await _expire_offers(session)
     offers = (
         await session.scalars(
             select(GiftOffer)
@@ -13797,6 +19277,7 @@ async def incoming_gift_offers(session: SessionDep, me: CurrentUser) -> list[Gif
 async def gift_offers(
     gift_id: uuid.UUID, session: SessionDep, me: CurrentUser
 ) -> list[GiftOfferOut]:
+    await _expire_offers(session)
     gift = await session.get(Gift, gift_id)
     if gift is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подарок не найден")
@@ -13821,19 +19302,23 @@ async def accept_gift_offer(offer_id: uuid.UUID, session: SessionDep, me: Curren
     )
     if offer is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Предложение не найдено")
-    if offer.seller_id != me.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Только продавец может принять предложение",
-        )
     if offer.status != "pending":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Предложение уже закрыто")
+    if offer.expires_at and _as_utc(offer.expires_at) <= utcnow():
+        await _expire_offers(session)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Срок предложения истёк")
     gift = await session.scalar(select(Gift).where(Gift.id == offer.gift_id).with_for_update())
     buyer = await session.get(User, offer.buyer_id)
-    if gift is None or buyer is None or gift.owner_id != me.id:
+    # Whoever holds the gift now answers for it — the offer follows the gift, as declining does.
+    if gift is None or gift.owner_id != me.id:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Владелец подарка изменился"
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Только владелец подарка может принять предложение",
         )
+    if buyer is None or buyer.id == me.id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Покупатель недоступен")
+    await _refuse_auctioned(session, [gift.id])
+    offer.seller_id = me.id
     wallets = (
         await session.scalars(
             select(StarWallet)
@@ -13846,17 +19331,21 @@ async def accept_gift_offer(offer_id: uuid.UUID, session: SessionDep, me: Curren
     buyer_wallet = by_user.get(buyer.id) or await _wallet_for_update(session, buyer.id)
     seller_wallet = by_user.get(me.id) or await _wallet_for_update(session, me.id)
     correlation = uuid.uuid4()
-    _ledger_change(
-        session,
-        buyer_wallet,
-        -offer.amount_stars,
-        kind="gift_purchase",
-        description=f"Покупка {gift.name}",
-        correlation_id=correlation,
-        counterparty_id=me.id,
-        entity_type="gift",
-        entity_id=str(gift.id),
-    )
+    if offer.held_stars:
+        # Already taken when the offer was made; it now simply changes hands.
+        offer.held_stars = 0
+    else:
+        _ledger_change(
+            session,
+            buyer_wallet,
+            -offer.amount_stars,
+            kind="gift_purchase",
+            description=f"Покупка {gift.name}",
+            correlation_id=correlation,
+            counterparty_id=me.id,
+            entity_type="gift",
+            entity_id=str(gift.id),
+        )
     _ledger_change(
         session,
         seller_wallet,
@@ -13919,14 +19408,9 @@ async def accept_gift_offer(offer_id: uuid.UUID, session: SessionDep, me: Curren
                 entity_id=str(gift.id),
             )
         )
-    await session.execute(
-        update(GiftOffer)
-        .where(
-            GiftOffer.gift_id == gift.id, GiftOffer.id != offer.id, GiftOffer.status == "pending"
-        )
-        .values(status="rejected", resolved_at=utcnow())
-    )
+    await _release_gift_offers(session, GiftOffer.gift_id == gift.id, GiftOffer.id != offer.id)
     await session.commit()
+    await _refresh_offer_cards(session, [offer.id, *(losing.id for losing in losing_offers)])
     return await render_gift(session, gift, buyer, me)
 
 
@@ -13949,6 +19433,7 @@ async def decline_gift_offer(
         )
     if offer.status != "pending":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Предложение уже закрыто")
+    await _refund_offer(session, offer)
     offer.status = "declined"
     offer.resolved_at = utcnow()
     session.add(
@@ -13965,6 +19450,7 @@ async def decline_gift_offer(
     )
     await session.commit()
     await session.refresh(offer)
+    await _refresh_offer_cards(session, [offer.id])
     return await render_offer(session, offer)
 
 
@@ -13984,10 +19470,12 @@ async def cancel_gift_offer(
         )
     if offer.status != "pending":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Предложение уже закрыто")
+    await _refund_offer(session, offer)
     offer.status = "cancelled"
     offer.resolved_at = utcnow()
     await session.commit()
     await session.refresh(offer)
+    await _refresh_offer_cards(session, [offer.id])
     return await render_offer(session, offer)
 
 
@@ -14245,16 +19733,26 @@ class ChatConnectionManager:
     """In-process WebSocket fan-out; messages remain durable in PostgreSQL."""
 
     def __init__(self) -> None:
-        self.connections: dict[uuid.UUID, set[WebSocket]] = defaultdict(set)
+        self.connections: dict[uuid.UUID, dict[WebSocket, uuid.UUID]] = defaultdict(dict)
 
-    async def connect(self, chat_id: uuid.UUID, websocket: WebSocket) -> None:
+    async def connect(self, chat_id: uuid.UUID, websocket: WebSocket, user_id: uuid.UUID) -> None:
         await websocket.accept()
-        self.connections[chat_id].add(websocket)
+        self.connections[chat_id][websocket] = user_id
 
     def disconnect(self, chat_id: uuid.UUID, websocket: WebSocket) -> None:
-        self.connections[chat_id].discard(websocket)
-        if not self.connections[chat_id]:
+        connections = self.connections.get(chat_id)
+        if connections is None:
+            return
+        connections.pop(websocket, None)
+        if not connections:
             self.connections.pop(chat_id, None)
+
+    async def revoke_member(self, chat_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        for connection, owner in tuple(self.connections.get(chat_id, {}).items()):
+            if owner == user_id:
+                self.disconnect(chat_id, connection)
+                with suppress(RuntimeError, WebSocketDisconnect):
+                    await connection.close(code=4403, reason="Нет доступа к чату")
 
     async def broadcast(
         self,
@@ -14269,24 +19767,43 @@ class ChatConnectionManager:
         `exclude` leaves one out, which is what "somebody else is typing" needs: a typing frame
         echoed back to its own author would draw the author typing to themselves.
         """
-        stale: list[WebSocket] = []
-        for connection in tuple(self.connections.get(chat_id, ())):
-            if connection is exclude:
+        owners = set(self.connections.get(chat_id, {}).values())
+        if not owners:
+            return
+        # A removal routed through a different worker must also stop fan-out here.
+        async with SessionFactory() as session:
+            current_members = set(
+                await session.scalars(
+                    select(ChatMember.user_id).where(
+                        ChatMember.chat_id == chat_id, ChatMember.user_id.in_(owners)
+                    )
+                )
+            )
+        for user_id in owners - current_members:
+            await self.revoke_member(chat_id, user_id)
+        for connection, owner in tuple(self.connections.get(chat_id, {}).items()):
+            if connection is exclude or owner not in current_members:
                 continue
             try:
                 await connection.send_json(payload)
-            except RuntimeError:
-                stale.append(connection)
-        for connection in stale:
-            self.disconnect(chat_id, connection)
+            except (RuntimeError, WebSocketDisconnect):
+                self.disconnect(chat_id, connection)
 
 
 chat_connections = ChatConnectionManager()
 
 
+def _websocket_access_token(websocket: WebSocket) -> str | None:
+    cookie = websocket.cookies.get(ACCESS_COOKIE)
+    if cookie:
+        return cookie
+    scheme, _, credential = websocket.headers.get("authorization", "").partition(" ")
+    return (credential.strip() or None) if scheme.lower() == "bearer" else None
+
+
 @app.websocket("/ws/social")
 async def social_websocket(websocket: WebSocket) -> None:
-    token = websocket.cookies.get(ACCESS_COOKIE) or websocket.query_params.get("access_token")
+    token = _websocket_access_token(websocket)
     if not token:
         await websocket.close(code=4401, reason="Требуется авторизация")
         return
@@ -14360,6 +19877,9 @@ async def _handle_chat_frame(  # noqa: PLR0913
     # «печатает…». Never stored — it is true for a second and a half and then it is not — and
     # never echoed to its author.
     if kind == "typing":
+        chat = await session.get(Chat, chat_id)
+        if chat is not None and chat.kind == "channel":
+            return
         await chat_connections.broadcast(
             chat_id,
             {
@@ -14374,9 +19894,10 @@ async def _handle_chat_frame(  # noqa: PLR0913
         return
     # The reader has caught up.
     if kind == "read":
-        now = utcnow()
-        member.last_read_at = now
-        member.marked_unread = False
+        if not await _mark_read(session, member, user):
+            await session.commit()
+            return
+        now = member.last_read_at or utcnow()
         await enqueue_wire_chat_event(
             session,
             chat_id,
@@ -14399,20 +19920,63 @@ async def _handle_chat_frame(  # noqa: PLR0913
         return
     try:
         message_payload = MessageCreate.model_validate(frame)
-    except ValidationError as exc:
-        await websocket.send_json(
-            {"type": "error", "detail": "Некорректное сообщение", "errors": exc.errors()}
-        )
+    except ValidationError:
+        await websocket.send_json({"type": "error", "detail": "Некорректное сообщение"})
         return
-    outgoing = await create_chat_message(session, chat_id, user, message_payload.content)
+    try:
+        outgoing = await create_chat_message(
+            session,
+            chat_id,
+            user,
+            message_payload.content,
+            send_as=message_payload.send_as,
+            reply_to_id=message_payload.reply_to_id,
+            effect=message_payload.effect,
+            group_revision=message_payload.group_revision,
+        )
+    except HTTPException as exc:
+        await websocket.send_json({"type": "error", "detail": exc.detail})
+        return
     await chat_connections.broadcast(
         chat_id, {"type": "message", "message": broadcast_payload(outgoing)}
     )
 
 
+async def _chat_socket_member(
+    session: AsyncSession,
+    websocket: WebSocket,
+    chat_id: uuid.UUID,
+    user_id: uuid.UUID,
+    auth_session_id: uuid.UUID,
+) -> tuple[User, ChatMember] | None:
+    user = await session.scalar(
+        select(User)
+        .join(RefreshSession, RefreshSession.user_id == User.id)
+        .where(
+            User.id == user_id,
+            RefreshSession.id == auth_session_id,
+            RefreshSession.revoked_at.is_(None),
+            RefreshSession.expires_at > utcnow(),
+        )
+    )
+    if user is None:
+        await websocket.close(code=4401, reason="Сессия завершена")
+        return None
+    if user.banned_at is not None:
+        await websocket.close(code=4403, reason="Аккаунт заблокирован администрацией")
+        return None
+    member = await session.scalar(
+        select(ChatMember).where(ChatMember.chat_id == chat_id, ChatMember.user_id == user_id)
+    )
+    if member is None:
+        await websocket.close(code=4403, reason="Нет доступа к чату")
+        return None
+    return user, member
+
+
 @app.websocket("/ws/chats/{chat_id}")
 async def chat_websocket(websocket: WebSocket, chat_id: uuid.UUID) -> None:
-    token = websocket.cookies.get(ACCESS_COOKIE) or websocket.query_params.get("access_token")
+    token = _websocket_access_token(websocket)
     if not token:
         await websocket.close(code=4401, reason="Требуется авторизация")
         return
@@ -14424,43 +19988,36 @@ async def chat_websocket(websocket: WebSocket, chat_id: uuid.UUID) -> None:
         await websocket.close(code=4401, reason="Сессия недействительна")
         return
     async with SessionFactory() as session:
-        auth_session = await session.scalar(
-            select(RefreshSession).where(
-                RefreshSession.id == auth_session_id,
-                RefreshSession.user_id == user_id,
-                RefreshSession.revoked_at.is_(None),
-                RefreshSession.expires_at > utcnow(),
-            )
+        authenticated = await _chat_socket_member(
+            session, websocket, chat_id, user_id, auth_session_id
         )
-        user = await session.get(User, user_id)
-        if auth_session is None or user is None:
-            await websocket.close(code=4401, reason="Сессия завершена")
+        if authenticated is None:
             return
-        # The socket writes messages, so a banned account is refused here too — the HTTP guard
-        # cannot see a connection that never makes a request.
-        if user.banned_at is not None:
-            await websocket.close(code=4403, reason="Аккаунт заблокирован администрацией")
-            return
-        member = await session.scalar(
-            select(ChatMember).where(ChatMember.chat_id == chat_id, ChatMember.user_id == user.id)
-        )
-        if member is None:
-            await websocket.close(code=4403, reason="Нет доступа к чату")
-            return
-        await chat_connections.connect(chat_id, websocket)
-        await websocket.send_json({"type": "ready", "chat_id": str(chat_id), "user": user.username})
-        try:
-            while True:
+        username = authenticated[0].username
+    await chat_connections.connect(chat_id, websocket, user_id)
+    try:
+        await websocket.send_json({"type": "ready", "chat_id": str(chat_id), "user": username})
+        while True:
+            frame = await websocket.receive_json()
+            async with SessionFactory() as session:
+                authenticated = await _chat_socket_member(
+                    session, websocket, chat_id, user_id, auth_session_id
+                )
+                if authenticated is None:
+                    return
+                user, member = authenticated
                 await _handle_chat_frame(
-                    await websocket.receive_json(),
+                    frame,
                     session=session,
                     chat_id=chat_id,
                     user=user,
                     member=member,
                     websocket=websocket,
                 )
-        except WebSocketDisconnect:
-            chat_connections.disconnect(chat_id, websocket)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        chat_connections.disconnect(chat_id, websocket)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -14893,7 +20450,9 @@ async def admin_grant_gift(
 ) -> GiftOut:
     """Mint a design straight into somebody's collection, optionally already upgraded."""
     user = await _admin_target(session, username)
-    model = await session.scalar(select(GiftModel).where(GiftModel.slug == payload.slug))
+    model = await session.scalar(
+        select(GiftModel).where(GiftModel.slug == payload.slug).with_for_update()
+    )
     if model is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"Дизайна «{payload.slug}» нет"
@@ -16471,6 +22030,110 @@ async def admin_update_gift(  # noqa: C901, PLR0915
     return await render_gift(session, gift, owner or admin, admin)
 
 
+@app.get("/api/admin/gift-releases", response_model=list[GiftReleaseOut], tags=["admin"])
+async def admin_gift_releases(session: SessionDep, admin: AdminUser) -> list[GiftReleaseOut]:
+    """Every release, newest first, for the panel."""
+    rows = (
+        await session.scalars(
+            select(GiftRelease).order_by(GiftRelease.created_at.desc()).limit(50)
+        )
+    ).all()
+    return [await render_release(session, release, admin) for release in rows]
+
+
+@app.post(
+    "/api/admin/gift-releases",
+    response_model=GiftReleaseOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["admin"],
+)
+async def admin_create_gift_release(
+    payload: GiftReleaseCreate, session: SessionDep, admin: AdminUser
+) -> GiftReleaseOut:
+    """Open a round release. The design must have room in its edition for every gift."""
+    model = await session.scalar(
+        select(GiftModel).where(func.lower(GiftModel.slug) == payload.model_slug.strip().lower())
+    )
+    if model is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Дизайн не найден")
+    minted = int(
+        await session.scalar(
+            select(func.count()).select_from(Gift).where(Gift.slug.like(f"{model.slug}-%"))
+        )
+        or 0
+    )
+    if model.edition_size - minted < payload.total_gifts:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"В тираже «{model.name}» осталось {model.edition_size - minted}",
+        )
+    if payload.rounds > payload.total_gifts:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Раундов не может быть больше, чем подарков",
+        )
+    release = GiftRelease(
+        model_slug=model.slug,
+        title=(payload.title or model.name).strip(),
+        description=payload.description.strip(),
+        total_gifts=payload.total_gifts,
+        rounds=payload.rounds,
+        round_minutes=payload.round_minutes,
+        extension_seconds=payload.extension_seconds,
+        min_bid=payload.min_bid,
+        starts_at=payload.starts_at,
+        gifts_left=payload.total_gifts,
+        created_by=admin.id,
+    )
+    session.add(release)
+    await session.flush()
+    _audit(
+        session,
+        admin,
+        "gift_release_created",
+        target_type="gift_release",
+        target_id=str(release.id),
+        target_label=release.title,
+        details={"design": model.slug, "gifts": payload.total_gifts, "rounds": payload.rounds},
+    )
+    await session.commit()
+    await session.refresh(release)
+    return await render_release(session, release, admin, with_bids=True)
+
+
+@app.post(
+    "/api/admin/gift-releases/{release_id}/cancel", response_model=GiftReleaseOut, tags=["admin"]
+)
+async def admin_cancel_gift_release(
+    release_id: uuid.UUID, session: SessionDep, admin: AdminUser
+) -> GiftReleaseOut:
+    """Stop a release; every bid still in play is returned in full. Won gifts stay won."""
+    release = await session.get(GiftRelease, release_id)
+    if release is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Выпуск не найден")
+    claimed = await session.scalar(
+        update(GiftRelease)
+        .where(GiftRelease.id == release.id, GiftRelease.status.in_(["scheduled", "active"]))
+        .values(status="cancelled")
+        .returning(GiftRelease.id)
+    )
+    if claimed is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Выпуск уже завершён")
+    await session.refresh(release)
+    await _finish_release(session, release, "cancelled")
+    _audit(
+        session,
+        admin,
+        "gift_release_cancelled",
+        target_type="gift_release",
+        target_id=str(release.id),
+        target_label=release.title,
+    )
+    await session.commit()
+    await session.refresh(release)
+    return await render_release(session, release, admin, with_bids=True)
+
+
 @app.post("/api/admin/gifts/{gift_id}/transfer", response_model=GiftOut, tags=["admin"])
 async def admin_transfer_gift(
     gift_id: uuid.UUID, payload: AdminGiftTransfer, session: SessionDep, admin: AdminUser
@@ -16984,3 +22647,14 @@ async def admin_delete_account(
     await session.delete(user)
     await session.commit()
     return DetailResponse(detail="account_deleted")
+
+
+# Native GRAM app features kept in their own module (api/app/native_extras.py).
+from app.native_extras import register as _register_native_extras  # noqa: E402
+
+_register_native_extras(app)
+
+# Per-person privacy rules shared with the native app (api/app/native_privacy.py).
+from app.native_privacy import register as _register_native_privacy  # noqa: E402
+
+_register_native_privacy(app)

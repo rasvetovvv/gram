@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-import { SITE_NAME, SITE_SHORT_DESCRIPTION, SITE_TAGLINE } from "@/lib/seo";
+import { SITE_HOST, SITE_NAME, SITE_SHORT_DESCRIPTION, SITE_TAGLINE } from "@/lib/seo";
 
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
@@ -65,7 +65,7 @@ export default function OpengraphImage() {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 14, fontSize: 26, color: "#8b8f98" }}>
-          vexory.xyz
+          {SITE_HOST}
         </div>
       </div>
     ),

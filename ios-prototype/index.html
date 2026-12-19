@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GRAM для iOS — прототип</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --canvas: #000000;        /* the Android app: black canvas */
+  --surface: #16161a;       /* its "GRAM" theme groups */
+  --tile: #2a2a30;
+  --ink: #ffffff;
+  --muted: rgba(235, 235, 245, .58);
+  --line: rgba(255, 255, 255, .08);
+  --accent: #3390ec;        /* GRAM's verified blue */
+  --unread: #ff5c8a;
+  --online: #7ce3c3;
+  --glass-fill: rgba(30, 30, 36, .52);
+  --glass-edge: rgba(255, 255, 255, .34);
+  --glass-blur: 14px;
+}
+.clear-glass { --glass-fill: rgba(255, 255, 255, .06); --glass-edge: rgba(255, 255, 255, .42); --glass-blur: 6px; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: Onest, system-ui, sans-serif;
+  color: var(--ink);
+  background: radial-gradient(120% 90% at 20% 10%, #23233a 0%, #0d0d12 60%);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center;
+  min-height: 100vh; overflow: hidden;
+}
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- stage side panel ---- */
+.panel { justify-self: end; margin-right: 48px; max-width: 260px; }
+.panel h1 { font-family: Unbounded, sans-serif; font-size: 22px; line-height: 1.2; margin: 0 0 10px; }
+.panel p { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 18px; }
+.switch { display: inline-flex; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.07); }
+.switch button { padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.switch button[aria-pressed="true"] { background: rgba(255,255,255,.14); color: var(--ink); }
+.notes { justify-self: start; margin-left: 48px; max-width: 240px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.notes b { color: var(--ink); font-weight: 600; }
+
+/* ---- device ---- */
+.phone {
+  position: relative; width: 402px; height: 874px; border-radius: 62px; padding: 12px;
+  background: linear-gradient(145deg, #3a3a40, #1a1a1e 40%, #2c2c31);
+  box-shadow: 0 40px 120px rgba(0,0,0,.6), inset 0 0 0 1.5px rgba(255,255,255,.12);
+}
+.screen { position: relative; width: 100%; height: 100%; border-radius: 50px; overflow: clip; background: var(--canvas); isolation: isolate; }
+.island { position: absolute; top: 11px; left: 50%; translate: -50% 0; width: 124px; height: 36px; border-radius: 20px; background: #000; z-index: 50; }
+.status { position: absolute; inset: 0 0 auto; height: 54px; display: flex; justify-content: space-between; align-items: center; padding: 6px 34px 0 42px; font-weight: 600; font-size: 16px; z-index: 40; pointer-events: none; }
+.status svg { height: 12px; }
+
+/* ---- liquid glass ---- */
+.glass {
+  position: relative; isolation: isolate;
+  background: var(--glass-fill);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+  box-shadow:
+    inset 0 .5px 0 var(--glass-edge),
+    inset 0 -.5px 0 rgba(255,255,255,.1),
+    inset 0 0 0 .5px rgba(255,255,255,.08),
+    0 10px 30px rgba(0,0,0,.35);
+}
+/* The refraction layer: the content under the edge bends a little, like a lens. */
+.glass::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1;
+  backdrop-filter: url(#lens); -webkit-backdrop-filter: url(#lens);
+  -webkit-mask: radial-gradient(farthest-side, transparent 62%, #000 100%);
+          mask: radial-gradient(farthest-side, transparent 62%, #000 100%);
+  opacity: .9; pointer-events: none;
+}
+/* Specular highlight that follows the shape. */
+.glass::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,0) 38%);
+  mix-blend-mode: screen;
+}
+.round { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; }
+.round svg { width: 22px; height: 22px; }
+
+/* ---- screens ---- */
+.view { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; padding: 104px 0 128px; transition: transform .42s cubic-bezier(.2,.8,.2,1), opacity .3s; }
+.view::-webkit-scrollbar { display: none; }
+.view[hidden] { display: block; visibility: hidden; opacity: 0; pointer-events: none; }
+.topbar { position: absolute; inset: 0 0 auto; height: 104px; padding: 54px 16px 0; display: flex; align-items: center; gap: 10px; z-index: 20; pointer-events: none;
+  background: linear-gradient(var(--canvas) 30%, transparent); }
+.topbar > * { pointer-events: auto; }
+.topbar h2 { flex: 1; margin: 0; text-align: center; font-size: 17px; font-weight: 600; }
+.large { font-family: Onest, sans-serif; font-size: 34px; font-weight: 700; margin: 0; padding: 0 20px 10px; }
+
+/* chats */
+.search { margin: 4px 16px 12px; height: 38px; border-radius: 12px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: rgba(255,255,255,.07); color: var(--muted); font-size: 16px; }
+.folders { display: flex; gap: 6px; padding: 0 16px 10px; overflow-x: auto; scrollbar-width: none; }
+.folders button { padding: 7px 14px; border-radius: 999px; font-size: 14px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.folders button[aria-pressed="true"] { background: rgba(51,144,236,.18); color: var(--accent); }
+.chat-row { display: flex; gap: 12px; width: 100%; padding: 9px 16px; text-align: left; align-items: center; }
+.chat-row:active { background: rgba(255,255,255,.05); }
+.chat-row .body { flex: 1; min-width: 0; border-bottom: .5px solid var(--line); padding-bottom: 10px; }
+.chat-row .top, .chat-row .bottom { display: flex; gap: 8px; align-items: baseline; }
+.chat-row .name { flex: 1; font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
+.chat-row time { color: var(--muted); font-size: 14px; }
+.chat-row .preview { flex: 1; color: var(--muted); font-size: 15px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.badge { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: var(--accent); font-size: 13px; font-weight: 600; display: grid; place-items: center; }
+.badge.muted { background: rgba(255,255,255,.22); }
+.avatar { flex: none; width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 19px; position: relative; }
+.avatar.online::after { content: ""; position: absolute; right: 1px; bottom: 1px; width: 13px; height: 13px; border-radius: 50%; background: var(--online); box-shadow: 0 0 0 3px var(--canvas); }
+.p-violet { background: linear-gradient(135deg, #d3c2ff, #a984ff); color: #2a1660; }
+.p-emerald { background: linear-gradient(135deg, #a7ebb5, #5fd97a); color: #0e3b1c; }
+.p-orange { background: linear-gradient(135deg, #ffc184, #ff9430); color: #4a2300; }
+.p-pink { background: linear-gradient(135deg, #ff9dcb, #ff58a6); color: #4c0a2b; }
+.p-cyan { background: linear-gradient(135deg, #8ce8db, #33ccb8); color: #06342d; }
+.p-blue { background: linear-gradient(135deg, #8fa2ff, #4a63ff); color: #0d1660; }
+.p-gram { background: radial-gradient(circle at 30% 25%, #6bb6ff, #3390ec 55%, #1d5fb0); color: #fff; font-family: Unbounded, sans-serif; font-size: 15px; }
+.verified { width: 16px; height: 16px; flex: none; }
+
+/* chat */
+.wallpaper { position: absolute; inset: 0;
+  background:
+    radial-gradient(60% 40% at 15% 20%, rgba(169,132,255,.55), transparent 70%),
+    radial-gradient(50% 40% at 85% 35%, rgba(51,144,236,.5), transparent 70%),
+    radial-gradient(60% 45% at 40% 85%, rgba(95,217,122,.35), transparent 70%),
+    #121222; }
+.wallpaper::after { content: ""; position: absolute; inset: 0; opacity: .12;
+  background-image: radial-gradient(rgba(255,255,255,.9) 1px, transparent 1.5px); background-size: 22px 22px; }
+#v-chat { overflow: clip; padding: 0; z-index: 5; background: #121222; }
+.chat-scroll { position: absolute; inset: 0; overflow-y: auto; padding: 104px 0 96px; scrollbar-width: none; }
+.chat-scroll::-webkit-scrollbar { display: none; }
+.messages { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px 16px; }
+.day { align-self: center; margin: 8px 0; padding: 4px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.bubble { max-width: 78%; padding: 7px 11px 6px; border-radius: 18px; font-size: 16px; line-height: 1.35; position: relative; }
+.bubble.in { align-self: flex-start; background: #26262e; border-bottom-left-radius: 6px; }
+.bubble.out { align-self: flex-end; background: linear-gradient(160deg, #3f9bf2, #2b7fd6); border-bottom-right-radius: 6px; }
+.bubble time { float: right; margin: 6px 0 -2px 10px; font-size: 12px; color: rgba(255,255,255,.62); }
+.bubble.gift { padding: 12px; text-align: center; background: linear-gradient(160deg, #2d2440, #1e1a2c); }
+.gift-art { font-size: 54px; line-height: 1; filter: drop-shadow(0 8px 16px rgba(169,132,255,.5)); }
+.composer { position: absolute; left: 10px; right: 10px; bottom: 30px; display: flex; gap: 8px; align-items: flex-end; z-index: 20; }
+.composer .field { flex: 1; min-height: 44px; border-radius: 22px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 16px; }
+.composer input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--ink); font: inherit; font-size: 16px; }
+.composer input::placeholder { color: var(--muted); }
+.chat-head { display: flex; flex-direction: column; align-items: center; padding: 6px 16px; border-radius: 22px; min-width: 0; }
+.chat-head strong { font-size: 15px; display: flex; align-items: center; gap: 4px; }
+.chat-head span { font-size: 12px; color: var(--online); }
+.mini-avatar { width: 44px; height: 44px; font-size: 15px; }
+
+/* feed */
+.stories { display: flex; gap: 14px; padding: 2px 16px 14px; overflow-x: auto; scrollbar-width: none; }
+.story { display: grid; justify-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.story .avatar { width: 62px; height: 62px; box-shadow: 0 0 0 2.5px var(--canvas), 0 0 0 4.5px var(--accent); }
+.post { padding: 12px 0 16px; border-bottom: .5px solid var(--line); }
+.post header { display: flex; gap: 10px; align-items: center; padding: 0 16px 10px; }
+.post header .avatar { width: 38px; height: 38px; font-size: 14px; }
+.post header strong { display: flex; align-items: center; gap: 4px; font-size: 15px; }
+.post header span { font-size: 13px; color: var(--muted); }
+.post p { margin: 0 16px 10px; font-size: 16px; line-height: 1.45; }
+.media { position: relative; margin: 0 12px; height: 300px; border-radius: 22px; overflow: hidden; }
+.media .actions { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; gap: 8px; }
+.pill { height: 38px; padding: 0 14px; border-radius: 19px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+.pill svg { width: 18px; height: 18px; }
+.pill.liked { color: var(--unread); }
+.shot-1 { background: radial-gradient(70% 60% at 30% 30%, #ffb36b, transparent 70%), radial-gradient(60% 70% at 80% 70%, #ff5c8a, transparent 70%), linear-gradient(160deg, #3a1d5c, #121a3d); }
+.shot-2 { background: radial-gradient(60% 50% at 70% 25%, #7ce3c3, transparent 70%), radial-gradient(70% 60% at 20% 80%, #3390ec, transparent 70%), linear-gradient(200deg, #0e2c3a, #10142a); }
+.shot-art { position: absolute; inset: 0; display: grid; place-items: center; font-family: Unbounded, sans-serif; font-size: 64px; color: rgba(255,255,255,.9); letter-spacing: -2px; text-shadow: 0 10px 40px rgba(0,0,0,.35); }
+
+/* profile */
+.cover { height: 260px; margin-top: -104px; position: relative; background: radial-gradient(70% 80% at 25% 20%, #d3c2ff, transparent 70%), radial-gradient(60% 80% at 85% 40%, #a984ff, transparent 70%), linear-gradient(180deg, #4b2c9a, #16161a); }
+.identity { display: grid; justify-items: center; margin-top: -64px; padding: 0 20px; text-align: center; position: relative; }
+.ring { width: 112px; height: 112px; border-radius: 50%; padding: 4px; background: conic-gradient(#ff5f6d, #ffc371, #f9f871, #5ff5a0, #5fb8ff, #a77bff, #ff5f6d); }
+.ring .avatar { width: 104px; height: 104px; font-size: 34px; box-shadow: 0 0 0 3px var(--canvas); }
+.display-name { font-family: Unbounded, sans-serif; font-weight: 700; font-size: 26px; margin: 14px 0 2px; display: flex; align-items: center; gap: 6px;
+  background: linear-gradient(90deg, #d3c2ff, #a984ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.handle { color: var(--muted); font-size: 15px; }
+.official { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.profile-actions { display: flex; gap: 8px; margin: 18px 16px 6px; }
+.profile-actions button { flex: 1; height: 50px; border-radius: 16px; display: grid; justify-items: center; align-content: center; gap: 2px; font-size: 12px; font-weight: 600; }
+.profile-actions svg { width: 20px; height: 20px; }
+.facts { margin: 12px 16px; border-radius: 18px; background: var(--surface); overflow: hidden; }
+.facts div { padding: 11px 16px; border-bottom: .5px solid var(--line); }
+.facts div:last-child { border-bottom: 0; }
+.facts small { display: block; color: var(--muted); font-size: 13px; }
+.gifts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 16px; }
+.gifts span { aspect-ratio: 1; border-radius: 16px; display: grid; place-items: center; font-size: 40px; background: var(--surface); position: relative; }
+.gifts span em { position: absolute; bottom: 6px; font-style: normal; font-size: 11px; font-weight: 600; color: var(--muted); }
+.section-title { font-size: 13px; color: var(--muted); margin: 18px 32px 8px; }
+
+/* notifications */
+.notice { display: flex; gap: 12px; padding: 10px 16px; align-items: center; }
+.notice .avatar { width: 44px; height: 44px; font-size: 16px; }
+.notice p { margin: 0; flex: 1; font-size: 15px; line-height: 1.35; }
+.notice p span { color: var(--muted); }
+
+/* settings (Android layout) */
+.me-card { display: flex; gap: 14px; align-items: center; width: calc(100% - 32px); margin: 4px 16px 0; padding: 12px 14px; border-radius: 20px; background: var(--surface); text-align: left; }
+.me-card .avatar { width: 58px; height: 58px; font-size: 20px; }
+.me-card strong { display: flex; align-items: center; gap: 4px; font-size: 18px; }
+.me-card span span { display: block; color: var(--muted); font-size: 14px; margin-top: 2px; }
+.group-title { margin: 22px 32px 8px; font-size: 13px; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
+.group { margin: 0 16px; border-radius: 20px; background: var(--surface); overflow: hidden; }
+.row { display: flex; gap: 14px; align-items: center; width: 100%; padding: 10px 14px; text-align: left; }
+.row:active { background: rgba(255,255,255,.05); }
+.row .ico { flex: none; width: 38px; height: 38px; border-radius: 50%; background: var(--tile); display: grid; place-items: center; }
+.row .ico svg { width: 20px; height: 20px; }
+.row .txt { flex: 1; min-width: 0; border-bottom: .5px solid var(--line); padding: 4px 0 10px; display: flex; align-items: center; gap: 8px; }
+.row:last-child .txt { border-bottom: 0; }
+.row .txt span { flex: 1; min-width: 0; font-size: 16px; }
+.row .txt small { display: block; color: var(--muted); font-size: 13.5px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .val { color: var(--muted); font-size: 15px; }
+.chev { width: 9px; height: 15px; color: rgba(255,255,255,.32); flex: none; }
+
+/* the Android settings header */
+.settings-hero { position: relative; height: 236px; margin-top: -40px; text-align: center; }
+.hero-avatar { position: absolute; left: 50%; top: 14px; translate: -50% 0; width: 104px; height: 104px; font-size: 34px; }
+.cover-gift { position: absolute; font-size: 22px; filter: drop-shadow(0 4px 8px rgba(0,0,0,.4)); }
+.hero-name { position: absolute; left: 0; right: 0; top: 128px; display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 22px; font-weight: 700; }
+.hero-name .level { width: 18px; height: 18px; border-radius: 5px; background: var(--tile); font-size: 11px; display: grid; place-items: center; }
+.hero-name .name-gift { font-size: 20px; }
+.hero-name .lvl { min-width: 20px; height: 20px; border-radius: 10px; background: rgba(51,144,236,.2); color: var(--accent); font-size: 12px; display: grid; place-items: center; }
+.hero-online { position: absolute; left: 0; right: 0; top: 162px; color: var(--accent); font-size: 15px; }
+.hero-handle { position: absolute; left: 0; right: 0; top: 184px; color: var(--muted); font-size: 15px; }
+.row { min-height: 60px; }
+
+/* explore & contacts */
+.chips { display: flex; gap: 8px; padding: 0 16px 14px; overflow-x: auto; scrollbar-width: none; }
+.chips button { padding: 8px 14px; border-radius: 999px; background: var(--surface); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 0 3px; }
+.grid div { aspect-ratio: 3/4; position: relative; display: flex; align-items: flex-end; padding: 8px; font-size: 13px; font-weight: 600; }
+.grid div:first-child { grid-row: span 2; aspect-ratio: auto; }
+.person { display: flex; gap: 12px; align-items: center; padding: 8px 16px; width: 100%; text-align: left; }
+.person .avatar { width: 46px; height: 46px; font-size: 16px; }
+.person b { display: flex; align-items: center; gap: 4px; font-weight: 600; font-size: 16px; }
+.person small { color: var(--muted); font-size: 14px; }
+.person small.on { color: var(--accent); }
+
+/* gifts: the Android app's gift message and profile showcase */
+.backdrop-neon { --bd-center: #8d8dff; --bd-edge: #4b45d6; --bd-pattern: rgba(255,255,255,.16); }
+.backdrop-mint { --bd-center: #8ff0c6; --bd-edge: #1f8f6b; --bd-pattern: rgba(255,255,255,.18); }
+.backdrop-rose { --bd-center: #ffb1c8; --bd-edge: #c43d73; --bd-pattern: rgba(255,255,255,.16); }
+.backdrop-gold { --bd-center: #ffe28a; --bd-edge: #c98a12; --bd-pattern: rgba(90,50,0,.16); }
+.collectible { background:
+  radial-gradient(circle at 50% 46%, var(--bd-center), var(--bd-edge) 72%);
+  position: relative; overflow: hidden; }
+.collectible::before { content: attr(data-symbol); position: absolute; inset: -20%; font-size: 15px; line-height: 34px; letter-spacing: 18px; color: var(--bd-pattern);
+  word-break: break-all; text-align: center; opacity: .9; transform: rotate(-12deg); pointer-events: none; }
+.gift-msg { align-self: center; width: 262px; margin: 6px 0; border-radius: 22px; overflow: hidden; text-align: center; }
+.gift-msg { position: relative; }
+.gift-msg .ribbon { position: absolute; top: 14px; right: -30px; width: 124px; transform: rotate(45deg); text-align: center; font-size: 11px; font-weight: 700; padding: 3px 0; background: #3390ec; color: #fff; z-index: 2; }
+.gift-msg .stage { height: 140px; display: grid; place-items: center; background: radial-gradient(circle at 50% 45%, #3a3550, #1d1b28 75%); }
+.gift-msg .stage.collectible { background: radial-gradient(circle at 50% 46%, var(--bd-center), var(--bd-edge) 72%); }
+.gift-msg .sticker { font-size: 96px; line-height: 1; position: relative; filter: drop-shadow(0 10px 18px rgba(0,0,0,.35)); }
+.gift-msg .info { padding: 12px 16px 14px; }
+.gift-msg strong { display: block; font-size: 16px; }
+.gift-msg p { margin: 6px 0 12px; font-size: 13px; line-height: 1.4; color: rgba(255,255,255,.78); }
+.gift-msg .open { height: 36px; padding: 0 14px; min-width: 120px; border-radius: 16px; font-size: 14px; font-weight: 600; display: inline-grid; place-items: center; }
+.gift-msg time { display: block; margin-top: 8px; font-size: 12px; color: rgba(255,255,255,.55); }
+.showcase { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 16px; }
+.gift-tile { aspect-ratio: 1; border-radius: 18px; display: grid; place-items: center; position: relative; overflow: hidden; background: var(--surface); }
+.gift-tile.collectible { background: radial-gradient(circle at 50% 46%, var(--bd-center), var(--bd-edge) 72%); }
+.gift-tile .sticker { font-size: 46px; position: relative; filter: drop-shadow(0 6px 10px rgba(0,0,0,.35)); }
+.gift-tile .ribbon { position: absolute; top: 9px; right: -24px; width: 92px; transform: rotate(45deg); text-align: center; font-size: 9.5px; font-weight: 700; padding: 2px 0; background: rgba(255,255,255,.92); color: #222; }
+.gift-tile .from { position: absolute; left: 7px; top: 7px; width: 20px; height: 20px; font-size: 8px; box-shadow: 0 0 0 1.5px rgba(0,0,0,.4); }
+.gift-tile .price { position: absolute; bottom: 7px; height: 22px; padding: 0 8px; border-radius: 11px; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 3px; background: rgba(0,0,0,.32); }
+
+/* ---- tab bar: floating glass capsule, Telegram iOS style ---- */
+.tabbar { position: absolute; left: 0; right: 0; bottom: 26px; display: flex; justify-content: center; align-items: center; gap: 10px; z-index: 30; transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+.tabbar.compact { transform: translateY(6px) scale(.92); }
+.tabs { height: 62px; border-radius: 31px; display: flex; align-items: center; padding: 4px; position: relative; }
+.tab { position: relative; z-index: 2; width: 58px; height: 54px; display: grid; justify-items: center; align-content: center; gap: 2px; font-size: 10px; font-weight: 600; color: var(--muted); border-radius: 27px; transition: color .25s; }
+.tab svg { width: 26px; height: 26px; }
+.tab[aria-selected="true"] { color: var(--accent); }
+.tab .dot { position: absolute; top: 4px; right: 9px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--unread); color: #fff; font-size: 11px; display: grid; place-items: center; }
+.tab-avatar { width: 28px; height: 28px; border-radius: 50%; font-size: 11px; }
+.tab[aria-selected="true"] .tab-avatar { box-shadow: 0 0 0 2px var(--accent); }
+/* The selection is a drop of glass that flows from tab to tab. */
+.drop { position: absolute; top: 4px; left: 4px; width: 58px; height: 54px; border-radius: 27px; z-index: 1;
+  background: rgba(255,255,255,.11); box-shadow: inset 0 .5px 0 rgba(255,255,255,.4), inset 0 -.5px 0 rgba(255,255,255,.08);
+  transition: transform .5s cubic-bezier(.3,1.35,.4,1), width .5s cubic-bezier(.3,1.35,.4,1); }
+.compose { width: 62px; height: 62px; }
+.compose svg { width: 26px; height: 26px; }
+
+/* push: the chat slides over the list */
+.view.pushed-out { transform: translateX(-28%); opacity: .4; }
+.view.offscreen { transform: translateX(100%); }
+@media (prefers-reduced-motion: reduce) { .view, .drop, .tabbar { transition: none !important; } }
+@media (max-width: 1100px) { body { grid-template-columns: 1fr; overflow: auto; } .panel, .notes { display: none; } .phone { margin: 24px auto; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="lens" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".008 .012" numOctaves="2" seed="7" result="noise"/>
+    <feGaussianBlur in="SourceGraphic" stdDeviation="1.2" result="soft"/>
+    <feDisplacementMap in="soft" in2="noise" scale="26" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <symbol id="i-feed" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-chats" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M12 4c4.7 0 8.5 3.1 8.5 7s-3.8 7-8.5 7c-1 0-2-.1-2.9-.4L5 19.5l1.2-3.4C4.5 14.8 3.5 13 3.5 11c0-3.9 3.8-7 8.5-7z"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M15 5 8 12l7 7"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="m16 16 4 4"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M19 11.5 12 18.5a4.6 4.6 0 0 1-6.5-6.5l7.4-7.4a3 3 0 0 1 4.3 4.3L9.8 16.2a1.5 1.5 0 0 1-2.1-2.1l6.6-6.6"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path fill="currentColor" d="M12 4.5a1 1 0 0 1 .7.3l5.5 5.5a1 1 0 1 1-1.4 1.4L13 7.9V19a1 1 0 1 1-2 0V7.9l-3.8 3.8a1 1 0 0 1-1.4-1.4l5.5-5.5a1 1 0 0 1 .7-.3z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path fill="currentColor" d="M12 20s-7.5-4.4-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.6-7.5 10-7.5 10z"/></symbol>
+  <symbol id="i-comment" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M12 5c4.4 0 7.5 2.7 7.5 6s-3.1 6-7.5 6c-.9 0-1.8-.1-2.6-.3L5.5 18.5l1-3.1C5.2 14.3 4.5 12.7 4.5 11 4.5 7.7 7.6 5 12 5z"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 15V4M8 8l4-4 4 4M6 12v6.5a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5V12"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path fill="currentColor" d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
+  <symbol id="i-gift" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4.5 10h15v10h-15zM3.5 7h17v3h-17zM12 7v13M12 7c-2-3.5-5.5-3-5.5-.8C6.5 7 9 7 12 7zm0 0c2-3.5 5.5-3 5.5-.8 0 .8-2.5.8-5.5.8z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18" cy="12" r="1.7" fill="currentColor"/></symbol>
+  <symbol id="i-verified" viewBox="0 0 24 24"><path fill="#3390ec" d="M12.3 2.9c.1.1.2.1.3.2.7.6 1.3 1.1 2 1.7.3.2.6.4.9.4.9.1 1.7.2 2.6.2.5 0 .6.1.7.7.1.9.1 1.8.2 2.6 0 .4.2.7.4 1 .6.7 1.1 1.3 1.7 2 .3.4.3.5 0 .8-.5.6-1.1 1.3-1.6 1.9-.3.3-.5.7-.5 1.2-.1.8-.2 1.7-.2 2.5 0 .4-.2.5-.6.6-.8 0-1.6.1-2.5.2-.5 0-1 .2-1.4.5-.6.5-1.3 1.1-1.9 1.6-.3.3-.5.3-.8 0-.7-.6-1.4-1.2-2-1.8-.3-.2-.6-.4-.9-.4-.9-.1-1.8-.2-2.7-.2-.4 0-.5-.2-.6-.5 0-.9-.1-1.7-.2-2.6 0-.4-.2-.8-.4-1.1-.6-.6-1.1-1.3-1.6-2-.4-.4-.3-.5 0-1 .6-.6 1.1-1.3 1.7-1.9.3-.3.4-.6.4-1 0-.8.1-1.6.2-2.5 0-.5.1-.6.6-.6.9-.1 1.7-.1 2.6-.2.4 0 .7-.2 1-.4.7-.6 1.4-1.2 2.1-1.7.1-.2.3-.3.5-.2z"/><path fill="#fff" d="M16.4 10.1l-.2.2-5.4 5.4c-.1.1-.2.2-.4 0l-2.6-2.6c-.2-.2-.1-.3 0-.4.2-.2.5-.6.7-.6.3 0 .5.4.7.6l1.1 1.1c.2.2.3.2.5 0l4.3-4.3c.2-.2.4-.3.6 0 .1.2.3.3.4.5.2 0 .3.1.3.1z"/></symbol>
+</svg>
+
+<aside class="panel">
+  <h1>GRAM для iOS</h1>
+  <p>Дизайн Android-приложения, перенесённый на iPhone. Стекло — там же, где у Telegram на iOS: плавающая панель вкладок, круглые кнопки в шапке и поле сообщения.</p>
+  <div class="switch" role="group" aria-label="Стекло">
+    <button type="button" aria-pressed="true" data-glass="tinted">Тонированное</button>
+    <button type="button" aria-pressed="false" data-glass="clear">Прозрачное</button>
+  </div>
+</aside>
+
+<div class="phone">
+  <div class="screen" id="screen">
+    <div class="island" aria-hidden="true"></div>
+    <div class="status" aria-hidden="true">
+      <span>9:41</span>
+      <svg viewBox="0 0 70 12"><rect x="0" y="7" width="3" height="5" rx="1" fill="#fff"/><rect x="5" y="5" width="3" height="7" rx="1" fill="#fff"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#fff"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#fff"/><path d="M29 3.5a9 9 0 0 1 12 0l-1.4 1.5a7 7 0 0 0-9.2 0zM31.6 6.3a5.3 5.3 0 0 1 6.8 0L37 7.8a3.2 3.2 0 0 0-4 0zM35 11.5l-1.7-1.8a2.4 2.4 0 0 1 3.4 0z" fill="#fff"/><rect x="47" y="1" width="20" height="10" rx="3" fill="none" stroke="#fff" stroke-opacity=".5"/><rect x="49" y="3" width="14" height="6" rx="1.5" fill="#fff"/><rect x="68" y="4" width="1.5" height="4" rx=".7" fill="#fff" fill-opacity=".5"/></svg>
+    </div>
+
+    <!-- Чаты -->
+    <section class="view" id="v-chats" aria-label="Чаты">
+      <div class="topbar">
+        <button class="glass round" type="button" aria-label="Изменить"><svg><use href="#i-edit"/></svg></button>
+        <h2></h2>
+        <button class="glass round" type="button" aria-label="Новое сообщение"><svg><use href="#i-plus"/></svg></button>
+      </div>
+      <h3 class="large">Чаты</h3>
+      <div class="search"><svg width="18" height="18"><use href="#i-search"/></svg>Поиск</div>
+      <div class="folders" role="group" aria-label="Папки">
+        <button type="button" aria-pressed="true">Все</button>
+        <button type="button" aria-pressed="false">Личные</button>
+        <button type="button" aria-pressed="false">Группы</button>
+        <button type="button" aria-pressed="false">Каналы</button>
+        <button type="button" aria-pressed="false">Работа</button>
+      </div>
+      <div id="chat-list"></div>
+    </section>
+
+    <!-- Чат -->
+    <section class="view offscreen" id="v-chat" aria-label="Переписка" hidden>
+      <div class="wallpaper" aria-hidden="true"></div>
+      <div class="topbar" style="background:none">
+        <button class="glass round" type="button" aria-label="Назад" data-back><svg><use href="#i-back"/></svg></button>
+        <div style="flex:1;display:flex;justify-content:center"><div class="glass chat-head"><strong id="chat-title">Аня Соколова</strong><span id="chat-sub">в сети</span></div></div>
+        <div class="avatar mini-avatar p-pink" id="chat-avatar">АС</div>
+      </div>
+      <div class="chat-scroll" id="chat-scroll"><div class="messages" id="messages"></div></div>
+      <form class="composer" id="composer" autocomplete="off">
+        <button class="glass round" type="button" aria-label="Прикрепить"><svg><use href="#i-clip"/></svg></button>
+        <label class="glass field"><span class="sr" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Сообщение</span><input id="draft" placeholder="Сообщение"></label>
+        <button class="glass round" type="submit" aria-label="Отправить" id="send"><svg><use href="#i-mic"/></svg></button>
+      </form>
+    </section>
+
+    <!-- Лента -->
+    <section class="view" id="v-home" aria-label="Главная" hidden>
+      <div class="topbar">
+        <button class="glass round" type="button" aria-label="Поиск"><svg><use href="#i-search"/></svg></button>
+        <h2></h2>
+        <button class="glass round" type="button" aria-label="Звёзды" style="color:#ffd24b"><svg><use href="#i-star"/></svg></button>
+      </div>
+      <h3 class="large">Главная</h3>
+      <div class="stories" id="stories"></div>
+      <div id="posts"></div>
+    </section>
+
+    <!-- Уведомления -->
+    <section class="view" id="v-bell" aria-label="Уведы" hidden>
+      <div class="topbar"><span style="width:44px"></span><h2></h2><button class="glass round" type="button" aria-label="Прочитать все"><svg><use href="#i-more"/></svg></button></div>
+      <h3 class="large">Уведомления</h3>
+      <div id="notices"></div>
+    </section>
+
+    <!-- Обзор -->
+    <section class="view" id="v-explore" aria-label="Обзор" hidden>
+      <div class="topbar"><span style="width:44px"></span><h2></h2><button class="glass round" type="button" aria-label="Фильтры"><svg><use href="#i-more"/></svg></button></div>
+      <h3 class="large">Обзор</h3>
+      <div class="search"><svg width="18" height="18"><use href="#i-search"/></svg>Люди, сообщества, теги</div>
+      <div class="chips"><button type="button">Для вас</button><button type="button">Подарки</button><button type="button">Дизайн</button><button type="button">Игры</button><button type="button">Музыка</button></div>
+      <div class="grid">
+        <div class="shot-1">#закаты</div><div class="shot-2">Аукцион подарков</div><div class="collectible backdrop-mint" data-symbol="🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀🍀">Новые модели</div>
+        <div class="collectible backdrop-rose" data-symbol="💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗💗">Дизайн-клуб</div><div class="shot-1">Музыка недели</div>
+      </div>
+    </section>
+
+    <!-- Контакты -->
+    <section class="view" id="v-contacts" aria-label="Контакты" hidden>
+      <div class="topbar"><button class="glass round" type="button" aria-label="Сортировка"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M5 7h14M8 12h8M11 17h2"/></svg></button><h2></h2><button class="glass round" type="button" aria-label="Добавить контакт"><svg><use href="#i-plus"/></svg></button></div>
+      <h3 class="large">Контакты</h3>
+      <div class="search"><svg width="18" height="18"><use href="#i-search"/></svg>Поиск</div>
+      <div id="contacts"></div>
+    </section>
+
+    <!-- Настройки -->
+    <section class="view" id="v-settings" aria-label="Настройки" hidden>
+      <div class="topbar" style="background:none"><span style="width:44px"></span><h2></h2><button class="glass round" type="button" aria-label="QR-код профиля"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/></svg></button></div>
+      <div class="settings-hero">
+        <span class="cover-gift" style="left:118px;top:-8px">🐸</span><span class="cover-gift" style="left:230px;top:-8px">🐸</span>
+        <span class="cover-gift" style="left:282px;top:30px">🐸</span><span class="cover-gift" style="left:230px;top:76px">🐸</span>
+        <span class="cover-gift" style="left:112px;top:76px">🥊</span>
+        <span class="avatar p-violet hero-avatar">ЛЯ</span>
+        <div class="hero-name"><span class="level">M</span>Лея Ярцева<span class="name-gift">🥊</span><span class="lvl">4</span></div>
+        <div class="hero-online">В сети</div>
+        <div class="hero-handle">@leya</div>
+      </div>
+      <div class="group">
+        <button class="row" type="button" data-open-profile><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0"/></svg></span><span class="txt"><span>Мой профиль</span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+      </div>
+      <div class="group-title">Основное</div>
+      <div class="group">
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0"/></svg></span><span class="txt"><span>Аккаунт<small>Имя, ник и «О себе»</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 4c4.7 0 8.5 3.1 8.5 7s-3.8 7-8.5 7c-1 0-2-.1-2.9-.4L5 19.5l1.2-3.4C4.5 14.8 3.5 13 3.5 11c0-3.9 3.8-7 8.5-7z"/></svg></span><span class="txt"><span>Настройки чатов<small>Шрифт, размер и оформление диалогов</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M14.5 9.5a4.5 4.5 0 1 1-1.3-3.2l7.3 7.2v3h-3v-2h-2v-2h-2"/></svg></span><span class="txt"><span>Конфиденциальность<small>Кто видит профиль и активность</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M21 4 3 11l6 2.5L19 6l-8 9v5l3-3.5 4 3z"/></svg></span><span class="txt"><span>Telegram<small>Привязка аккаунта — по желанию</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 9.5h3l5-4v13l-5-4H5zM17 9a4 4 0 0 1 0 6"/></svg></span><span class="txt"><span>Уведомления и звуки<small>Звуки, баннеры и события</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12z"/></svg></span><span class="txt"><span>Данные и память<small>Кэш медиа и место на устройстве</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5M4 4v4.5h4.5M12 8v4l3 2"/></svg></span><span class="txt"><span>История активности<small>Входы, действия и события</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 6.5A1.5 1.5 0 0 1 5.5 5H10l2 2h6.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/></svg></span><span class="txt"><span>Сохранённое<small>Закладки и важные публикации</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 6.5h14v9H5zM3 18.5h18"/></svg></span><span class="txt"><span>Устройства и безопасность<small>Сессии, вход и защита аккаунта</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3.5a6 6 0 0 0-3.5 10.9V17h7v-2.6A6 6 0 0 0 12 3.5zM9.5 20h5"/></svg></span><span class="txt"><span>Оформление<small>Тема, цвета и внешний вид</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg></span><span class="txt"><span>Снег</span><span class="val">Выкл.</span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 8h13v8H4zM17 10.5h2.5v3H17M6.5 10.5v3"/></svg></span><span class="txt"><span>Энергосбережение<small>Анимации и работа от батареи</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c2.5 2.6 2.5 14.4 0 17M12 3.5c-2.5 2.6-2.5 14.4 0 17"/></svg></span><span class="txt"><span>Язык</span><span class="val">Русский</span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+      </div>
+      <div class="group-title">Возможности</div>
+      <div class="group">
+          <button class="row" type="button"><span class="ico" style="color:#a984ff"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg></span><span class="txt"><span>GRAM Premium<small>Больше возможностей и оформления</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico" style="color:#ffd24b"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg></span><span class="txt"><span>Звёзды</span><span class="val">1 240</span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4.5 10h15v10h-15zM3.5 7h17v3h-17zM12 7v13"/></svg></span><span class="txt"><span>Подарки<small>Витрина и полученные подарки</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 7h15a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 7l11-3v3M16 13h2"/></svg></span><span class="txt"><span>Кошелёк<small>TON и история операций</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 6.5A1.5 1.5 0 0 1 5.5 5H10l2 2h6.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/></svg></span><span class="txt"><span>Папки<small>Папки чатов</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 8 0 1 1-8-8h8zM9 10h.01M15 10h.01M8.5 14.5a4 4 0 0 0 7 0"/></svg></span><span class="txt"><span>Стикеры<small>Наборы и эмодзи</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6 9h12v9H6zM12 5v4M9.5 13h.01M14.5 13h.01"/></svg></span><span class="txt"><span>Боты<small>Создание и управление ботами</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+          <button class="row" type="button"><span class="ico"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 20V8l8-4 8 4v12M9 20v-6h6v6"/></svg></span><span class="txt"><span>Организации<small>Значок организации в профиле</small></span><svg class="chev" viewBox="0 0 9 15"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1.5 1.5 7.5 7.5l-6 6"/></svg></span></button>
+      </div>
+    </section>
+
+    <!-- Профиль -->
+    <section class="view" id="v-profile" aria-label="Профиль" hidden>
+      <div class="topbar" style="background:none">
+        <button class="glass round" type="button" aria-label="Назад" data-profile-back><svg><use href="#i-back"/></svg></button>
+        <h2></h2>
+        <button class="glass round" type="button" aria-label="Изменить профиль"><svg><use href="#i-edit"/></svg></button>
+      </div>
+      <div class="cover" aria-hidden="true"></div>
+      <div class="identity">
+        <div class="ring"><div class="avatar p-violet">ЛЯ</div></div>
+        <div class="display-name">Лея Ярцева <svg class="verified"><use href="#i-verified"/></svg></div>
+        <div class="handle">@leya · в сети</div>
+        <p class="official">Аккаунт подтверждён представителями GRAM как официальный.</p>
+      </div>
+      <div class="profile-actions">
+        <button class="glass" type="button"><svg><use href="#i-chats"/></svg>Написать</button>
+        <button class="glass" type="button"><svg><use href="#i-gift"/></svg>Подарить</button>
+        <button class="glass" type="button" style="color:#ffd24b"><svg><use href="#i-star"/></svg>1 240</button>
+        <button class="glass" type="button"><svg><use href="#i-more"/></svg>Ещё</button>
+      </div>
+      <div class="facts">
+        <div>Дизайнер интерфейсов. Рисую стекло и иконки для GRAM.<small>О себе</small></div>
+        <div style="color:var(--accent)">leya.design<small>Сайт</small></div>
+        <div>14 марта<small>День рождения</small></div>
+      </div>
+      <div class="section-title">Подарки · 6</div>
+      <div class="showcase" id="showcase"></div>
+    </section>
+
+    <nav class="tabbar" id="tabbar" aria-label="Разделы">
+      <div class="glass tabs" role="tablist">
+        <span class="drop" id="drop" aria-hidden="true"></span>
+        <button class="tab" role="tab" aria-selected="false" data-view="home"><svg><use href="#i-feed"/></svg>Главная</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="explore"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="m15.5 8.5-2 5-5 2 2-5z"/></svg>Обзор</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="bell"><svg><use href="#i-bell"/></svg>Уведы<span class="dot">3</span></button>
+        <button class="tab" role="tab" aria-selected="true" data-view="chats"><svg><use href="#i-chats"/></svg>Чаты<span class="dot">5</span></button>
+        <button class="tab" role="tab" aria-selected="false" data-view="contacts"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="10" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" d="M6.5 18a6.5 6.5 0 0 1 11 0"/></svg>Контакты</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="settings"><span class="avatar tab-avatar p-violet">ЛЯ</span>Настройки</button>
+      </div>
+    </nav>
+  </div>
+</div>
+
+<aside class="notes">
+  <p><b>Попробуйте:</b> переключать вкладки — выделение перетекает каплей; открыть чат и написать сообщение; прокрутить ленту — панель вкладок сжимается.</p>
+  <p>Цвета, палитры аватарок, рамка-радуга, галочка и шрифт имени — те же, что в Android-приложении и на сайте.</p>
+</aside>
+
+<script>
+const chats = [
+  { id: "anya", name: "Аня Соколова", initials: "АС", palette: "pink", online: true, time: "21:40", unread: 2, text: "Скинула макеты, посмотри экран профиля — рамку сделала радугой", thread: [
+    ["in", "Привет! Ты видела новые рамки для аватарки?", "21:31"],
+    ["out", "Да, радуга и лавры теперь есть и в приложении 🌈", "21:33"],
+    ["gift", { from: "Ани", sticker: "🧸", stars: 150, limited: "5 000" }, "21:35"],
+    ["in", "А это коллекционный, держи 💎", "21:36"],
+    ["gift", { collectible: true, name: "Gift Heart", number: "65 232", sticker: "💝", backdrop: "neon" }, "21:37"],
+    ["in", "Скинула макеты, посмотри экран профиля — рамку сделала радугой", "21:40"] ] },
+  { id: "gram", name: "Команда GRAM", initials: "G", palette: "gram", verified: true, time: "20:12", unread: 1, text: "Новое в обновлении: исключения приватности и контакты", thread: [
+    ["in", "Новое в обновлении: исключения приватности и контакты. Откройте Настройки → Приватность.", "20:12"] ] },
+  { id: "design", name: "Дизайн-клуб", initials: "ДК", palette: "emerald", time: "19:05", unread: 0, muted: true, text: "Миша: кто идёт на митап в четверг?", thread: [
+    ["in", "Миша: кто идёт на митап в четверг?", "19:05"] ] },
+  { id: "misha", name: "Миша Орлов", initials: "МО", palette: "orange", online: true, time: "18:47", unread: 0, text: "Ок, тогда в 7 у входа", thread: [
+    ["out", "Встречаемся у входа?", "18:40"], ["in", "Ок, тогда в 7 у входа", "18:47"] ] },
+  { id: "news", name: "GRAM Новости", initials: "GN", palette: "blue", verified: true, time: "вчера", unread: 2, muted: true, text: "Аукцион подарков открыт до пятницы", thread: [
+    ["in", "Аукцион подарков открыт до пятницы", "вчера"] ] },
+  { id: "kate", name: "Катя", initials: "К", palette: "cyan", time: "пн", unread: 0, text: "Спасибо за звёзды ⭐", thread: [["in", "Спасибо за звёзды ⭐", "пн"]] }
+];
+const verified = '<svg class="verified"><use href="#i-verified"/></svg>';
+const $ = (selector) => document.querySelector(selector);
+
+function renderChats() {
+  $("#chat-list").innerHTML = chats.map((chat) => `
+    <button class="chat-row" type="button" data-chat="${chat.id}">
+      <span class="avatar p-${chat.palette}${chat.online ? " online" : ""}">${chat.initials}</span>
+      <span class="body">
+        <span class="top"><span class="name">${chat.name}${chat.verified ? verified : ""}</span><time>${chat.time}</time></span>
+        <span class="bottom"><span class="preview">${chat.text}</span>${chat.unread ? `<span class="badge${chat.muted ? " muted" : ""}">${chat.unread}</span>` : ""}</span>
+      </span>
+    </button>`).join("");
+}
+
+/* The Android app's gift message: the gift on its backdrop, who sent it, what can be done with it. */
+function giftMessage(gift, time) {
+  const stage = gift.collectible
+    ? `<div class="stage collectible backdrop-${gift.backdrop}" data-symbol="${gift.sticker.repeat(40)}"><span class="sticker">${gift.sticker}</span></div>`
+    : `<div class="stage"><span class="sticker">${gift.sticker}</span></div>`;
+  const title = gift.collectible ? `${gift.name} #${gift.number}` : `Подарок от ${gift.from}`;
+  const text = gift.collectible
+    ? `Коллекционный подарок «${gift.name} #${gift.number}» — его можно передать или выставить на продажу.`
+    : `Покажите этот подарок на своей странице или обменяйте его на ${gift.stars} ⭐.`;
+  const ribbon = gift.limited ? `<span class="ribbon">1 из ${gift.limited}</span>` : "";
+  return `<div class="glass gift-msg">${ribbon}${stage}<div class="info"><strong>${title}</strong><p>${text}</p><button class="glass open" type="button">Посмотреть</button><time>${time}</time></div></div>`;
+}
+
+function bubble(kind, text, time) {
+  if (kind === "gift") return giftMessage(text, time);
+  return `<div class="bubble ${kind}">${text}<time>${time}</time></div>`;
+}
+
+let current = null;
+function openChat(id) {
+  current = chats.find((chat) => chat.id === id);
+  current.unread = 0;
+  $("#chat-title").innerHTML = current.name + (current.verified ? verified : "");
+  $("#chat-sub").textContent = current.online ? "в сети" : current.palette === "gram" || current.id === "news" ? "официальный канал" : "был(а) недавно";
+  $("#chat-sub").style.color = current.online ? "var(--online)" : "var(--muted)";
+  const avatar = $("#chat-avatar");
+  avatar.className = `avatar mini-avatar p-${current.palette}`;
+  avatar.textContent = current.initials;
+  $("#messages").innerHTML = `<div class="glass day">Сегодня</div>` + current.thread.map((m) => bubble(...m)).join("");
+  const chat = $("#v-chat");
+  chat.hidden = false;
+  requestAnimationFrame(() => { chat.classList.remove("offscreen"); $("#v-chats").classList.add("pushed-out"); });
+  $("#tabbar").style.transform = "translateY(140px)";
+  $("#chat-scroll").scrollTop = $("#chat-scroll").scrollHeight;
+}
+function closeChat() {
+  const chat = $("#v-chat");
+  chat.classList.add("offscreen");
+  $("#v-chats").classList.remove("pushed-out");
+  $("#tabbar").style.transform = "";
+  setTimeout(() => { chat.hidden = true; }, 420);
+  renderChats();
+}
+
+function renderFeed() {
+  $("#stories").innerHTML = [["Вы", "ЛЯ", "violet"], ["Аня", "АС", "pink"], ["Миша", "МО", "orange"], ["Катя", "К", "cyan"], ["GRAM", "G", "gram"]]
+    .map(([name, initials, palette]) => `<button class="story" type="button"><span class="avatar p-${palette}">${initials}</span>${name}</button>`).join("");
+  const posts = [
+    { who: "Аня Соколова", initials: "АС", palette: "pink", when: "2 ч", text: "Закат с крыши студии. Делаю под него новую тему профиля.", shot: "shot-1", art: "", likes: 248, comments: 31 },
+    { who: "Команда GRAM", initials: "G", palette: "gram", verified: true, when: "5 ч", text: "GRAM приходит на iPhone. Тот же аккаунт, чаты и подарки — и немного стекла.", shot: "shot-2", art: "iOS", likes: 1904, comments: 212 }
+  ];
+  $("#posts").innerHTML = posts.map((post, index) => `
+    <article class="post">
+      <header><span class="avatar p-${post.palette}">${post.initials}</span><span><strong>${post.who}${post.verified ? verified : ""}</strong><span>${post.when}</span></span></header>
+      <p>${post.text}</p>
+      <div class="media ${post.shot}">${post.art ? `<span class="shot-art">${post.art}</span>` : ""}
+        <div class="actions">
+          <button class="glass pill" type="button" data-like="${index}" aria-pressed="false"><svg><use href="#i-heart"/></svg><span>${post.likes}</span></button>
+          <button class="glass pill" type="button"><svg><use href="#i-comment"/></svg>${post.comments}</button>
+          <span style="flex:1"></span>
+          <button class="glass pill" type="button" aria-label="Поделиться"><svg><use href="#i-share"/></svg></button>
+        </div>
+      </div>
+    </article>`).join("");
+}
+
+function renderShowcase() {
+  const gifts = [
+    { sticker: "💝", collectible: true, backdrop: "neon", ribbon: "#65 232" },
+    { sticker: "🧸", from: ["АС", "pink"], stars: 150 },
+    { sticker: "🍀", collectible: true, backdrop: "mint", ribbon: "#3 410" },
+    { sticker: "💎", collectible: true, backdrop: "gold", ribbon: "#88" },
+    { sticker: "🌹", from: ["МО", "orange"], stars: 50 },
+    { sticker: "🎁", from: ["К", "cyan"], stars: 25, ribbon: "1 из 5 000" }
+  ];
+  $("#showcase").innerHTML = gifts.map((gift) => `
+    <button class="gift-tile${gift.collectible ? ` collectible backdrop-${gift.backdrop}` : ""}" type="button"${gift.collectible ? ` data-symbol="${gift.sticker.repeat(30)}"` : ""}>
+      ${gift.from ? `<span class="avatar from p-${gift.from[1]}">${gift.from[0]}</span>` : ""}
+      ${gift.ribbon ? `<span class="ribbon">${gift.ribbon}</span>` : ""}
+      <span class="sticker">${gift.sticker}</span>
+      ${gift.stars ? `<span class="price">⭐ ${gift.stars}</span>` : ""}
+    </button>`).join("");
+}
+
+function renderContacts() {
+  const people = [["Аня Соколова", "АС", "pink", "в сети", true], ["Катя", "К", "cyan", "была 5 минут назад"], ["Миша Орлов", "МО", "orange", "в сети", true], ["Команда GRAM", "G", "gram", "официальный аккаунт", false, true], ["Олег Ким", "ОК", "emerald", "был вчера"]];
+  $("#contacts").innerHTML = people.map(([name, initials, palette, seen, on, ver]) => `
+    <button class="person" type="button"><span class="avatar p-${palette}${on ? " online" : ""}">${initials}</span><span><b>${name}${ver ? verified : ""}</b><small class="${on ? "on" : ""}">${seen}</small></span></button>`).join("");
+}
+
+function renderNotices() {
+  const items = [["АС", "pink", "<b>Аня Соколова</b> подарила вам «Плюшевого мишку»", "2 мин"], ["МО", "orange", "<b>Миша Орлов</b> оценил вашу публикацию", "1 ч"], ["К", "cyan", "<b>Катя</b> подписалась на вас", "3 ч"], ["G", "gram", "<b>GRAM</b>: ваш аккаунт подтверждён", "вчера"]];
+  $("#notices").innerHTML = items.map(([i, p, t, w]) => `<div class="notice"><span class="avatar p-${p}">${i}</span><p>${t}<br><span>${w}</span></p></div>`).join("");
+}
+
+/* tabs: the glass drop flows to the chosen tab, stretching on the way */
+const tabs = [...document.querySelectorAll(".tab")];
+const drop = $("#drop");
+let dropX = 0;
+function moveDrop(tab, animate = true) {
+  // Layout offsets, not screen rects: they stay right when the phone is zoomed to fit.
+  const x = tab.offsetLeft - 4;
+  const distance = Math.abs(x - dropX);
+  if (animate && distance > 2) {
+    drop.style.width = `${tab.offsetWidth + Math.min(60, distance * .35)}px`;
+    setTimeout(() => { drop.style.width = `${tab.offsetWidth}px`; }, 180);
+  }
+  drop.style.transform = `translateX(${x}px)`;
+  dropX = x;
+}
+function selectTab(name) {
+  if (current) closeChat();
+  tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.view === name)));
+  document.querySelectorAll(".view").forEach((view) => {
+    if (view.id === "v-chat") return;
+    view.hidden = view.id !== `v-${name}`;
+  });
+  const tab = tabs.find((candidate) => candidate.dataset.view === name);
+  if (tab) moveDrop(tab);
+  current = null;
+}
+tabs.forEach((tab) => tab.addEventListener("click", () => selectTab(tab.dataset.view)));
+
+/* the tab bar tucks in while scrolling down, like iOS 26 */
+document.querySelectorAll(".view").forEach((view) => {
+  let last = 0;
+  view.addEventListener("scroll", () => {
+    if (view.id === "v-chat") return;
+    $("#tabbar").classList.toggle("compact", view.scrollTop > last && view.scrollTop > 40);
+    last = view.scrollTop;
+  }, { passive: true });
+});
+
+document.addEventListener("click", (event) => {
+  const row = event.target.closest("[data-chat]");
+  if (row) openChat(row.dataset.chat);
+  if (event.target.closest("[data-back]")) { closeChat(); current = null; }
+  if (event.target.closest("[data-open-profile]")) { selectTab("profile"); tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.view === "settings"))); }
+  if (event.target.closest("[data-profile-back]")) selectTab("settings");
+  const like = event.target.closest("[data-like]");
+  if (like) {
+    const on = like.getAttribute("aria-pressed") !== "true";
+    like.setAttribute("aria-pressed", String(on));
+    like.classList.toggle("liked", on);
+    const count = like.querySelector("span");
+    count.textContent = Number(count.textContent) + (on ? 1 : -1);
+  }
+  const folder = event.target.closest(".folders button");
+  if (folder) folder.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === folder)));
+  const glass = event.target.closest("[data-glass]");
+  if (glass) {
+    document.body.classList.toggle("clear-glass", glass.dataset.glass === "clear");
+    document.querySelectorAll("[data-glass]").forEach((b) => b.setAttribute("aria-pressed", String(b === glass)));
+  }
+});
+
+const draft = $("#draft"), send = $("#send");
+draft.addEventListener("input", () => {
+  send.innerHTML = `<svg><use href="#${draft.value.trim() ? "i-send" : "i-mic"}"/></svg>`;
+  send.style.background = draft.value.trim() ? "var(--accent)" : "";
+});
+$("#composer").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = draft.value.trim();
+  if (!text || !current) return;
+  const now = new Date().toTimeString().slice(0, 5);
+  const safe = text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  current.thread.push(["out", safe, now]);
+  current.text = safe; current.time = now;
+  $("#messages").insertAdjacentHTML("beforeend", bubble("out", safe, now));
+  draft.value = ""; draft.dispatchEvent(new Event("input"));
+  $("#chat-scroll").scrollTop = $("#chat-scroll").scrollHeight;
+});
+
+/* fit the whole phone into the window */
+function fit() { document.querySelector(".phone").style.zoom = String(Math.min(1, (innerHeight - 32) / 898)); }
+addEventListener("resize", () => { fit(); moveDrop(tabs.find((tab) => tab.getAttribute("aria-selected") === "true"), false); });
+fit();
+
+renderChats(); renderFeed(); renderNotices(); renderShowcase(); renderContacts();
+requestAnimationFrame(() => moveDrop(tabs[3], false));
+</script>
+</body>
+</html>

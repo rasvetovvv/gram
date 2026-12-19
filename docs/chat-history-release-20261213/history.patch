@@ -1,0 +1,91 @@
+--- a/api/app/main.py
++++ b/api/app/main.py
+@@ -8778,4 +8778,26 @@
+ 
+ 
++def _visible_chat_history(chat: Chat, member: ChatMember) -> Select[tuple[Message, User]]:
++    """One visibility rule for paged messages and all of the conversation shelves."""
++    hidden = (
++        select(MessageHide.id)
++        .where(MessageHide.user_id == member.user_id, MessageHide.message_id == Message.id)
++        .exists()
++    )
++    window = (
++        select(Message, User)
++        .join(User, Message.sender_id == User.id)
++        .where(Message.chat_id == chat.id, ~hidden)
++    )
++    if member.cleared_at is not None:
++        window = window.where(Message.created_at > member.cleared_at)
++    if chat.autodelete_seconds:
++        cutoff = utcnow() - timedelta(seconds=chat.autodelete_seconds)
++        window = window.where(
++            or_(Message.created_at >= cutoff, Message.pinned_at.is_not(None), Message.is_service)
++        )
++    return window.order_by(Message.created_at.desc(), Message.id.desc())
++
++
+ @app.get("/api/chats/{chat_id}/info", response_model=ChatInfo, tags=["chats"])
+ async def read_chat_info(chat_id: uuid.UUID, session: SessionDep, me: CurrentUser) -> ChatInfo:
+@@ -8786,10 +8808,5 @@
+         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Чат не найден")
+     members = (await _chat_member_list(session, chat)).members
+-    history = select(Message, User).join(User, Message.sender_id == User.id).where(
+-        Message.chat_id == chat_id
+-    )
+-    if member.cleared_at is not None:
+-        history = history.where(Message.created_at > member.cleared_at)
+-    messages = (await session.execute(history.order_by(Message.created_at.desc()))).all()
++    messages = (await session.execute(_visible_chat_history(chat, member))).all()
+     links = [
+         ChatLink(
+@@ -8800,4 +8817,5 @@
+         )
+         for message, sender in messages
++        if not message.is_service  # The pin notice repeats a preview of the original link.
+         for url in LINK_PATTERN.findall(message.content or "")
+     ]
+@@ -9156,24 +9174,10 @@
+ ) -> list[ChatMessage]:
+     member = await require_chat_member(session, chat_id, me.id)
++    chat = await session.get(Chat, chat_id)
++    if chat is None:
++        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Чат не найден")
+     if before is None:
+-        chat = await session.get(Chat, chat_id)
+-        if chat is not None:
+-            # Reading is the other moment a message could outlive its window, so it is
+-            # enforced here.
+-            await purge_expired_messages(session, chat)
+-    # Messages removed "for me" are filtered in the database. The list used to be loaded into
+-    # Python and inlined as `NOT IN (...)`, which grew with every message anyone ever hid.
+-    hidden_by_me = (
+-        select(MessageHide.id)
+-        .where(MessageHide.user_id == me.id, MessageHide.message_id == Message.id)
+-        .exists()
+-    )
+-    window = (
+-        select(Message, User)
+-        .join(User, Message.sender_id == User.id)
+-        .where(Message.chat_id == chat_id, ~hidden_by_me)
+-    )
+-    if member.cleared_at is not None:
+-        window = window.where(Message.created_at > member.cleared_at)
++        await purge_expired_messages(session, chat)
++    window = _visible_chat_history(chat, member)
+     if before is not None:
+         # History is paged by a message rather than a timestamp, so a client never has to
+@@ -9184,8 +9188,9 @@
+         if anchor is None:
+             return []
+-        window = window.where(Message.created_at < anchor)
+-    rows = (
+-        await session.execute(window.order_by(Message.created_at.desc()).limit(limit))
+-    ).all()
++        # Match the complete ORDER BY, including rows sharing the cursor timestamp.
++        window = window.where(
++            or_(Message.created_at < anchor, and_(Message.created_at == anchor, Message.id < before))
++        )
++    rows = (await session.execute(window.limit(limit))).all()
+     if before is None and mark_read:
+         # Opening the conversation is what marks it read; there is no separate "seen" call. An

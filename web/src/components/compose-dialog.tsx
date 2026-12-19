@@ -3,7 +3,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { PenLine, X } from "lucide-react";
+import { PenLine, X } from "@/components/icons";
 import { api } from "@/lib/api";
 import { useUiStore } from "@/store/ui";
 import { PostComposer } from "./feed/post-composer";

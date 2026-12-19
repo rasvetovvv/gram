@@ -1,10 +1,10 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, UserRoundPlus, X } from "lucide-react";
+import { Check, UserRoundPlus, X } from "@/components/icons";
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { plural, relativeTime } from "@/lib/utils";
 import { AdminMark } from "../admin-mark";
 import { useToast } from "../ui/toast";
@@ -80,7 +80,7 @@ export function FollowRequests() {
                 <Link
                   href={`/u/${item.user.username}`}
                   className="truncate text-[15px] font-bold hover:underline"
-                  style={{ color: nameColor(item.user.profile_color) }}
+                  style={nickStyle(item.user)}
                 >
                   {item.user.display_name}
                 </Link>

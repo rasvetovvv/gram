@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
@@ -12,15 +13,72 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StringConstraints,
     ValidationInfo,
     field_validator,
     model_validator,
 )
 
 from app.models import GiftRarity, NotificationKind, UsernameStatus
+from app.story_editor import StoryEditor
 
 MIN_USERNAME_LENGTH = 3
 MAX_USERNAME_LENGTH = 32
+MAX_GIFT_PURCHASE_QUANTITY = 100
+# The display-name faces and effects the web client ships. A closed set, so a stored value can
+# never name a font the client cannot draw.
+NameFont = Literal[
+    "default", "literata", "comfortaa", "pixel", "unbounded", "caveat", "stalinist", "wetpaint",
+    # The GRAM app's faces, so a name lettered in the app reads the same on the website.
+    "onest", "golos", "geologica", "manrope", "montserrat_alt", "cormorant", "playfair", "yeseva", "russo", "oswald", "poiret", "lobster", "marck", "bad_script",
+]
+NameEffect = Literal["none", "glow", "shimmer", "flow", "rainbow", "gold", "neon"]
+# The profile's own decorations, as the reference offers them: a live background behind the page
+# and a trail that follows a visitor's pointer. Closed sets for the same reason as the faces.
+ProfileEffect = Literal[
+    "none",
+    "snow",
+    "rain",
+    "stars",
+    "fireflies",
+    "embers",
+    "sakura",
+    "hearts",
+    "confetti",
+    "bubbles",
+    "aurora",
+    # The GRAM app's own backgrounds.
+    "ripple", "sweep", "sparkle", "blueprint",
+]
+# What sits around the avatar in the GRAM app (a wreath, a crown, cat ears…). Premium.
+ProfileDecoration = Literal["none", "sakura_wreath", "flame", "storm", "crown", "orbit", "hearts", "cat_ears"]
+ProfileTrail = Literal["none", "petals", "hearts", "sparks", "confetti", "snow", "bubbles", "stars"]
+ProfileLayout = Literal["classic", "card", "centered", "telegram", "discord", "steam"]
+ProfileIcons = Literal["color", "accent", "tinted", "outline", "mono", "plain"]
+ProfileTint = Literal["none", "strip", "card"]
+LevelColor = Literal[
+    "violet", "white", "red", "orange", "yellow", "green", "teal", "blue", "pink", "gray", "gold"
+]
+AvatarRing = Literal[
+    "none", "spin", "rainbow", "gold", "neon", "double", "dashed", "laurel",
+    "bezel", "segments", "comet", "viewfinder", "dotted", "aurora", "nitro", "chrome", "pixel_pulse",
+]
+CardFrame = Literal[
+    "none", "baguette", "vine", "frost", "circuit", "pixel", "neon", "blueprint", "gold", "winter"
+]
+CardPattern = Literal["none", "grid", "dots", "flow", "aurora", "plate"]
+NamePlate = Literal["none", "line", "plate", "engraved"]
+# A post's backdrop. «author» paints it in the writer's own profile colour.
+PostBackground = Literal[
+    "author", "sunset", "ocean", "grape", "mint", "fire", "candy", "forest", "rose", "gold",
+    "graphite", "night", "aurora", "hologram", "lava", "galaxy",
+]
+NameMark = Literal[
+    "breeze", "messenger", "crown", "gem", "hundred", "alien", "heart", "snow", "mask", "skull",
+    "flame", "bolt", "ghost", "trophy", "cat", "frog", "sigma", "nerd", "eye", "rocket", "money",
+    "sparkles", "smile", "camera", "leaf", "airplane", "book", "dumbbell", "chef", "flask", "brain",
+    "coin", "code", "gamepad", "music", "palette", "film", "paw", "coffee",
+]
 Username = Annotated[
     str,
     Field(
@@ -78,9 +136,13 @@ class GiftCompact(ApiModel):
     # carries a rolled model, backdrop and symbol.
     upgraded: bool = True
     message: str | None = None
+    sender_hidden: bool = False
 
 
 class UserCompact(ApiModel):
+    is_bot: bool = False
+    bot_description: str | None = None
+    bot_commands: list[dict[str, str]] = Field(default_factory=list)
     id: uuid.UUID
     username: str
     display_name: str
@@ -90,6 +152,13 @@ class UserCompact(ApiModel):
     verification_tier: str | None = None
     is_online: bool
     profile_color: str = "default"
+    # Custom name colours also travel with a post, reply or conversation's author.
+    theme_from: str | None = None
+    theme_to: str | None = None
+    # Name lettering and effect travel with the colour, so a styled name reads the same in a
+    # feed row, a chat list and the profile header.
+    name_font: str = "default"
+    name_effect: str = "none"
     # Premium travels with the compact user so the mark can sit beside a name in a feed or
     # a chat, not only on a profile. Populated from one batched lookup per list.
     is_premium: bool = False
@@ -106,6 +175,8 @@ class UserCompact(ApiModel):
     # The gift the owner put in their name slot, drawn bare beside the name wherever they
     # appear. Filled from one batched lookup per list, like premium above.
     name_gift: GiftCompact | None = None
+    # Special check-marks the owner put after their name, drawn wherever the name is.
+    name_marks: list[str] = Field(default_factory=list)
 
 
 class ProfileBadge(ApiModel):
@@ -157,6 +228,14 @@ class BadgeSelection(BaseModel):
 MAX_OWNED_USERNAMES = 20
 
 
+class StickerOut(ApiModel):
+    gift: GiftCompact
+    x: float
+    y: float
+    scale: float
+    rotation: int
+
+
 class UserProfile(UserCompact):
     cover_url: str | None
     bio: str
@@ -195,6 +274,17 @@ class UserProfile(UserCompact):
     # The gifts scattered over the cover, in slot order. The first one is free to choose; the
     # rest are a premium arrangement, which is why the count matters to the client.
     cover_gifts: list[GiftCompact] = Field(default_factory=list)
+    # Gifts stuck where their owner put them: on the profile card and on the balance card.
+    stickers: list[StickerOut] = Field(default_factory=list)
+    balance_stickers: list[StickerOut] = Field(default_factory=list)
+    # Set while this account wears the crown it won in last week's race.
+    crown_until: datetime | None = None
+    # The account's place in the order of sign-ups («#N» beside the join date).
+    registration_number: int | None = None
+    # The wall: whether it is shown, how many posts it holds, and whether I may write on it.
+    wall_enabled: bool = True
+    wall_count: int = 0
+    can_post_on_wall: bool = False
     interests: list[str] = Field(default_factory=list)
     onboarding_complete: bool = True
     website_url: str | None = None
@@ -209,7 +299,36 @@ class UserProfile(UserCompact):
     # first of them.
     featured_community_slugs: list[str] = Field(default_factory=list)
     role_title: str | None = None
+    organization: str | None = None
+    ton_wallet: str | None = None
+    profile_links: list[ProfileLink] = Field(default_factory=list)
+    extra_tags: list[str] = Field(default_factory=list)
     streak_days: int = 0
+    # The record run, the number of days with a visit, and whether today already counts.
+    streak_best: int = 0
+    streak_total: int = 0
+    streak_today: bool = False
+    # Rating (app/rating.py). Everyone sees the level and how far into it the account is; only the
+    # owner sees the points behind them, which would otherwise publish what somebody spends.
+    rating_level: int = 0
+    rating_progress: float = 0.0
+    rating_points: int | None = None
+    rating_next_level_at: int | None = None
+    # The page's live background and the pointer trail visitors leave on it (Premium).
+    profile_effect: str = "none"
+    profile_trail: str = "none"
+    # How many people opened this profile in the last 30 days; only its owner is told.
+    profile_views: int | None = None
+    profile_layout: str = "classic"
+    profile_icons: str = "color"
+    profile_tint: str = "none"
+    level_color: str = "violet"
+    avatar_ring: str = "none"
+    card_frame: str = "none"
+    card_pattern: str = "none"
+    name_plate: str = "none"
+    profile_decoration: str = "none"
+    unlocked_pass_styles: list[str] = Field(default_factory=list)
     last_seen_at: datetime | None = None
     # Presence the viewer is allowed to know about: hidden by the owner's own setting, in which
     # case the client says "recently" rather than inventing a time.
@@ -243,6 +362,15 @@ class UserSettingsOut(ApiModel):
     # Whether anybody may hand this account a collectible handle, or a gift, without being asked.
     accept_usernames: bool = True
     accept_gifts: bool = True
+    # Whether visitors see the Stars balance on the profile; the owner always does.
+    show_balance: bool = True
+    wall_enabled: bool = True
+    wall_access: Literal["everyone", "followers", "nobody"] = "everyone"
+    comment_access: Literal["everyone", "followers", "nobody"] = "everyone"
+    show_birthday: bool = True
+    ghost_read: bool = False
+    ghost_stories: bool = False
+    who_can_add_to_groups: Literal["everyone", "following", "nobody"] = "everyone"
     status_emoji: str | None = None
     status_text: str | None = None
     notify_likes: bool = True
@@ -259,6 +387,14 @@ class UserSettingsUpdate(BaseModel):
     who_can_message: Literal["everyone", "following", "nobody"] | None = None
     accept_usernames: bool | None = None
     accept_gifts: bool | None = None
+    show_balance: bool | None = None
+    wall_enabled: bool | None = None
+    wall_access: Literal["everyone", "followers", "nobody"] | None = None
+    comment_access: Literal["everyone", "followers", "nobody"] | None = None
+    show_birthday: bool | None = None
+    ghost_read: bool | None = None
+    ghost_stories: bool | None = None
+    who_can_add_to_groups: Literal["everyone", "following", "nobody"] | None = None
     status_emoji: Annotated[str | None, Field(max_length=8)] = None
     status_text: Annotated[str | None, Field(max_length=40)] = None
     notify_likes: bool | None = None
@@ -280,6 +416,8 @@ class RegisterRequest(BaseModel):
     username: Username | None = None
     display_name: Annotated[str | None, Field(min_length=1, max_length=80)] = None
     password: Password
+    # The invite link's code, when someone came by a friend's link.
+    ref: Annotated[str | None, Field(max_length=32)] = None
 
     @field_validator("email")
     @classmethod
@@ -303,6 +441,34 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     identifier: Annotated[str, Field(min_length=3, max_length=254)]
     password: Annotated[str, Field(min_length=1, max_length=128)]
+    two_factor_code: Annotated[str, Field(max_length=32)] = ""
+
+
+class TwoFactorPassword(BaseModel):
+    password: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class TwoFactorConfirm(BaseModel):
+    enrollment: Annotated[str, Field(min_length=1, max_length=512)]
+    code: Annotated[str, Field(pattern=r"^[0-9]{6}$")]
+
+
+class TwoFactorDisable(TwoFactorPassword):
+    code: Annotated[str, Field(min_length=1, max_length=32)]
+
+
+class TwoFactorStatus(ApiModel):
+    enabled: bool
+
+
+class TwoFactorEnrollment(ApiModel):
+    enrollment: str
+    secret: str
+    uri: str
+
+
+class TwoFactorRecovery(ApiModel):
+    codes: list[str]
 
 
 class AuthResponse(BaseModel):
@@ -333,6 +499,50 @@ class DetailResponse(BaseModel):
     detail: str
 
 
+class ProfileLink(BaseModel):
+    """One link on a profile. Only http(s): anything else in a link is an attack surface."""
+
+    url: Annotated[str, Field(min_length=4, max_length=500)]
+    title: Annotated[str, Field(max_length=40)] = ""
+
+    @field_validator("url")
+    @classmethod
+    def http_only(cls, value: str) -> str:
+        cleaned = value.strip()
+        scheme = urlsplit(cleaned).scheme.lower()
+        # `javascript:…`, `data:…` and the like: a scheme that is not a website.
+        foreign = scheme not in {"http", "https"} and "://" not in cleaned
+        if scheme and foreign and "." not in scheme:
+            raise ValueError("Ссылка должна вести на сайт: http:// или https://")
+        if "://" not in cleaned:
+            cleaned = f"https://{cleaned}"
+        parts = urlsplit(cleaned)
+        if parts.scheme not in {"http", "https"} or not parts.netloc:
+            raise ValueError("Ссылка должна вести на сайт: http:// или https://")
+        return cleaned
+
+
+# Typed the way people type them — «#Аниме», «@code» — and kept as plain lower-case words.
+ExtraTag = Annotated[
+    str,
+    BeforeValidator(lambda value: str(value).strip().lstrip("#@").lower()),
+    Field(min_length=1, max_length=24, pattern=r"^[a-zа-яё0-9_]+$"),
+]
+
+
+TON_FRIENDLY = re.compile(r"^[EUk0]Q[A-Za-z0-9_-]{46}$")
+TON_RAW = re.compile(r"^-?[0-9]:[0-9a-fA-F]{64}$")
+
+
+class FriendsOut(ApiModel):
+    """«Друзья»: people who follow each other with this account, and how many are online."""
+
+    total: int
+    online: int
+    items: list[UserCompact]
+    online_preview: list[UserCompact]
+
+
 class ProfileUpdate(BaseModel):
     username: Username | None = None
     display_name: Annotated[str | None, Field(min_length=1, max_length=80)] = None
@@ -345,7 +555,10 @@ class ProfileUpdate(BaseModel):
     # display lower than the collection would silently drop handles somebody paid for.
     related_usernames: Annotated[list[str] | None, Field(max_length=MAX_OWNED_USERNAMES)] = None
     # Which of the owner's communities the profile shows; every slug has to be theirs.
-    featured_community_slugs: Annotated[list[CommunitySlug] | None, Field(max_length=3)] = None
+    featured_community_slugs: Annotated[list[CommunitySlug] | None, Field(max_length=6)] = None
+    # Six links for everyone, twelve with Premium — the endpoint refuses the difference.
+    profile_links: Annotated[list[ProfileLink] | None, Field(max_length=12)] = None
+    extra_tags: Annotated[list[ExtraTag] | None, Field(max_length=10)] = None
     interests: Annotated[list[str] | None, Field(max_length=12)] = None
     onboarding_complete: bool | None = None
     website_url: Annotated[str | None, Field(max_length=500)] = None
@@ -357,7 +570,25 @@ class ProfileUpdate(BaseModel):
     profile_song_url: Annotated[str | None, Field(max_length=500)] = None
     featured_community_slug: CommunitySlug | None = None
     role_title: Annotated[str | None, Field(max_length=100)] = None
+    organization: Annotated[str | None, Field(max_length=80)] = None
+    ton_wallet: Annotated[str | None, Field(max_length=80)] = None
     profile_color: Annotated[str | None, Field(max_length=24, pattern=r"^[a-z_]+$")] = None
+    name_font: NameFont | None = None
+    name_effect: NameEffect | None = None
+    profile_effect: ProfileEffect | None = None
+    profile_trail: ProfileTrail | None = None
+    profile_layout: ProfileLayout | None = None
+    profile_icons: ProfileIcons | None = None
+    profile_tint: ProfileTint | None = None
+    level_color: LevelColor | None = None
+    avatar_ring: AvatarRing | None = None
+    card_frame: CardFrame | None = None
+    card_pattern: CardPattern | None = None
+    name_plate: NamePlate | None = None
+    profile_decoration: ProfileDecoration | None = None
+    theme_from: Annotated[str | None, Field(pattern=r"^#[0-9a-fA-F]{6}$")] = None
+    theme_to: Annotated[str | None, Field(pattern=r"^#[0-9a-fA-F]{6}$")] = None
+    name_marks: Annotated[list[NameMark], Field(max_length=7)] | None = None
     streak_days: Annotated[int | None, Field(ge=0, le=100_000)] = None
 
     @field_validator("username")
@@ -417,12 +648,27 @@ class ProfileUpdate(BaseModel):
         return normalized
 
     @field_validator(
-        "profile_song_title", "profile_song_artist", "featured_community_slug", "role_title"
+        "profile_song_title",
+        "profile_song_artist",
+        "featured_community_slug",
+        "role_title",
+        "organization",
     )
     @classmethod
     def normalize_optional_text(cls, value: str | None) -> str | None:
         normalized = value.strip() if value else ""
         return normalized or None
+
+    @field_validator("ton_wallet")
+    @classmethod
+    def ton_address(cls, value: str | None) -> str | None:
+        """A TON address as wallets print it: 48 url-safe characters, or the raw `0:<hex>` form."""
+        cleaned = (value or "").strip()
+        if not cleaned:
+            return None
+        if not (TON_FRIENDLY.fullmatch(cleaned) or TON_RAW.fullmatch(cleaned)):
+            raise ValueError("Это не похоже на адрес TON-кошелька")
+        return cleaned
 
     @field_validator("birthday")
     @classmethod
@@ -473,13 +719,29 @@ class FollowRequestOut(ApiModel):
 # What a free account may attach, and what Premium raises it to. The schema validates against the
 # premium ceiling because a model cannot read a subscription; `_check_post_size` refuses the
 # difference by name.
-MAX_POST_IMAGES = 4
+MAX_POST_IMAGES = 6
 MAX_POST_IMAGES_PREMIUM = 10
-MAX_POST_LENGTH_PREMIUM = 4000
+MAX_POST_LENGTH_PREMIUM = 4096
 
 
-class PostCreate(BaseModel):
-    content: Annotated[str, Field(min_length=1, max_length=MAX_POST_LENGTH_PREMIUM)]
+# Preview's post composer (yi/k5) offers exactly these three durations.
+PollDuration = Annotated[int, Field(strict=True, ge=1, le=7)]
+
+
+class PollTiming(BaseModel):
+    poll_duration_days: PollDuration | None = None
+
+    @field_validator("poll_duration_days")
+    @classmethod
+    def supported_poll_duration(cls, value: int | None) -> int | None:
+        if value not in (None, 1, 3, 7):
+            raise ValueError("Срок опроса должен быть 1, 3 или 7 дней")
+        return value
+
+
+class PostCreate(PollTiming):
+    client_post_id: Annotated[str | None, Field(min_length=1, max_length=128, pattern=r"^\S+$")] = None
+    content: Annotated[str, Field(max_length=MAX_POST_LENGTH_PREMIUM)] = ""
     image_url: Annotated[str | None, Field(max_length=500)] = None
     # Several pictures arrive as a list; the first one also fills `image_url`.
     image_urls: Annotated[list[str] | None, Field(max_length=MAX_POST_IMAGES_PREMIUM)] = None
@@ -504,6 +766,10 @@ class PostCreate(BaseModel):
     # Write now, publish later — a Premium author's own queue. A moment in the past is the same as
     # no moment at all: the post goes out immediately rather than being refused on a rounding error.
     publish_at: datetime | None = None
+    # Write on this person's wall instead of publishing to the feed.
+    wall_username: Annotated[str | None, Field(max_length=32)] = None
+    # A backdrop for the text; none is the plain card.
+    background: PostBackground | None = None
 
     @field_validator("link_url")
     @classmethod
@@ -521,10 +787,17 @@ class PostCreate(BaseModel):
 
     @field_validator("content")
     @classmethod
-    def content_is_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Публикация не может быть пустой")
+    def normalize_content(cls, value: str) -> str:
         return value.strip()
+
+    @model_validator(mode="after")
+    def has_publishable_content(self) -> PostCreate:
+        if self.poll_duration_days is not None and not self.poll_options:
+            raise ValueError("Укажите варианты ответа для опроса")
+        media = [self.image_url, *(self.image_urls or []), self.video_url, self.file_url, self.link_url]
+        if not self.content and (self.poll_options or not any(value and value.strip() for value in media)):
+            raise ValueError("Добавьте текст или вложение; для опроса нужен вопрос")
+        return self
 
 
 MIN_POLL_OPTIONS = 2
@@ -551,6 +824,8 @@ class PostPollOut(ApiModel):
     options: list[PollOption]
     total_votes: int
     my_choice: int | None = None
+    expires_at: datetime | None = None
+    is_expired: bool = False
 
 
 class PostMusic(ApiModel):
@@ -579,6 +854,7 @@ class FeedPost(ApiModel):
     file_size: int | None = None
     # The author marked the media as 18+: the card covers it until the reader asks.
     sensitive: bool = False
+    background: str | None = None
     link_url: str | None = None
     link_title: str | None = None
     created_at: datetime
@@ -645,7 +921,8 @@ class PostSchedule(BaseModel):
 class PostEdit(BaseModel):
     """A rewrite of one's own post: the text, the link card, and the 18+ mark."""
 
-    content: Annotated[str, Field(min_length=1, max_length=MAX_POST_LENGTH_PREMIUM)]
+    content: Annotated[str, Field(max_length=MAX_POST_LENGTH_PREMIUM)]
+    preserve_link: bool = False
     sensitive: bool | None = None
     link_url: Annotated[str | None, Field(max_length=500)] = None
     link_title: Annotated[str | None, Field(max_length=120)] = None
@@ -658,8 +935,8 @@ class PostEdit(BaseModel):
 
     @field_validator("content")
     @classmethod
-    def content_is_not_blank(cls, value: str) -> str:
-        return PostCreate.content_is_not_blank(value)
+    def normalize_content(cls, value: str) -> str:
+        return value.strip()
 
 
 class PostReportCreate(BaseModel):
@@ -679,7 +956,7 @@ class UploadedMedia(ApiModel):
     url: str
 
 
-class PostDraftBody(BaseModel):
+class PostDraftBody(PollTiming):
     """
     What a saved draft holds: everything the composer does, with nothing required.
 
@@ -716,6 +993,7 @@ class PostDraftOut(ApiModel):
     file_name: str | None = None
     file_size: int | None = None
     poll_options: list[str] = Field(default_factory=list)
+    poll_duration_days: int | None = None
     sensitive: bool = False
     link_url: str | None = None
     link_title: str | None = None
@@ -785,11 +1063,12 @@ class ProfileStoryCreate(BaseModel):
     # A caption is optional: a photo with nothing written on it is still a story, and the
     # reference publishes plenty of them.
     title: Annotated[str, Field(max_length=120)] = ""
-    media_url: Annotated[str, Field(min_length=1, max_length=500)]
+    media_url: Annotated[str, Field(max_length=500)] = ""
     # Publish into a channel the author owns instead of onto their own profile.
     community_slug: CommunitySlug | None = None
     expires_at: datetime | None = None
     highlight: bool = True
+    editor: StoryEditor | None = None
 
     @field_validator("title")
     @classmethod
@@ -800,6 +1079,8 @@ class ProfileStoryCreate(BaseModel):
     @classmethod
     def validate_media_url(cls, value: str) -> str:
         normalized = value.strip()
+        if not normalized:
+            return ""
         parsed = urlsplit(normalized)
         if not normalized.startswith("/") and (
             parsed.scheme not in {"http", "https"} or not parsed.netloc
@@ -808,6 +1089,15 @@ class ProfileStoryCreate(BaseModel):
                 "Ссылка медиа должна использовать HTTP или HTTPS"
             )
         return normalized
+
+    @model_validator(mode="after")
+    def validate_story_content(self) -> ProfileStoryCreate:
+        if self.editor is not None and self.editor.type == "TEXT":
+            if self.media_url:
+                raise ValueError("Текстовая история не содержит медиафайл")
+        elif not self.media_url:
+            raise ValueError("Выберите фото или видео для истории")
+        return self
 
 
 class ProfileStoryOut(ApiModel):
@@ -823,6 +1113,7 @@ class ProfileStoryOut(ApiModel):
     views_count: int = 0
     seen: bool = False
     is_mine: bool = False
+    editor: StoryEditor | None = None
 
 
 class StoryCompact(ApiModel):
@@ -837,6 +1128,7 @@ class StoryCompact(ApiModel):
     # False once the window has closed. The bubble stays where it was sent and says so, rather
     # than pretending the story is still there.
     active: bool = True
+    editor: StoryEditor | None = None
 
 
 class StoryShare(BaseModel):
@@ -898,7 +1190,60 @@ class MessageReactionOut(ApiModel):
     users: list[UserCompact]
 
 
+class MessageGiftOffer(ApiModel):
+    """The offer a chat card stands for, as it is now — the card follows its answer."""
+
+    id: uuid.UUID
+    amount_stars: int
+    status: str
+    resolved_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
+MessageEffect = Literal["fire", "like", "heart", "party", "poop", "dislike"]
+
+
+class ChatPollOption(ApiModel):
+    text: str
+    votes: int = 0
+    # Whether I picked it (a poll) — a checklist names who ticked it instead.
+    mine: bool = False
+    done_by: UserCompact | None = None
+
+
+class ChatPollOut(ApiModel):
+    kind: Literal["poll", "checklist"]
+    question: str
+    multiple: bool = False
+    options: list[ChatPollOption]
+    voters: int = 0
+
+
+class ChatPollCreate(BaseModel):
+    send_as: Literal["self", "channel"] | None = None
+    kind: Literal["poll", "checklist"] = "poll"
+    question: Annotated[str, Field(min_length=1, max_length=255)]
+    options: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=100)]],
+        Field(min_length=1, max_length=12),
+    ]
+    multiple: bool = False
+    reply_to_id: uuid.UUID | None = None
+
+
+class ChatPollVoteIn(BaseModel):
+    # A poll: my whole answer (empty takes it back). A checklist: the items to tick or untick.
+    options: Annotated[list[int], Field(max_length=12)]
+
+
+class MessagePremiumGift(ApiModel):
+    days: int
+    price_stars: int
+
+
 class ChatMessage(ApiModel):
+    sender_kind: Literal["user", "channel"] = "user"
+    forwarded_from_channel: bool = False
     id: uuid.UUID
     chat_id: uuid.UUID
     sender_id: uuid.UUID
@@ -907,7 +1252,7 @@ class ChatMessage(ApiModel):
     # An attached image; the text beside it reads as its caption.
     media_url: str | None = None
     # Whether that attachment is a picture or a clip. Absent reads as a picture.
-    media_kind: Literal["image", "video"] | None = None
+    media_kind: Literal["image", "video", "voice", "round"] | None = None
     # An attached document, described before it is downloaded.
     file_url: str | None = None
     file_name: str | None = None
@@ -923,22 +1268,40 @@ class ChatMessage(ApiModel):
     reply_to: MessageQuote | None = None
     reactions: list[MessageReactionOut] = []
     gift: GiftCompact | None = None
+    premium_gift: MessagePremiumGift | None = None
     # A story someone shared into the chat, drawn as its own card.
     story: StoryCompact | None = None
     # A gift dropped into a group waits for the first member who presses the button.
     gift_claimable: bool = False
     gift_claimed_by: UserCompact | None = None
+    # An offer to buy the gift above, with the state that decides which buttons it shows.
+    gift_offer: MessageGiftOffer | None = None
+    # A thrown die and the face it landed on (1..6), drawn as a die rather than as text.
+    dice_value: int | None = None
+    # A voice message's length and waveform (0..31 per bar).
+    voice_duration_ms: int | None = None
+    voice_peaks: list[int] = Field(default_factory=list)
+    # A sticker message: the gift design drawn big and animated, with no bubble around it.
+    sticker: str | None = None
+    # A poll or a checklist, with the counts and my own answer.
+    poll: ChatPollOut | None = None
+    # A send effect that plays over the message when it first appears.
+    effect: str | None = None
     # Set on a forwarded copy, so the bubble can name where the text came from.
     forwarded_from: UserCompact | None = None
 
 
 class MessageCreate(BaseModel):
+    send_as: Literal["self", "channel"] | None = None
     # The plaintext a user types is bounded on the client (composer maxLength); the stored body may
     # be far larger because a secret chat sends a base64 ciphertext ENVELOPE here, not the text —
     # a 2000-char message encrypts to roughly 5.5 KB. The cap is sized for that envelope while still
     # bounding abuse. The DB column is TEXT, so this is the only limit that matters.
     content: Annotated[str, Field(min_length=1, max_length=16000)]
     reply_to_id: uuid.UUID | None = None
+    client_message_id: uuid.UUID | None = None
+    effect: MessageEffect | None = None
+    group_revision: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
 
 
 class MessageEdit(BaseModel):
@@ -960,7 +1323,7 @@ class ChatSummary(ApiModel):
     id: uuid.UUID
     title: str
     is_group: bool
-    kind: Literal["direct", "group", "secret", "saved"] = "direct"
+    kind: Literal["direct", "group", "secret", "saved", "channel"] = "direct"
     # Groups only: whether the group is end-to-end encrypted (per-member sender keys). A 1:1 secret
     # chat uses kind == "secret" instead; this flag lets a group be secret while keeping kind.
     is_secret: bool = False
@@ -989,6 +1352,49 @@ class ChatSummary(ApiModel):
     # Who may bring somebody in. A private group answers "only its owner".
     can_invite: bool = False
     is_owner: bool = False
+    can_publish: bool = False
+    channel_handle: str | None = None
+    channel_description: str | None = None
+    channel_reactions: bool = True
+    has_discussion: bool = False
+
+
+ChannelTitle = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+]
+ChannelHandle = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{4,31}$")]
+
+
+class ChatChannelCreate(BaseModel):
+    title: ChannelTitle
+    description: Annotated[str, Field(max_length=500)] = ""
+    is_public: bool = False
+    handle: ChannelHandle | None = None
+
+
+class ChatChannelUpdate(BaseModel):
+    title: ChannelTitle | None = None
+    description: Annotated[str, Field(max_length=500)] | None = None
+    is_public: bool | None = None
+    handle: ChannelHandle | None = None
+    reactions: bool | None = None
+
+
+class ChatChannelRoleUpdate(BaseModel):
+    is_admin: bool
+
+
+class ChatChannelPostPreview(ApiModel):
+    sender_kind: Literal["user", "channel"] = "channel"
+    sender: UserCompact | None = None
+    id: uuid.UUID
+    content: str
+    created_at: datetime
+    media_url: str | None = None
+    media_kind: str | None = None
+    file_url: str | None = None
+    file_name: str | None = None
+    file_size: int | None = None
 
 
 class GroupAccessUpdate(BaseModel):
@@ -1006,6 +1412,8 @@ class GroupInvitePreview(ApiModel):
     members_count: int
     owner: UserCompact | None = None
     is_member: bool = False
+    is_channel: bool = False
+    description: str | None = None
 
 
 class ChatStateUpdate(BaseModel):
@@ -1090,6 +1498,12 @@ class ChatMemberOut(ApiModel):
     user: UserCompact
     joined_at: datetime
     is_owner: bool = False
+    is_channel_admin: bool = False
+
+
+class ChatMembershipSnapshot(ApiModel):
+    members: list[ChatMemberOut]
+    revision: str
 
 
 class ChatInfo(ApiModel):
@@ -1549,6 +1963,7 @@ class PremiumEntitlementOut(ApiModel):
 
 
 class PasswordChange(BaseModel):
+    two_factor_code: Annotated[str, Field(max_length=32)] = ""
     current_password: Annotated[str, Field(min_length=1, max_length=128)]
     new_password: Password
 
@@ -1673,6 +2088,26 @@ class CommunityUpdate(BaseModel):
     cover_url: Annotated[str | None, Field(max_length=500)] = None
 
 
+class CommunityMemberOut(ApiModel):
+    """One subscriber in the «Подписчики» sheet, with what they are in the channel."""
+
+    user: UserCompact
+    role: Literal["owner", "admin", "member"]
+    joined_at: datetime
+
+
+class CommunityAdminAdd(BaseModel):
+    username: Annotated[str, Field(min_length=1, max_length=64)]
+
+
+class SlugAvailability(BaseModel):
+    """Whether a channel address can be taken, and if not, why — the «✓ свободна» line."""
+
+    slug: str
+    available: bool
+    reason: str | None = None
+
+
 class CommunityCreate(BaseModel):
     slug: CommunitySlug
     title: Annotated[str, Field(min_length=1, max_length=100)]
@@ -1714,6 +2149,19 @@ class CommunityOut(ApiModel):
     # Extra handles pointing at this channel, its own address first. One namespace with people's
     # accounts, so `@gram` is either a person or a channel — never both.
     usernames: list[str] = Field(default_factory=list)
+    # The owner or one of the channel's administrators: may post and change its settings.
+    can_manage: bool = False
+    # Bought with stars by the owner; the directory shows these first.
+    promoted_until: datetime | None = None
+    is_promoted: bool = False
+    # Subscribers who joined in the last seven days, for «Растут за неделю».
+    weekly_growth: int = 0
+
+
+class CommunityPromotion(BaseModel):
+    """How long to promote a channel for; the price is fixed per option."""
+
+    days: Literal[1, 3, 7]
 
 
 class CommunityVerification(BaseModel):
@@ -1746,9 +2194,11 @@ class GiftModelOut(ApiModel):
     price_stars: int
     # What the owner pays afterwards to roll a model, a backdrop and a symbol.
     upgrade_price_stars: int = 25
+    can_upgrade: bool = True
     edition_size: int
     minted: int
-    remaining: int
+    remaining: int | None
+    max_purchase_quantity: int = MAX_GIFT_PURCHASE_QUANTITY
     limited: bool
     on_market: bool
     sold_out: bool
@@ -1771,6 +2221,10 @@ class GiftModelOut(ApiModel):
 class GiftVariantOut(ApiModel):
     name: str
     rarity_percent: float
+    # A backdrop's own colours, so the upgrade preview can paint each candidate it cycles through.
+    center: str | None = None
+    edge: str | None = None
+    pattern_color: str | None = None
 
 
 class GiftMarketOut(ApiModel):
@@ -1796,6 +2250,30 @@ class GiftMarketOut(ApiModel):
     owner: UserCompact
     listed_at: datetime | None
     is_mine: bool
+    upgraded: bool
+
+
+GiftTraitName = Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class GiftResaleQuery(BaseModel):
+    sort: Literal["price-asc", "recent", "number"] = "price-asc"
+    model: list[GiftTraitName] = Field(default_factory=list, max_length=128)
+    backdrop: list[GiftTraitName] = Field(default_factory=list, max_length=128)
+    symbol: list[GiftTraitName] = Field(default_factory=list, max_length=128)
+    offset: int = Field(default=0, ge=0, le=2**31 - 1)
+    limit: int = Field(default=40, ge=1, le=120)
+
+
+class GiftResaleFacet(ApiModel):
+    name: str
+    count: int
+
+
+class GiftResalePage(ApiModel):
+    items: list[GiftMarketOut]
+    total: int
+    facets: dict[str, list[GiftResaleFacet]]
 
 
 class GiftDesignOut(GiftModelOut):
@@ -1816,12 +2294,20 @@ class GiftCategoryOut(ApiModel):
 class GiftPurchaseRequest(BaseModel):
     slug: Annotated[str, Field(min_length=1, max_length=80)]
     to_username: UsernameInput | None = None
+    # A gift for a channel: it goes to the channel's owner and is shown on the channel.
+    to_community: CommunitySlug | None = None
     # The reference's "Добавить сообщение" and "Скрыть моё имя".
     message: Annotated[str | None, Field(max_length=200)] = None
     hide_my_name: bool = False
     # Collectors buy in runs — several serials of one design in one go. Each mint is still its
     # own numbered item with its own rolled variants; only the payment is batched.
-    quantity: Annotated[int, Field(ge=1, le=10)] = 1
+    quantity: Annotated[int, Field(ge=1, le=MAX_GIFT_PURCHASE_QUANTITY)] = 1
+
+
+class GiftChannelUpdate(BaseModel):
+    """Show an owned gift on one of your channels, or take it off (null)."""
+
+    community_slug: CommunitySlug | None = None
 
 
 class GiftVisibilityUpdate(BaseModel):
@@ -1847,6 +2333,7 @@ class ChatGiftRequest(BaseModel):
     claimable: bool = False
     message: Annotated[str | None, Field(max_length=200)] = None
     hide_my_name: bool = False
+    quantity: Annotated[int, Field(ge=1, le=MAX_GIFT_PURCHASE_QUANTITY)] = 1
 
     @field_validator("claimable")
     @classmethod
@@ -2042,15 +2529,30 @@ class GiftOut(ApiModel):
     upgraded_at: datetime | None = None
     upgraded: bool = True
     upgrade_price_stars: int = 25
+    can_upgrade: bool = True
+    transfer_fee_stars: int = 25
+    can_discard: bool = False
+    exchange_stars: int | None = None
+    exchange_until: datetime | None = None
     # Set while the owner is selling outright, which is what makes "купить" possible at all.
     sale_price_stars: int | None = None
     listed_at: datetime | None = None
     is_listed: bool = False
+    # The channel whose «Подарки» tab shows this gift.
+    community_slug: str | None = None
+    community_title: str | None = None
+    # The owner's running auction for this gift, if any.
+    auction_id: uuid.UUID | None = None
     hidden_in_profile: bool = False
     # Pinned items lead the collection, newest pin first.
     is_pinned: bool = False
     # The owner is not selling and does not want to be asked.
     offers_disabled: bool = False
+
+
+class GiftExchangeOut(ApiModel):
+    credited_stars: int
+    balance: int
 
 
 class GiftPurchaseOut(ApiModel):
@@ -2062,6 +2564,232 @@ class GiftListingUpdate(BaseModel):
     """`price_stars: null` withdraws the item from the market."""
 
     price_stars: Annotated[int | None, Field(ge=1, le=1_000_000)] = None
+
+
+class GiftAuctionCreate(BaseModel):
+    start_price: Annotated[int, Field(ge=1, le=1_000_000)]
+    hours: Literal[1, 6, 12, 24, 48, 72] = 24
+
+
+class GiftAuctionBidCreate(BaseModel):
+    amount: Annotated[int, Field(ge=1, le=10_000_000)]
+
+
+class GiftAuctionBidOut(ApiModel):
+    id: uuid.UUID
+    bidder: UserCompact
+    amount: int
+    created_at: datetime
+
+
+class GiftAuctionOut(ApiModel):
+    """A lot as the auction page and the «Аукционы» tab show it."""
+
+    id: uuid.UUID
+    lot: GiftMarketOut
+    seller: UserCompact
+    start_price: int
+    current_bid: int | None
+    next_min_bid: int
+    bids_count: int
+    status: Literal["active", "sold", "unsold", "cancelled"]
+    started_at: datetime
+    ends_at: datetime
+    winner: UserCompact | None = None
+    is_mine: bool = False
+    leading: bool = False
+    bids: list[GiftAuctionBidOut] = Field(default_factory=list)
+
+
+class GiftReleaseCreate(BaseModel):
+    """Staff open a round release of one catalogue design."""
+
+    model_slug: Annotated[str, Field(min_length=1, max_length=80)]
+    title: Annotated[str | None, Field(max_length=100)] = None
+    description: Annotated[str, Field(max_length=300)] = ""
+    total_gifts: Annotated[int, Field(ge=1, le=10_000)]
+    rounds: Annotated[int, Field(ge=1, le=100)] = 1
+    round_minutes: Annotated[int, Field(ge=1, le=10_080)] = 1440
+    extension_seconds: Annotated[int, Field(ge=0, le=3600)] = 300
+    min_bid: Annotated[int, Field(ge=1, le=1_000_000)]
+    starts_at: datetime
+
+
+class GiftReleaseBidOut(ApiModel):
+    id: uuid.UUID
+    bidder: UserCompact
+    amount: int
+    status: Literal["active", "won", "refunded"]
+    won_round: int | None = None
+    raised_at: datetime
+
+
+class GiftReleaseOut(ApiModel):
+    """A round release as its page and the «Аукционы» tab show it."""
+
+    id: uuid.UUID
+    design: GiftModelOut
+    title: str
+    description: str
+    total_gifts: int
+    rounds: int
+    per_round: int
+    round_minutes: int
+    extension_seconds: int
+    min_bid: int
+    starts_at: datetime
+    status: Literal["scheduled", "active", "finished", "cancelled"]
+    current_round: int
+    round_ends_at: datetime | None
+    gifts_left: int
+    # The amount that currently makes the winning places, if they are full.
+    cutoff: int | None = None
+    my_bid: int | None = None
+    my_rank: int | None = None
+    my_won: int = 0
+    bids_count: int = 0
+    bids: list[GiftReleaseBidOut] = Field(default_factory=list)
+
+
+class InviteFriendOut(ApiModel):
+    user: UserCompact
+    joined_at: datetime
+    qualified: bool
+    earned_stars: int
+
+
+class InviteLeaderOut(ApiModel):
+    place: int
+    user: UserCompact
+    qualified: int
+    pending: int
+
+
+class InviteContestPrize(ApiModel):
+    places: str
+    stars: int
+    premium_days: int
+
+
+class InviteOverviewOut(ApiModel):
+    """«Пригласить друзей»: my link, what it brought, and this month's contest."""
+
+    code: str
+    came: int
+    qualified: int
+    earned_stars: int
+    reward_days: int
+    share_percent: int
+    monthly_cap: int
+    rewards_this_month: int
+    friends: list[InviteFriendOut]
+    contest_ends_at: datetime
+    contest_min_friends: int
+    prizes: list[InviteContestPrize]
+    leaders: list[InviteLeaderOut]
+    my_place: int | None = None
+
+
+class PassBuy(BaseModel):
+    product: Literal["full", "full_plus", "lite"]
+    # A present: the pass goes straight to this person. Only the full pass is given.
+    gift_to: UsernameInput | None = None
+
+
+class PassCosmeticOut(ApiModel):
+    kind: Literal["frame", "badge", "name_style"]
+    slot: Literal["card_frame", "avatar_ring", "badge", "name_font", "name_effect", "name_plate"]
+    slug: str
+    title: str
+    title_en: str
+    claimed: bool
+
+
+class PassRewardOut(ApiModel):
+    level: int
+    kind: Literal["stars", "premium", "gift"]
+    amount: int = 0
+    gift: GiftModelOut | None = None
+    claimed: bool = False
+    cosmetics: list[PassCosmeticOut] = Field(default_factory=list)
+    tickets: int = 0
+
+
+class PaydayMilestoneOut(ApiModel):
+    days: int
+    tickets: int
+
+
+class PaydayOut(ApiModel):
+    tickets: int
+    streak: int
+    today_claimed: bool
+    next_claim_at: datetime
+    daily_tickets: int
+    milestones: list[PaydayMilestoneOut]
+    premium_cost: int
+    premium_days: int
+    premium_grace_used: bool
+
+
+class PassTaskOut(ApiModel):
+    key: str
+    period: Literal["day", "week", "season"]
+    title: str
+    hint: str
+    target: int
+    progress: int
+    xp: int
+    done: bool
+
+
+class PassTreasureAnswer(BaseModel):
+    day: Annotated[int, Field(ge=1)]
+    answer: Annotated[str, Field(min_length=1, max_length=160)]
+
+
+class PassTreasureOut(ApiModel):
+    day: int
+    available_on: date
+    question: str
+    question_en: str
+    xp: int
+    solved: bool
+    is_today: bool
+
+
+class PassOut(ApiModel):
+    """The Winter Pass page: the season, my passes, my tasks and both reward tracks."""
+
+    season: str
+    number: int
+    title: str
+    starts_at: datetime
+    ends_at: datetime
+    open: bool
+    max_passes: int
+    sold: int
+    prices: dict[str, int]
+    levels: int
+    xp_per_level: int
+    bonus_levels: int
+    has_full: bool
+    has_lite: bool
+    full_bonus: int
+    xp: int
+    level_full: int
+    level_lite: int
+    tasks: list[PassTaskOut]
+    treasures: list[PassTreasureOut]
+    full_track: list[PassRewardOut]
+    lite_track: list[PassRewardOut]
+    full_activation: list[PassCosmeticOut]
+    lite_activation: list[PassCosmeticOut]
+    payday: PaydayOut
+
+
+class GiftMarketBuy(BaseModel):
+    expected_price_stars: Annotated[int | None, Field(ge=1, le=1_000_000)] = None
 
 
 class GiftTransferCreate(BaseModel):
@@ -2080,6 +2808,103 @@ class ProfileShowcaseUpdate(BaseModel):
 
 class GiftOfferCreate(BaseModel):
     amount_stars: Annotated[int, Field(ge=1, le=1_000_000)]
+    # How long the owner has to answer; the stars are held for that long.
+    hours: Literal[6, 12, 24, 36, 48, 72] = 24
+
+
+StickerSurface = Literal["profile", "balance"]
+
+
+class StickerIn(BaseModel):
+    gift_id: uuid.UUID
+    x: Annotated[float, Field(ge=0, le=1)]
+    y: Annotated[float, Field(ge=0, le=1)]
+    scale: Annotated[float, Field(ge=0.4, le=2.5)] = 1.0
+    rotation: Annotated[int, Field(ge=-180, le=180)] = 0
+
+
+class StickersUpdate(BaseModel):
+    stickers: Annotated[list[StickerIn], Field(max_length=12)]
+
+
+class StickerSend(BaseModel):
+    send_as: Literal["self", "channel"] | None = None
+    slug: Annotated[str, Field(min_length=1, max_length=80)]
+    reply_to_id: uuid.UUID | None = None
+
+
+class GiftCraftCreate(BaseModel):
+    """
+    One to four of my gifts put on the anvil to make a collectible of `target` (a design slug;
+    the first gift's own design when left out).
+    """
+
+    gift_ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=4)]
+    target: Annotated[str | None, Field(max_length=80)] = None
+
+
+class GiftCraftOut(ApiModel):
+    """What the anvil gave: a new collectible on success, nothing but ashes on failure."""
+
+    success: bool
+    chance: int
+    gift: GiftOut | None = None
+    burned: list[uuid.UUID]
+    spent_stars: int = 0
+
+
+class ProfileViewerOut(ApiModel):
+    """One visitor of my profile. `user` is None when they keep their presence hidden."""
+
+    user: UserCompact | None = None
+    viewed_at: datetime
+    visits: int
+
+
+class ForbesEntry(ApiModel):
+    """One line of the wealth ranking: Stars in the wallet plus what the collection is worth."""
+
+    rank: int
+    user: UserCompact
+    stars: int
+    gifts_value: int
+    gifts_count: int
+    total: int
+    title: str
+    top_gifts: list[GiftCompact] = Field(default_factory=list)
+
+
+class ForbesOut(ApiModel):
+    total_top: int
+    entries: list[ForbesEntry]
+
+
+class CrownRaceEntry(ApiModel):
+    """One runner in the week's race for the crown: the Stars they put into gifts this week."""
+
+    rank: int
+    user: UserCompact
+    stars: int
+    purchases: int
+
+
+class CrownChampion(ApiModel):
+    """Last week's winner, who wears the crown until `until`."""
+
+    user: UserCompact
+    stars: int
+    until: datetime
+
+
+class CrownRaceOut(ApiModel):
+    week_start: datetime
+    week_end: datetime
+    entries: list[CrownRaceEntry]
+    # My own place when I am running but outside the shown top; `hidden` when my balance is hidden,
+    # which keeps me out of the race the same way it keeps me out of Forbes.
+    me: CrownRaceEntry | None = None
+    hidden: bool = False
+    champion: CrownChampion | None = None
 
 
 class GiftOfferOut(ApiModel):
@@ -2091,6 +2916,8 @@ class GiftOfferOut(ApiModel):
     status: str
     created_at: datetime
     resolved_at: datetime | None
+    expires_at: datetime | None = None
+    held_stars: int = 0
 
 
 class NotificationOut(ApiModel):

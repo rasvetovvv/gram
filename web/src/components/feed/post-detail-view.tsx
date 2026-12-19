@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "@/components/icons";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { PostCard } from "./post-card";
@@ -31,7 +31,7 @@ export function PostDetailView({ id }: { id: string }) {
           <div className="skeleton mt-5 h-32 rounded-[18px]" />
         </div>
       ) : query.data ? (
-        <div className="px-3 pb-6 sm:px-5">
+        <div className="post-stream pb-6">
           <PostCard post={query.data} priority showPinned openOnClick={false} />
           <PostComments post={query.data} />
         </div>

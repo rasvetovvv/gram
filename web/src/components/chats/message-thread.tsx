@@ -3,6 +3,8 @@
 import { AnimatePresence } from "framer-motion";
 import { Fragment, memo } from "react";
 import type { Message } from "@/lib/types";
+import { isRussianUi } from "@/lib/utils";
+import { useLocale } from "@/lib/i18n";
 import { MessageBubble } from "./message-bubble";
 
 function startsNewDay(previous: Message | undefined, current: Message) {
@@ -37,10 +39,11 @@ function dayLabel(iso: string) {
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return "Today";
-  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+  const ru = isRussianUi();
+  if (date.toDateString() === today.toDateString()) return ru ? "Сегодня" : "Today";
+  if (date.toDateString() === yesterday.toDateString()) return ru ? "Вчера" : "Yesterday";
   const sameYear = date.getFullYear() === today.getFullYear();
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat(ru ? "ru-RU" : "en-US", {
     day: "numeric",
     month: "long",
     ...(sameYear ? {} : { year: "numeric" })
@@ -60,29 +63,44 @@ function MessageThreadList({
   messages,
   chatId,
   group,
+  channel = false,
   selecting,
   picked,
+  onLocate,
   onReply,
   onEdit,
+  canPin,
+  allowReactions,
   onForward,
   onSelect,
   onReport,
-  onToggleSelect
+  onToggleSelect,
+  online,
+  onRetry,
+  onDiscard
 }: {
   messages: Message[];
   chatId: string;
   /** Only a group names its authors: in a direct chat there is exactly one other person. */
   group?: boolean;
+  channel?: boolean;
   selecting: boolean;
   /** A set rather than an array: selection is checked once per row on every render. */
   picked: ReadonlySet<string>;
-  onReply: (message: Message) => void;
-  onEdit: (message: Message) => void;
-  onForward: (message: Message) => void;
+  onLocate?: (id: string) => void;
+  onReply?: (message: Message) => void;
+  onEdit?: (message: Message) => void;
+  canPin?: boolean;
+  allowReactions?: boolean;
+  onForward?: (message: Message) => void;
   onSelect: (message: Message) => void;
   onReport: (message: Message) => void;
   onToggleSelect: (id: string) => void;
+  online: boolean;
+  onRetry: (id: string) => void;
+  onDiscard: (id: string) => void;
 }) {
+  const { t } = useLocale();
   return (
     <AnimatePresence initial={false}>
       {messages.map((message, index) => {
@@ -90,6 +108,11 @@ function MessageThreadList({
            gutter so the column of bubbles stays straight. */
         const attributed = Boolean(group) && !message.is_mine && !message.service;
         const opening = attributed && opensRun(messages[index - 1], message);
+        /* Every sender's run is shaped as one object: the first bubble keeps its full top corner,
+           the bubbles inside it tuck towards the sender, and the last carries the tail. */
+        const runStart = opensRun(messages[index - 1], message);
+        const next = messages[index + 1];
+        const runEnd = !next || next.service || opensRun(message, next);
         return (
           /* Keyed by the client key when there is one: an optimistic bubble and the server's row
              that replaces it are the same bubble to the reader, and a changing key would unmount
@@ -104,18 +127,34 @@ function MessageThreadList({
             <MessageBubble
               message={message}
               chatId={chatId}
+              onLocate={onLocate}
               onReply={onReply}
               onEdit={onEdit}
+              canPin={canPin}
+              allowReactions={allowReactions}
               onForward={onForward}
               onSelect={onSelect}
               onReport={onReport}
-              selectable={selecting && !message.service && !message.pending}
+              selectable={selecting && !message.service && !message.premium_gift && !message.pending}
               selected={picked.has(message.id)}
               onToggleSelect={onToggleSelect}
-              showSender={opening}
+              showSender={opening || (channel && !message.service)}
               showAvatar={opening}
               showGutter={attributed}
+              runStart={runStart}
+              runEnd={runEnd}
             />
+            {message.send_failed && (
+              <div className="flex flex-wrap items-center justify-end gap-x-3 px-2 text-xs">
+                <span role="status" className="text-[var(--danger)]">{t("Not sent")}</span>
+                <button type="button" className="min-h-9 text-[var(--link)] disabled:opacity-50" disabled={!online} onClick={() => onRetry(message.id)}>
+                  {t("Retry")}
+                </button>
+                <button type="button" className="min-h-9 text-[var(--muted)]" onClick={() => onDiscard(message.id)}>
+                  {t("Cancel")}
+                </button>
+              </div>
+            )}
           </Fragment>
         );
       })}

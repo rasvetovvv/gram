@@ -2,7 +2,10 @@
 
 import * as Popover from "@radix-ui/react-popover";
 import { motion, useReducedMotion } from "framer-motion";
-import { Award, Calendar, ShieldCheck, Sparkles, Star, Trophy } from "lucide-react";
+import {
+  Award, Bell, Calendar, Compass, Crown, Flame, Gift, MapPin, Moon, ShieldCheck, Snowflake,
+  Sparkles, Star, Sun, Trophy
+} from "@/components/icons";
 import Image from "next/image";
 import type { ProfileBadge } from "@/lib/types";
 import { Seal, SealText, sealTone, type SealTone } from "./seal";
@@ -19,7 +22,9 @@ const RIM_OVERRIDES: Record<string, Partial<SealTone>> = {
   official: { rimFrom: "#8fd0ff", rimTo: "#2f6ce0" },
   og: { rimFrom: "#f3c64b", rimTo: "#a855f7" },
   founder: { rimFrom: "#f7d774", rimTo: "#c2882b" },
-  early: { rimFrom: "#f3c64b", rimTo: "#a855f7" }
+  early: { rimFrom: "#f3c64b", rimTo: "#a855f7" },
+  "pass-winter": { rimFrom: "#a6dff7", rimTo: "#5d68cb" },
+  "pass-aurora": { rimFrom: "#79ddd4", rimTo: "#7762d7" },
 };
 
 /** Short text glyphs read better than an icon on these seals, as in the reference. */
@@ -32,6 +37,19 @@ const GLYPHS: Record<string, string> = {
 };
 
 const EMBLEMS = [Trophy, Award, Sparkles, Star, ShieldCheck] as const;
+const SEASON_EMBLEMS: Record<string, typeof Snowflake> = {
+  "pass-winter": Snowflake,
+  "pass-mittens": Flame,
+  "pass-snowdrift": MapPin,
+  "pass-first-light": Sun,
+  "pass-fir": Gift,
+  "pass-midnight": Moon,
+  "pass-north-star": Compass,
+  "pass-long-night": Crown,
+  "pass-aurora": Sparkles,
+  "pass-frostflake": Star,
+  "pass-solstice": Bell,
+};
 
 export function rarityLabel(rarity: ProfileBadge["rarity"]) {
   return (RARITY[rarity] ?? RARITY.common).label;
@@ -57,10 +75,10 @@ export function BadgeStrip({ badges, className = "" }: { badges: ProfileBadge[];
  * profile stays visible while a badge is inspected. Radix keeps focus, escape and
  * outside-click behaviour, plus collision flipping on narrow screens.
  */
-export function BadgeDetailPopover({ badge, index = 0 }: { badge: ProfileBadge; index?: number }) {
+export function BadgeDetailPopover({ badge, index = 0, size = 26 }: { badge: ProfileBadge; index?: number; size?: number }) {
   const reduceMotion = useReducedMotion();
   const tone = RARITY[badge.rarity] ?? RARITY.common;
-  const Emblem = EMBLEMS[index % EMBLEMS.length];
+  const Emblem = SEASON_EMBLEMS[badge.slug] ?? EMBLEMS[index % EMBLEMS.length];
   const seal = sealTone(tone.from, tone.to, RIM_OVERRIDES[badge.slug]);
   const glyph = GLYPHS[badge.slug];
   const emblem = (size: number) => (
@@ -91,7 +109,7 @@ export function BadgeDetailPopover({ badge, index = 0 }: { badge: ProfileBadge; 
           aria-label={badge.title}
           className="border-0 bg-transparent p-0 transition-transform duration-150 hover:scale-105 active:scale-90"
         >
-          {emblem(26)}
+          {emblem(size)}
         </button>
       </Popover.Trigger>
       <Popover.Portal>

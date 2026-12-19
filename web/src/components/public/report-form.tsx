@@ -1,6 +1,8 @@
 "use client";
 
-import { Check, FileWarning, LockKeyhole, Scale, Send } from "lucide-react";
+import { SITE_URL } from "@/lib/seo";
+
+import { Check, FileWarning, LockKeyhole, Scale, Send } from "@/components/icons";
 import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
@@ -209,7 +211,7 @@ export function ReportForm({ initialKind = "copyright" }: { initialKind?: LegalR
               required={contentNotice}
               value={urlText}
               onChange={(event) => setUrlText(event.target.value)}
-              placeholder="https://vexory.xyz/post/…"
+              placeholder={SITE_URL + "/post/…"}
             />
           </label>
 

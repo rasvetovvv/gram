@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 def _database_url() -> str:
@@ -42,7 +43,7 @@ def secret_value(name: str, default: str = "", max_bytes: int = 4096) -> str:
 
 
 DATABASE_URL = _database_url()
-AUTO_SEED = os.getenv("AUTO_SEED", "true").lower() not in {"0", "false", "no"}
+AUTO_SEED = os.getenv("AUTO_SEED", "false").lower() in {"1", "true", "yes"}
 CORS_ORIGINS = tuple(
     origin.strip()
     for origin in os.getenv(
@@ -50,7 +51,7 @@ CORS_ORIGINS = tuple(
     ).split(",")
     if origin.strip()
 )
-JWT_SECRET = os.getenv("JWT_SECRET", "local-only-change-this-gram-secret")
+JWT_SECRET = secret_value("JWT_SECRET")
 JWT_ISSUER = os.getenv("JWT_ISSUER", "gram-api")
 # A protocol ticket is intentionally signed with a different key from ordinary access JWTs. The
 # gateway can validate its narrow, one-minute credential without receiving the key that can mint a
@@ -75,9 +76,9 @@ REFRESH_TOKEN_DAYS = int(os.getenv("REFRESH_TOKEN_DAYS", "30"))
 # which is what was happening on this deployment several times a day. Thirty seconds is far longer
 # than any real race and far shorter than a useful window for a stolen cookie.
 REFRESH_GRACE_SECONDS = int(os.getenv("REFRESH_GRACE_SECONDS", "30"))
-COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() in {"1", "true", "yes"}
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() in {"1", "true", "yes"}
 COOKIE_DOMAIN = os.getenv("COOKIE_DOMAIN") or None
-ENABLE_INTERNAL_LEDGER_TOPUPS = os.getenv("ENABLE_INTERNAL_LEDGER_TOPUPS", "true").lower() in {
+ENABLE_INTERNAL_LEDGER_TOPUPS = os.getenv("ENABLE_INTERNAL_LEDGER_TOPUPS", "false").lower() in {
     "1",
     "true",
     "yes",
@@ -151,6 +152,10 @@ CRYPTO_COINS: tuple[tuple[str, str, str], ...] = (
 PARKED_COOKIE_PREFIX = "gram_alt_"
 MAX_PARKED_ACCOUNTS = 4
 MEDIA_ROOT = Path(os.getenv("MEDIA_ROOT", str(Path(__file__).resolve().parents[1] / "media")))
+STORAGE_ENCRYPTION_KEY = secret_value("STORAGE_ENCRYPTION_KEY", max_bytes=128)
+REQUIRE_STORAGE_ENCRYPTION = os.getenv("REQUIRE_STORAGE_ENCRYPTION", "false").lower() in {
+    "1", "true", "yes", "on"
+}
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 # A clip is not a picture. Nothing is transcoded — the file is served as it arrived — so the
 # ceiling is what a phone records in about half a minute and what a reader can afford to load.
@@ -163,9 +168,12 @@ DEMO_USERNAME = os.getenv("DEMO_USERNAME", "leon")
 DEMO_PASSWORD = os.getenv("DEMO_PASSWORD", "GramDemo!2026")
 # Accounts that hold staff powers from the first seed onwards. Everyone else has to be granted
 # them by an admin, and that grant is recorded in the audit log like every other decision.
+# An entry is a username or a sign-in email.
 FOUNDING_ADMINS = tuple(
     handle.strip().removeprefix("@").lower()
-    for handle in os.getenv("FOUNDING_ADMINS", "rasvetovvv,gram").split(",")
+    for handle in os.getenv(
+        "FOUNDING_ADMINS", "rasvetovvv,gram,crypto,sspaceleak@gmail.com"
+    ).split(",")
     if handle.strip()
 )
 
@@ -201,3 +209,17 @@ SMTP_FROM = os.getenv("SMTP_FROM", "") or SMTP_USER
 SMTP_SSL = os.getenv("SMTP_SSL", "false").lower() in {"1", "true", "yes", "on"}
 SMTP_TLS = os.getenv("SMTP_TLS", "true").lower() in {"1", "true", "yes", "on"}
 SITE_PUBLIC_URL = os.getenv("SITE_PUBLIC_URL", "https://vexory.xyz").rstrip("/")
+
+
+def validate_security_config() -> None:
+    minimum_bytes = 32
+    example_value = "replace-with-at-least-32-random-characters"
+    if len(JWT_SECRET.encode()) < minimum_bytes or example_value == JWT_SECRET:
+        raise RuntimeError("JWT_SECRET must be configured with at least 32 bytes")
+    loopback = urlsplit(SITE_PUBLIC_URL).hostname in {"localhost", "127.0.0.1", "::1"}
+    if not COOKIE_SECURE and not loopback:
+        raise RuntimeError("Insecure session cookies are only allowed for a loopback site")
+    if EMAIL_OTP_BYPASS and not loopback:
+        raise RuntimeError("EMAIL_OTP_BYPASS is only allowed for a loopback site")
+    if any("*" in origin or origin == "null" for origin in CORS_ORIGINS):
+        raise RuntimeError("CORS_ORIGINS must list explicit trusted origins")

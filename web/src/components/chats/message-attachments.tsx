@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileArchive, FileCode2, FileText, Play } from "lucide-react";
+import { Download, FileArchive, FileCode2, FileText, Play } from "@/components/icons";
 import { memo, useState } from "react";
 import { API_URL } from "@/lib/api";
 import { MediaViewer } from "../ui/media-viewer";

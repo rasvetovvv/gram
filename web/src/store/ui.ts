@@ -16,6 +16,8 @@ type UiState = {
   topUpOpen: boolean;
   giftsOpen: boolean;
   giftsRecipient: string | null;
+  /** The navigation drawer behind the rail's menu button and the phone header's. */
+  menuOpen: boolean;
   activeChatId: string | null;
   openComposer: () => void;
   closeComposer: () => void;
@@ -26,6 +28,8 @@ type UiState = {
   closeTopUp: () => void;
   openGifts: (recipient?: string) => void;
   closeGifts: () => void;
+  openMenu: () => void;
+  closeMenu: () => void;
   setActiveChat: (id: string | null) => void;
 };
 
@@ -36,6 +40,7 @@ export const useUiStore = create<UiState>((set) => ({
   topUpOpen: false,
   giftsOpen: false,
   giftsRecipient: null,
+  menuOpen: false,
   activeChatId: null,
   openComposer: () => set({ composerOpen: true }),
   closeComposer: () => set({ composerOpen: false }),
@@ -46,5 +51,7 @@ export const useUiStore = create<UiState>((set) => ({
   closeTopUp: () => set({ topUpOpen: false }),
   openGifts: (recipient) => set({ giftsOpen: true, giftsRecipient: recipient ?? null }),
   closeGifts: () => set({ giftsOpen: false, giftsRecipient: null }),
+  openMenu: () => set({ menuOpen: true }),
+  closeMenu: () => set({ menuOpen: false }),
   setActiveChat: (activeChatId) => set({ activeChatId })
 }));

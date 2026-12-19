@@ -16,28 +16,32 @@ import {
   Link2,
   MoreHorizontal,
   Music2,
+  Palette,
   Paperclip,
   Plus,
   Save,
   ShieldAlert,
   Smile,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useToast } from "../ui/toast";
 import { DraftsSheet } from "./drafts-sheet";
 import { ScheduledSheet } from "./scheduled-sheet";
 import { UserAvatar } from "../user-avatar";
+import { useLocale } from "@/lib/i18n";
+import { PostBackdrop } from "./post-backdrop";
+import { POST_BACKGROUNDS, POSTER_MAX_LENGTH, postBackgroundVars } from "@/lib/post-backgrounds";
 
 /*
  * What a post may hold, and what Premium raises it to. Both pairs are the server's own numbers
  * (`FREE_POST_LENGTH` / `PREMIUM_POST_LENGTH` and the image pair beside them): the composer must
  * not offer what the API would refuse, and must not withhold what a subscriber has paid for.
  */
-const MAX_LENGTH = 1000;
-const MAX_LENGTH_PREMIUM = 4000;
-const MAX_IMAGES = 4;
+const MAX_LENGTH = 2000;
+const MAX_LENGTH_PREMIUM = 4096;
+const MAX_IMAGES = 6;
 const MAX_IMAGES_PREMIUM = 10;
 /** What the server recognises as a track, so the field can tell a link from a paste of text. */
 const MUSIC_LINK = /https?:\/\/(?:www\.|on\.|m\.)?soundcloud\.com\/\S+/i;
@@ -91,11 +95,13 @@ export function PostComposer({
     pollOptions: string[] | null,
     sensitive: boolean,
     file: { url: string; name: string; size: number } | null,
-    options?: { publishAt?: string | null }
+    options?: { publishAt?: string | null; pollDurationDays?: number | null; clientPostId?: string }
   ) => Promise<unknown>;
 }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { t, locale } = useLocale();
+  const ru = locale === "ru";
   const me = useQuery({ queryKey: ["me"], queryFn: api.currentUser });
   const premium = Boolean(me.data?.is_premium);
   // The ceilings this author actually has. Premium is the only thing that moves them.
@@ -119,6 +125,8 @@ export function PostComposer({
    * is the post's own text, as in the reference, so there is no separate title to fill in.
    */
   const [poll, setPoll] = useState<string[] | null>(null);
+  const [pollDurationDays, setPollDurationDays] = useState<number | null>(null);
+  const lastAttempt = useRef<{ body: string; id: string } | null>(null);
   /*
    * The author's own 18+ mark. Nothing infers it from the pictures: a cover that appears by
    * itself would be a guess about someone else's work.
@@ -149,6 +157,12 @@ export function PostComposer({
   const [scheduleFor, setScheduleFor] = useState("");
   const [scheduleField, setScheduleField] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
+  /*
+   * The colour the words go out on. The textarea itself wears it while the author types, so
+   * the preview is the post; the row of swatches only shows while it is being chosen.
+   */
+  const [background, setBackground] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const upload = useMutation({
     mutationFn: (files: File[]) =>
@@ -185,6 +199,7 @@ export function PostComposer({
     file_name: file?.name,
     file_size: file?.size,
     poll_options: poll?.length ? poll : undefined,
+    poll_duration_days: poll ? pollDurationDays : undefined,
     sensitive,
     link_url: link?.url.trim() || undefined,
     link_title: link?.title.trim() || undefined,
@@ -211,7 +226,12 @@ export function PostComposer({
       const answers = poll?.map((option) => option.trim()).filter(Boolean) ?? null;
       // `datetime-local` has no zone, so the browser's own reading of it is the right one.
       const publishAt = scheduleFor ? new Date(scheduleFor).toISOString() : null;
-      const options = { publishAt };
+      // Keep the same request ID after a lost response, until the author changes the payload.
+      const body = JSON.stringify([me.data?.id, draftBody(), publishAt, background]);
+      if (lastAttempt.current?.body !== body) {
+        lastAttempt.current = { body, id: crypto.randomUUID() };
+      }
+      const options = { publishAt, background, pollDurationDays, clientPostId: lastAttempt.current.id };
       return onPublish
         ? onPublish(content.trim(), pictures, trimmed, video, answers, sensitive, file, options)
         : api.createPost(
@@ -230,9 +250,13 @@ export function PostComposer({
       setPictures([]);
       setVideo(null);
       setPoll(null);
+      setPollDurationDays(null);
+      lastAttempt.current = null;
       setFile(null);
       setSensitive(false);
       setLink(null);
+      setBackground(null);
+      setPaletteOpen(false);
       const wasQueued = Boolean(scheduleFor);
       setScheduleFor("");
       setScheduleField(false);
@@ -301,6 +325,18 @@ export function PostComposer({
   }
 
   const tooLong = content.length > maxLength;
+  // The same rule the card uses: short words with nothing attached are a poster.
+  const poster = Boolean(
+    background &&
+      content.length <= POSTER_MAX_LENGTH &&
+      !content.includes("```") &&
+      !pictures.length &&
+      !video &&
+      !file &&
+      !poll &&
+      !link &&
+      !MUSIC_LINK.test(content)
+  );
   // Worth saving if anything at all has been put in: a draft may be as unfinished as it likes.
   const hasSomething = Boolean(
     content.trim() ||
@@ -319,7 +355,7 @@ export function PostComposer({
       Boolean(link?.url.trim())) &&
     !uploadFile.isPending &&
     // An unfinished poll blocks publishing: half a question is worse than no question.
-    (!poll || poll.filter((option) => option.trim()).length >= MIN_POLL_OPTIONS) &&
+    (!poll || (content.trim() && poll.filter((option) => option.trim()).length >= MIN_POLL_OPTIONS)) &&
     !tooLong &&
     !publish.isPending &&
     !upload.isPending &&
@@ -329,18 +365,58 @@ export function PostComposer({
     <div className="flex gap-3">
       <UserAvatar src={avatarUrl} name={displayName ?? "GRAM"} size={40} ringColor="transparent" />
       <div className="min-w-0 flex-1">
-        <textarea
-          ref={inputRef}
-          rows={1}
-          value={content}
-          aria-label={placeholder}
-          placeholder={placeholder}
-          onChange={(event) => {
-            setContent(event.target.value);
-            grow(event.currentTarget);
-          }}
-          className="block max-h-[45vh] min-h-9 w-full resize-none overflow-y-auto border-0 bg-transparent py-1.5 text-[17px] leading-6 text-[var(--ink)] outline-none placeholder:text-[var(--dim)]"
-        />
+        <PostBackdrop slug={background} profileColor={me.data?.profile_color} poster={poster} className="mb-1">
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={content}
+            aria-label={t(placeholder)}
+            placeholder={t(placeholder)}
+            onChange={(event) => {
+              setContent(event.target.value);
+              grow(event.currentTarget);
+            }}
+            className={
+              background
+                ? `post-backdrop-input block max-h-[45vh] w-full resize-none overflow-y-auto border-0 bg-transparent outline-none ${poster ? "post-backdrop-text" : "py-1 text-[16px] leading-6"}`
+                : "block max-h-[45vh] min-h-9 w-full resize-none overflow-y-auto border-0 bg-transparent py-1.5 text-[17px] leading-6 text-[var(--ink)] outline-none placeholder:text-[var(--dim)]"
+            }
+          />
+        </PostBackdrop>
+
+        {paletteOpen ? (
+          <div className="post-bg-picker" role="radiogroup" aria-label={t("Post background")}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!background}
+              aria-label={t("No background")}
+              title={t("No background")}
+              className="post-bg-swatch post-bg-swatch-none"
+              onClick={() => setBackground(null)}
+            >
+              <X size={16} />
+            </button>
+            {POST_BACKGROUNDS.map((item) => (
+              <button
+                key={item.slug}
+                type="button"
+                role="radio"
+                aria-checked={background === item.slug}
+                aria-label={t(item.label)}
+                title={t(item.label)}
+                data-bg={item.slug}
+                data-live={item.live ? "true" : "false"}
+                className="post-bg-swatch"
+                style={postBackgroundVars(me.data?.profile_color)}
+                onClick={() => {
+                  setBackground(item.slug);
+                  requestAnimationFrame(() => inputRef.current?.focus());
+                }}
+              />
+            ))}
+          </div>
+        ) : null}
 
         <input
           ref={picker}
@@ -440,8 +516,8 @@ export function PostComposer({
                   value={option}
                   autoFocus={index === 0}
                   maxLength={60}
-                  placeholder={`Option ${index + 1}`}
-                  aria-label={`Poll option ${index + 1}`}
+                  placeholder={`${ru ? "Вариант" : "Option"} ${index + 1}`}
+                  aria-label={`${ru ? "Вариант ответа" : "Poll option"} ${index + 1}`}
                   onChange={(event) =>
                     setPoll((current) =>
                       (current ?? []).map((item, position) =>
@@ -467,6 +543,19 @@ export function PostComposer({
                 ) : null}
               </div>
             ))}
+            <label className="flex flex-wrap items-center justify-between gap-2 py-1 text-[14px] font-medium">
+              {ru ? "Срок опроса" : "Poll duration"}
+              <select
+                className="field min-h-10 min-w-0 px-3"
+                value={pollDurationDays ?? ""}
+                onChange={(event) => setPollDurationDays(Number(event.target.value) || null)}
+              >
+                <option value="">{ru ? "Без срока" : "No deadline"}</option>
+                <option value="1">{ru ? "1 день" : "1 day"}</option>
+                <option value="3">{ru ? "3 дня" : "3 days"}</option>
+                <option value="7">{ru ? "7 дней" : "7 days"}</option>
+              </select>
+            </label>
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
@@ -475,10 +564,10 @@ export function PostComposer({
                 className="quiet-button !h-8 !px-3 !text-[13px]"
               >
                 <Plus size={13} />
-                Add option
+                {ru ? "Добавить вариант" : "Add option"}
               </button>
               <span className="text-[12px] text-[var(--dim)]">
-The question is the post text. A vote can&apos;t be changed.
+                {ru ? "Напишите вопрос в тексте поста. Голос нельзя изменить." : "Use the post text for the question. Votes are final."}
               </span>
             </div>
           </div>
@@ -619,16 +708,16 @@ Attachments arrive hidden: the reader decides whether to view them.
           </div>
         ) : null}
 
-        <div className="mt-1 border-t border-[var(--line)] pt-2.5">
+        <div className="composer-toolbar mt-1 border-t border-[var(--line)] pt-2.5">
           <div className="flex items-center gap-1">
-            <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="composer-tools flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <ComposerAction
                 icon={ImagePlus}
                 label={
                   video
                     ? "Remove the video first"
                     : pictures.length >= maxImages
-                      ? "Four is the maximum"
+                      ? "That's the maximum"
                       : "Add photo"
                 }
                 active={pictures.length > 0}
@@ -680,6 +769,14 @@ Attachments arrive hidden: the reader decides whether to view them.
                   </Popover.Content>
                 </Popover.Portal>
               </Popover.Root>
+              {onPublish ? null : (
+                <ComposerAction
+                  icon={Palette}
+                  label={paletteOpen ? "Hide backgrounds" : "Background"}
+                  active={paletteOpen || Boolean(background)}
+                  onClick={() => setPaletteOpen((current) => !current)}
+                />
+              )}
               <ComposerAction
                 icon={Link2}
                 label={link ? "Remove link" : "Attach link"}
@@ -690,7 +787,10 @@ Attachments arrive hidden: the reader decides whether to view them.
                 icon={BarChart3}
                 label={poll ? "Remove poll" : "Poll"}
                 active={Boolean(poll)}
-                onClick={() => setPoll(poll ? null : ["", ""])}
+                onClick={() => {
+                  setPoll(poll ? null : ["", ""]);
+                  setPollDurationDays(null);
+                }}
               />
               <ComposerMore
                 onCamera={() => camera.current?.click()}
@@ -736,11 +836,11 @@ Attachments arrive hidden: the reader decides whether to view them.
             >
               {publish.isPending
                 ? scheduleFor
-                  ? "Scheduling…"
-                  : "Publishing…"
+                  ? t("Scheduling…")
+                  : t("Publishing…")
                 : scheduleFor
-                  ? "Schedule"
-                  : "Publish"}
+                  ? t("Schedule")
+                  : t("Publish")}
             </button>
           </div>
         </div>
@@ -765,6 +865,7 @@ Attachments arrive hidden: the reader decides whether to view them.
                 : null
             );
             setPoll(draft.poll_options?.length ? draft.poll_options : null);
+            setPollDurationDays(draft.poll_duration_days ?? null);
             setSensitive(Boolean(draft.sensitive));
             setLink(
               draft.link_url ? { url: draft.link_url, title: draft.link_title ?? "" } : null
@@ -800,14 +901,15 @@ function ComposerAction({
   active?: boolean;
   onClick?: () => void;
 }) {
+  const { t } = useLocale();
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={soon}
-      aria-label={soon ? `${label} — soon` : label}
+      aria-label={t(label)}
       aria-pressed={active}
-      title={soon ? "Coming in the next update" : label}
+      title={t(label)}
       className={`inline-flex size-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent transition hover:bg-white/[0.06] hover:text-[var(--ink)] active:scale-95 disabled:opacity-40 disabled:hover:bg-transparent sm:size-9 ${active ? "text-[var(--primary-strong)]" : "text-[var(--dim)]"}`}
     >
       <Icon size={20} />

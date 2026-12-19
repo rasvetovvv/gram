@@ -25,7 +25,7 @@ import {
   type SenderKeyDistribution,
   type SenderKeyState
 } from "./group";
-import { fromBase64, toBase64, type KeyPair } from "./primitives";
+import { constantTimeEqual, fromBase64, toBase64, type KeyPair } from "./primitives";
 
 /** Persisted, base64 form of this member's own sender key. SECRET — device-local storage only. */
 interface StoredOwnSenderKey {
@@ -127,7 +127,16 @@ export class GroupSession {
    * peer's rotation is absorbed: the new generation simply overwrites the old imported key.
    */
   acceptDistribution(memberId: string, distribution: SenderKeyDistribution): void {
-    this.peers.set(memberId, importDistribution(distribution));
+    const next = importDistribution(distribution);
+    const current = this.peers.get(memberId);
+    if (current && constantTimeEqual(current.chainId, next.chainId)) {
+      if (!constantTimeEqual(current.signingPublic, next.signingPublic)) {
+        throw new Error("e2ee: signing key changed within sender key generation");
+      }
+      // The receiver already has the chain. Repeated delivery must not reset it.
+      return;
+    }
+    this.peers.set(memberId, next);
   }
 
   /** Whether this member can currently decrypt messages from `memberId` (has their sender key). */

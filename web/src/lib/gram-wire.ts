@@ -1,13 +1,18 @@
 import { decode, encode } from "@msgpack/msgpack";
-import { API_URL } from "./api";
+import { API_URL, ApiError, api } from "./api";
 
 const MAGIC = new Uint8Array([0x47, 0x52, 0x4d, 0x31]);
 const VERSION = 1;
 const CLIENT_HELLO_SIZE = 62;
 const SERVER_HELLO_SIZE = 118;
 const MAX_CIPHERTEXT = 1 << 20;
+const MAX_QUEUED_BYTES = 16 * MAX_CIPHERTEXT;
+// Preserve the gateway's 10,000-event replay window with room for protocol replies.
+const MAX_QUEUED_FRAMES = 10_016;
 const HANDSHAKE_TIMEOUT = 10_000;
 const MAX_CURSOR = 9_223_372_036_854_775_807n;
+const MAX_SEQUENCE = 0xffff_ffff_ffff_ffffn;
+const SUBPROTOCOL = "gram-wire-v1";
 const SIGNATURE_LABEL = new TextEncoder().encode("GRAM-WIRE-v1");
 const HKDF_INFO = new TextEncoder().encode("GRAM-WIRE-v1/session");
 const CHANNEL_BINDING_INFO = new TextEncoder().encode("GRAM-WIRE-v1/channel-binding");
@@ -58,6 +63,18 @@ export function gramWireBrowserEnabled() {
   return gramWireRolloutAllowsBrowser(GRAM_WIRE_ENABLED, GRAM_WIRE_CANARY_ONLY, optIn);
 }
 
+export function gramWireEndpoint(value: string) {
+  const url = new URL(value);
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (
+    (url.protocol !== "wss:" && !(url.protocol === "ws:" && local)) ||
+    url.username || url.password || url.hash
+  ) {
+    throw new Error("invalid GRAM Wire transport URL");
+  }
+  return url.toString();
+}
+
 export function gramWireSocialEventType(eventType: string) {
   return eventType.startsWith("chat.") ? "chat_activity" : eventType;
 }
@@ -70,7 +87,20 @@ export type GramWireEvent = {
 
 export type GramWireFailure = "transport" | "handshake" | "authentication" | "protocol" | "unsupported" | "internal";
 
+class WireTicketError extends Error {
+  constructor(readonly failure: GramWireFailure) {
+    super("GRAM Wire ticket request failed");
+  }
+}
+
+/** Reconnect after network loss. A protocol or identity refusal stays visible until re-auth. */
+export function gramWireRetryDelay(reason: GramWireFailure, attempt: number): number | undefined {
+  if (reason !== "transport") return undefined;
+  return Math.min(20_000, 1_000 * 2 ** Math.max(0, Math.min(attempt, 5)));
+}
+
 export function gramWireFailureClass(reason: unknown): GramWireFailure {
+  if (reason instanceof WireTicketError) return reason.failure;
   const message = reason instanceof Error ? reason.message.toLowerCase() : "";
   if (message.includes("unsupported")) return "unsupported";
   if (message.includes("ticket") || message.includes("authentication")) return "authentication";
@@ -195,9 +225,10 @@ function aad(direction: 1 | 2, sequence: bigint) {
   return output;
 }
 
-class RecordLayer {
+export class RecordLayer {
   private sendSequence = 0n;
   private receiveSequence = 0n;
+  private outgoing = Promise.resolve();
 
   constructor(
     private readonly sendKey: CryptoKey,
@@ -206,27 +237,30 @@ class RecordLayer {
     private readonly receivePrefix: Uint8Array
   ) {}
 
-  async seal(plaintext: Uint8Array) {
+  send(plaintext: Uint8Array, write: (frame: Uint8Array<ArrayBuffer>) => void) {
+    // Acks and heartbeats share one sequence space. Send in the same order we reserve nonces.
+    const pending = this.outgoing.then(async () => write(await this.seal(plaintext)));
+    this.outgoing = pending;
+    return pending;
+  }
+
+  private async seal(plaintext: Uint8Array) {
     if (plaintext.length + 16 > MAX_CIPHERTEXT) throw new Error("frame too large");
-    this.sendSequence += 1n;
+    if (this.sendSequence === MAX_SEQUENCE) throw new Error("GRAM Wire sequence exhausted");
+    const sequence = ++this.sendSequence;
     const encrypted = await crypto.subtle.encrypt(
       {
         name: "AES-GCM",
-        iv: nonce(this.sendPrefix, this.sendSequence),
-        additionalData: aad(1, this.sendSequence),
+        iv: nonce(this.sendPrefix, sequence),
+        additionalData: aad(1, sequence),
         tagLength: 128
       },
       this.sendKey,
       toArrayBuffer(plaintext)
     );
-    return concat(
-      (() => {
-        const sequence = new Uint8Array(8);
-        new DataView(sequence.buffer).setBigUint64(0, this.sendSequence, false);
-        return sequence;
-      })(),
-      new Uint8Array(encrypted)
-    );
+    const header = new Uint8Array(8);
+    new DataView(header.buffer).setBigUint64(0, sequence, false);
+    return concat(header, new Uint8Array(encrypted));
   }
 
   async open(frame: Uint8Array) {
@@ -250,6 +284,7 @@ class RecordLayer {
 
 class BinaryInbox {
   private readonly queued: Uint8Array[] = [];
+  private queuedBytes = 0;
   private readonly waiting: Array<{
     resolve: (value: Uint8Array) => void;
     reject: (reason: Error) => void;
@@ -257,19 +292,41 @@ class BinaryInbox {
   private closed: Error | null = null;
 
   push(value: Uint8Array) {
+    if (this.closed) return;
+    if (value.byteLength > MAX_CIPHERTEXT + 8) {
+      this.fail(new Error("GRAM Wire frame too large"));
+      return;
+    }
     const waiter = this.waiting.shift();
-    if (waiter) waiter.resolve(value);
-    else this.queued.push(value);
+    if (waiter) {
+      waiter.resolve(value);
+      return;
+    }
+    if (
+      this.queued.length >= MAX_QUEUED_FRAMES ||
+      this.queuedBytes + value.byteLength > MAX_QUEUED_BYTES
+    ) {
+      this.fail(new Error("GRAM Wire frame queue exceeded"));
+      return;
+    }
+    this.queued.push(value);
+    this.queuedBytes += value.byteLength;
   }
 
   fail(reason: Error) {
+    if (this.closed) return;
     this.closed = reason;
+    this.queued.length = 0;
+    this.queuedBytes = 0;
     for (const waiter of this.waiting.splice(0)) waiter.reject(reason);
   }
 
   async take(timeout = HANDSHAKE_TIMEOUT) {
     const queued = this.queued.shift();
-    if (queued) return queued;
+    if (queued) {
+      this.queuedBytes -= queued.byteLength;
+      return queued;
+    }
     if (this.closed) throw this.closed;
     return await new Promise<Uint8Array>((resolve, reject) => {
       const waiter = { resolve, reject };
@@ -305,10 +362,10 @@ async function createRecordLayer(clientHello: Uint8Array, serverHello: Uint8Arra
   const signature = toArrayBuffer(serverHello.subarray(54));
   let verified = false;
   for (const pinValue of pins) {
-    const pin = decodeBase64(pinValue);
-    if (pin.length !== 32) continue;
     let identity: CryptoKey;
     try {
+      const pin = decodeBase64(pinValue);
+      if (pin.length !== 32) continue;
       identity = await crypto.subtle.importKey("raw", pin, { name: "Ed25519" }, false, ["verify"]);
     } catch {
       continue;
@@ -392,7 +449,7 @@ async function channelBindingConfirmation(channelBinding: Uint8Array) {
 }
 
 async function makeClientHello() {
-  const keys = (await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"])) as CryptoKeyPair;
+  const keys = (await crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"])) as CryptoKeyPair;
   const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
   if (publicKey.length !== 32) throw new Error("invalid X25519 key");
   const hello = new Uint8Array(CLIENT_HELLO_SIZE);
@@ -405,18 +462,19 @@ async function makeClientHello() {
   return { hello, keys };
 }
 
-async function fetchTicket(channelBinding: Uint8Array) {
+export async function fetchWireTicket(channelBinding: Uint8Array) {
   const confirmation = await channelBindingConfirmation(channelBinding);
-  const response = await fetch(`${API_URL}/api/auth/wire-ticket`, {
-    method: "POST",
-    credentials: "include",
-    cache: "no-store",
-    headers: { Accept: "application/json", "X-Gram-Wire-Channel-Binding": confirmation }
-  });
-  if (!response.ok) throw new Error("GRAM Wire ticket unavailable");
-  const body = (await response.json()) as { ticket?: unknown };
-  if (typeof body.ticket !== "string" || body.ticket.length > 4096) {
-    throw new Error("invalid GRAM Wire ticket");
+  let body: { ticket?: unknown } | undefined;
+  try {
+    body = await api.issueWireTicket(confirmation, AbortSignal.timeout(HANDSHAKE_TIMEOUT));
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429) {
+      throw new WireTicketError("transport");
+    }
+    throw new WireTicketError(error.status === 401 || error.status === 403 ? "authentication" : "protocol");
+  }
+  if (typeof body?.ticket !== "string" || !body.ticket || body.ticket.length > 4096) {
+    throw new WireTicketError("protocol");
   }
   return body.ticket;
 }
@@ -442,11 +500,12 @@ export class GramWireClient {
     if (!gramWireBrowserEnabled() || !globalThis.crypto?.subtle) {
       throw new Error("GRAM Wire unsupported");
     }
+    if (this.socket) throw new Error("GRAM Wire already connected");
     this.stopped = false;
     this.stage = "open";
     const url =
       process.env.NEXT_PUBLIC_GRAM_WIRE_URL ?? `${API_URL.replace(/^http/, "ws")}/wire`;
-    const socket = new WebSocket(url, "gram-wire-v1");
+    const socket = new WebSocket(gramWireEndpoint(url), SUBPROTOCOL);
     socket.binaryType = "arraybuffer";
     const inbox = new BinaryInbox();
     this.socket = socket;
@@ -456,11 +515,11 @@ export class GramWireClient {
       else inbox.fail(new Error("GRAM Wire requires binary frames"));
     };
     socket.onerror = () => inbox.fail(new Error("GRAM Wire network error"));
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       inbox.fail(new Error("GRAM Wire closed"));
-      const notify = !this.stopped;
-      this.stopped = true;
-      if (notify) this.callbacks.onDisconnect?.("transport");
+      if (this.socket === socket) {
+        this.disconnect(event.code === 4401 || event.code === 4403 ? "authentication" : "transport");
+      }
     };
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("GRAM Wire open timeout")), HANDSHAKE_TIMEOUT);
@@ -478,13 +537,18 @@ export class GramWireClient {
       );
     });
 
+    if (socket.protocol !== SUBPROTOCOL) throw new Error("unexpected GRAM Wire subprotocol");
     this.stage = "handshake";
     const { hello, keys } = await makeClientHello();
+    if (this.socket !== socket) throw new Error("GRAM Wire closed");
     socket.send(hello);
     const { records, channelBinding } = await createRecordLayer(hello, await inbox.take(), keys);
+    if (this.socket !== socket) throw new Error("GRAM Wire closed");
     this.records = records;
+    this.requestID = 0n;
     this.stage = "ticket";
-    const ticket = await fetchTicket(channelBinding);
+    const ticket = await fetchWireTicket(channelBinding);
+    if (this.socket !== socket) throw new Error("GRAM Wire closed");
     this.stage = "authentication";
     await this.send("auth", { ticket });
     const ready = await this.receive();
@@ -502,11 +566,14 @@ export class GramWireClient {
     this.stage = "resume";
     await this.send("resume", { last_event_id: this.cursor });
     await this.waitForResume();
+    if (this.socket !== socket) throw new Error("GRAM Wire closed");
     this.stage = "active";
     this.heartbeat = setInterval(() => {
-      this.send("ping", {}).catch(() => this.close());
+      this.send("ping", {}).catch((error) => {
+        if (this.socket === socket) this.disconnect(gramWireFailureClass(error));
+      });
     }, 50_000);
-    void this.pump();
+    void this.pump(socket);
   }
 
   private async waitForResume() {
@@ -524,13 +591,14 @@ export class GramWireClient {
     }
   }
 
-  private async pump() {
+  private async pump(socket: WebSocket) {
     try {
-      while (!this.stopped) await this.handle(await this.receive(80_000));
+      while (this.socket === socket) {
+        const envelope = await this.receive(80_000);
+        if (this.socket === socket) await this.handle(envelope);
+      }
     } catch (error) {
-      const notify = !this.stopped;
-      this.close();
-      if (notify) this.callbacks.onDisconnect?.(gramWireFailureClass(error));
+      if (this.socket === socket) this.disconnect(gramWireFailureClass(error));
     }
   }
 
@@ -567,17 +635,28 @@ export class GramWireClient {
   }
 
   private async send(type: string, body: Record<string, unknown>) {
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || !this.records) {
+    const { socket, records } = this;
+    if (!socket || socket.readyState !== WebSocket.OPEN || !records) {
       throw new Error("GRAM Wire is not connected");
     }
     this.requestID += 1n;
-    const frame = await this.records.seal(encodeEnvelope(type, this.requestID, body));
-    this.socket.send(frame);
+    await records.send(encodeEnvelope(type, this.requestID, body), (frame) => {
+      if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) {
+        throw new Error("GRAM Wire closed");
+      }
+      socket.send(frame);
+    });
   }
 
   private async receive(timeout?: number) {
     if (!this.inbox || !this.records) throw new Error("GRAM Wire is not connected");
     return decodeEnvelope(await this.records.open(await this.inbox.take(timeout)));
+  }
+
+  private disconnect(reason: GramWireFailure) {
+    if (this.stopped) return;
+    this.close();
+    this.callbacks.onDisconnect?.(reason);
   }
 
   close() {
@@ -586,6 +665,7 @@ export class GramWireClient {
     this.heartbeat = undefined;
     const socket = this.socket;
     this.socket = null;
+    this.inbox?.fail(new Error("GRAM Wire closed"));
     this.inbox = null;
     this.records = null;
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000);

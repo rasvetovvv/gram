@@ -1,4 +1,5 @@
 import type {
+  CommunityMember,
   Community,
   CommunityPost,
   CommunityStory,
@@ -112,6 +113,12 @@ export const socialApi = {
     }),
   joinCommunity: (slug: string) =>
     request<Community>(`/api/communities/${encodeURIComponent(slug)}/join`, { method: "POST" }),
+  /** Promote one's own channel for 1, 3 or 7 days; the stars are charged by the server. */
+  promoteCommunity: (slug: string, days: 1 | 3 | 7) =>
+    request<Community>(`/api/communities/${encodeURIComponent(slug)}/promote`, {
+      method: "POST",
+      body: JSON.stringify({ days })
+    }),
   leaveCommunity: (slug: string) =>
     request<Community>(`/api/communities/${encodeURIComponent(slug)}/leave`, { method: "DELETE" }),
   communityPosts: (slug: string) =>
@@ -143,6 +150,19 @@ export const socialApi = {
       method: "POST",
       body: JSON.stringify({ title, media_url: mediaUrl, community_slug: slug })
     }),
+  /** «Подписчики»: owner and administrators first, then everyone else, newest first. */
+  communityMembers: (slug: string) =>
+    request<CommunityMember[]>(`/api/communities/${encodeURIComponent(slug)}/members`),
+  addCommunityAdmin: (slug: string, username: string) =>
+    request<CommunityMember[]>(`/api/communities/${encodeURIComponent(slug)}/admins`, {
+      method: "POST",
+      body: JSON.stringify({ username })
+    }),
+  removeCommunityAdmin: (slug: string, username: string) =>
+    request<CommunityMember[]>(
+      `/api/communities/${encodeURIComponent(slug)}/admins/${encodeURIComponent(username)}`,
+      { method: "DELETE" }
+    ),
   /** Stories the channel itself published, as opposed to its owner's own. */
   communityStories: (slug: string) =>
     request<CommunityStory[]>(`/api/communities/${encodeURIComponent(slug)}/stories`),
@@ -154,6 +174,8 @@ export const socialApi = {
       imageUrls?: string[];
       videoUrl?: string | null;
       pollOptions?: string[] | null;
+      pollDurationDays?: number | null;
+      clientPostId?: string;
       sensitive?: boolean;
       file?: { url: string; name: string; size: number } | null;
       link?: { url?: string; title?: string };
@@ -170,6 +192,8 @@ export const socialApi = {
         image_urls: extra?.imageUrls?.length ? extra.imageUrls : undefined,
         video_url: extra?.videoUrl || undefined,
         poll_options: extra?.pollOptions?.length ? extra.pollOptions : undefined,
+        poll_duration_days: extra?.pollOptions?.length ? extra.pollDurationDays : undefined,
+        client_post_id: extra?.clientPostId,
         sensitive: extra?.sensitive || undefined,
         file_url: extra?.file?.url,
         file_name: extra?.file?.name,

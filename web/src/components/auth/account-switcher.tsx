@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, LogOut, Plus, UserRound } from "lucide-react";
+import { Check, LogOut, Plus, UserRound } from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -184,7 +184,7 @@ export function AccountSwitcher({ variant }: { variant: "login" | "app" }) {
         onClick={() => {
           if (variant === "app") {
             // The current account stays parked, so this adds one rather than replacing it.
-            clearSession();
+            clearSession(true);
             queryClient.clear();
           }
           router.replace("/login");

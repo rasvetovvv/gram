@@ -5,15 +5,16 @@ description = "FastAPI backend for GRAM accounts, social graph, Stars, and colle
 requires-python = ">=3.14"
 dependencies = [
   "asyncpg>=0.30.0,<1",
+  "cryptography>=51,<52",
   "fastapi>=0.116.1,<1",
   # Runtime, not just tests: `app.nowpayments` prices crypto top-ups against a live provider,
   # and `app.main` imports it on startup — the image cannot boot without it.
   "httpx>=0.28.1,<1",
-  "msgpack>=1.1,<2",
-  "pillow>=11.3,<13",
+  "msgpack>=1.2.3,<2",
+  "pillow>=13,<14",
   "pwdlib[argon2]>=0.3,<1",
   "pydantic>=2.11.7,<3",
-  "pyjwt>=2.10,<3",
+  "pyjwt>=2.15,<3",
   "python-multipart>=0.0.20,<1",
   "redis>=6,<7",
   "sqlalchemy[asyncio]>=2.0.43,<3",
@@ -32,6 +33,7 @@ dev = [
 
 [tool.uv]
 package = false
+constraint-dependencies = ["certifi>=2026.10.19"]
 
 [tool.pytest.ini_options]
 addopts = ["-q", "--cov=app", "--cov-report=term-missing"]

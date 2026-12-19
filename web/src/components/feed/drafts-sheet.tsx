@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, Image as ImageIcon, ListOrdered, Paperclip, Film, Trash2 } from "lucide-react";
+import { FileText, Image as ImageIcon, ListOrdered, Paperclip, Film, Trash2 } from "@/components/icons";
 import { api } from "@/lib/api";
 import type { PostDraft } from "@/lib/types";
 import { relativeTime } from "@/lib/utils";

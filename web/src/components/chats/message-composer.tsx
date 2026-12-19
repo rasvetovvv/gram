@@ -1,22 +1,35 @@
 "use client";
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
+  BarChart3,
   Bold,
+  CheckSquare,
   Code,
+  Dices,
   FileText,
+  Gift,
+  Image as ImageGlyph,
   Italic,
   Link2,
   Mic,
   Paperclip,
   Send,
   Strikethrough,
+  Trash2,
   Underline,
+  Video as VideoGlyph,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useLocale } from "@/lib/i18n";
 import { useToast } from "../ui/toast";
 import { EmojiPicker } from "./emoji-picker";
+import { EffectPicker } from "./message-effects";
+import { PollComposer, type PollDraft } from "./poll-card";
+import { RoundRecorder, type RoundTake } from "./round-video";
+import { clock, useVoiceRecorder, type VoiceTake } from "./voice";
 
 type Wrap = { key: string; label: string; icon: typeof Bold; before: string; after: string };
 
@@ -81,13 +94,15 @@ export type ComposerHandle = {
  * after a successful send.
  */
 export const MessageComposer = forwardRef<ComposerHandle, {
-  onSubmit: (text: string) => void;
+  /** Sends the text; `effect` is set when the sender picked a send effect for it. */
+  onSubmit: (text: string, effect?: string) => void;
   /** A picked file is held by the caller until it is sent, so its caption can be typed first. */
   onPickFile: (file: File) => void;
   attachment: ComposerAttachment | null;
   onClearAttachment: () => void;
   editing: boolean;
   pending: boolean;
+  placeholder?: string;
   /**
    * Whether file attachments are offered. Off for secret chats: file uploads go through the plain
    * media endpoint and are NOT end-to-end encrypted, so offering them in a secret chat would
@@ -101,12 +116,58 @@ export const MessageComposer = forwardRef<ComposerHandle, {
    * lives with the socket too, so this can fire on every keystroke without flooding anything.
    */
   onTyping?: () => void;
+  /** Opens the chat's gift sheet; offered in the attachment menu when given. */
+  onGift?: () => void;
+  /** Throws a die into the chat; offered in the attachment menu when given. */
+  onDice?: () => void;
+  /** Sends a finished voice recording; the microphone records only when this is given. */
+  onVoice?: (take: VoiceTake) => void;
+  /** Sends a sticker (a gift design); the emoji panel grows a sticker tab when this is given. */
+  onSticker?: (slug: string) => void;
+  /** Sends a finished video circle; offered in the attachment menu when given. */
+  onRound?: (take: RoundTake) => void;
+  /** Sends a poll or a checklist; both are offered in the attachment menu when this is given. */
+  onPoll?: (draft: PollDraft) => void;
 }>(function MessageComposer(
-  { onSubmit: submit, onPickFile, attachment, onClearAttachment, editing, pending, allowAttachments = true, onTyping },
+  { onSubmit: submit, onPickFile, attachment, onClearAttachment, editing, pending, placeholder, allowAttachments = true, onTyping, onGift, onDice, onVoice, onSticker, onRound, onPoll },
   handle
 ) {
   const [value, onChange] = useState("");
+  const [roundOpen, setRoundOpen] = useState(false);
+  const [pollKind, setPollKind] = useState<"poll" | "checklist" | null>(null);
+  // Holding the send button (or a right-click) offers send effects for a plain text message.
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heldForEffects = useRef(false);
+  // The emoji panel is memoised, so it gets one stable sticker handler that reads the latest prop.
+  const stickerHandler = useRef(onSticker);
+  useEffect(() => {
+    stickerHandler.current = onSticker;
+  }, [onSticker]);
+  const pickSticker = useCallback((slug: string) => stickerHandler.current?.(slug), []);
+  const canSticker = Boolean(onSticker);
   const { notify } = useToast();
+  const { t, locale } = useLocale();
+  const voice = useVoiceRecorder();
+  const toggleVoice = async () => {
+    if (!onVoice) {
+      notify("Voice messages", { variant: "info", detail: "Not available in this chat" });
+      return;
+    }
+    if (voice.recording) {
+      const take = await voice.finish();
+      if (take) onVoice(take);
+      return;
+    }
+    try {
+      await voice.start();
+    } catch (error) {
+      notify(t("Couldn't start recording"), {
+        variant: "error",
+        detail: error instanceof Error ? error.message : undefined
+      });
+    }
+  };
   const reduceMotion = useReducedMotion();
   const field = useRef<HTMLTextAreaElement | null>(null);
   const picker = useRef<HTMLInputElement | null>(null);
@@ -313,8 +374,23 @@ export const MessageComposer = forwardRef<ComposerHandle, {
 
       <div className="flex items-end gap-2">
         <div className="relative flex min-h-11 flex-1 items-end gap-0.5 rounded-[1.6rem] border border-[var(--line-strong)] bg-[var(--surface-2)] px-1.5 py-1 shadow-[0_1px_5px_-1px_rgba(0,0,0,.4)]">
+          {/* Recording covers the field: what is being said replaces what is being typed. */}
+          {voice.recording ? (
+            <div className="voice-recording">
+              <button type="button" className="voice-cancel" onClick={voice.cancel} aria-label={t("Cancel recording")}>
+                <Trash2 size={19} />
+              </button>
+              <span className="voice-dot" aria-hidden />
+              <span className="voice-timer tabular">{clock(voice.elapsed)}</span>
+              <span className="voice-live" aria-hidden>
+                {voice.live.map((level, index) => (
+                  <i key={index} style={{ height: `${Math.min(100, 14 + level * 320)}%` }} />
+                ))}
+              </span>
+            </div>
+          ) : null}
           <div className="relative z-10 mb-px shrink-0">
-            <EmojiPicker onPick={insert} />
+            <EmojiPicker onPick={insert} onSticker={canSticker ? pickSticker : undefined} />
           </div>
           <textarea
             ref={field}
@@ -334,8 +410,8 @@ export const MessageComposer = forwardRef<ComposerHandle, {
               }
             }}
             maxLength={2000}
-            placeholder="Message"
-            aria-label="Message"
+            placeholder={placeholder ?? (locale === "ru" ? "Сообщение" : "Message")}
+            aria-label={locale === "ru" ? "Сообщение" : "Message"}
             className="max-h-[140px] min-h-9 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:text-[var(--dim)]"
           />
           <input
@@ -356,30 +432,123 @@ export const MessageComposer = forwardRef<ComposerHandle, {
           {/* No attachment button in a secret chat: files are not yet end-to-end encrypted, so
               offering one would quietly send the file to the server in the clear. */}
           {allowAttachments ? (
-            <button
-              type="button"
-              className="mb-px inline-flex size-9 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition hover:bg-white/10 hover:text-[var(--ink)]"
-              aria-label="Attachment"
-              onClick={() => picker.current?.click()}
-            >
-              <Paperclip size={22} />
-            </button>
+            <DropdownMenu.Root modal={false}>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
+                  className="mb-px inline-flex size-9 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition hover:bg-white/10 hover:text-[var(--ink)] data-[state=open]:bg-white/10 data-[state=open]:text-[var(--ink)]"
+                  aria-label="Attachment"
+                >
+                  <Paperclip size={22} />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content side="top" align="end" sideOffset={10} collisionPadding={10} className="attach-menu">
+                  <DropdownMenu.Item
+                    className="attach-row"
+                    onSelect={() => {
+                      if (picker.current) picker.current.accept = "image/*,video/*";
+                      picker.current?.click();
+                    }}
+                  >
+                    <span className="attach-icon" style={{ background: "linear-gradient(160deg, #5ab8ff, #1f7cf0)" }}><ImageGlyph size={17} weight="fill" /></span>
+                    {t("Photo or video")}
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    className="attach-row"
+                    onSelect={() => {
+                      if (picker.current) picker.current.accept = ACCEPT;
+                      picker.current?.click();
+                    }}
+                  >
+                    <span className="attach-icon" style={{ background: "linear-gradient(160deg, #8a8f9c, #4a4e59)" }}><FileText size={17} weight="fill" /></span>
+                    {t("File")}
+                  </DropdownMenu.Item>
+                  {onRound ? (
+                    <DropdownMenu.Item className="attach-row" onSelect={() => setRoundOpen(true)}>
+                      <span className="attach-icon" style={{ background: "linear-gradient(160deg, #9b8cff, #5b45e0)" }}><VideoGlyph size={17} weight="fill" /></span>
+                      {t("Video message")}
+                    </DropdownMenu.Item>
+                  ) : null}
+                  {onPoll ? (
+                    <>
+                      <DropdownMenu.Item className="attach-row" onSelect={() => setPollKind("poll")}>
+                        <span className="attach-icon" style={{ background: "linear-gradient(160deg, #ffd25a, #f0a01f)" }}><BarChart3 size={17} weight="fill" /></span>
+                        {t("Poll")}
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Item className="attach-row" onSelect={() => setPollKind("checklist")}>
+                        <span className="attach-icon" style={{ background: "linear-gradient(160deg, #5ee08a, #1fae55)" }}><CheckSquare size={17} weight="fill" /></span>
+                        {t("Checklist")}
+                      </DropdownMenu.Item>
+                    </>
+                  ) : null}
+                  {onGift ? (
+                    <DropdownMenu.Item className="attach-row" onSelect={onGift}>
+                      <span className="attach-icon" style={{ background: "linear-gradient(160deg, #ff7aa2, #e6386a)" }}><Gift size={17} weight="fill" /></span>
+                      {t("Gift")}
+                    </DropdownMenu.Item>
+                  ) : null}
+                  {onDice ? (
+                    <DropdownMenu.Item className="attach-row" onSelect={onDice}>
+                      <span className="attach-icon" style={{ background: "linear-gradient(160deg, #ffc35a, #ff8a1f)" }}><Dices size={17} weight="fill" /></span>
+                      {t("Dice")}
+                    </DropdownMenu.Item>
+                  ) : null}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
           ) : null}
         </div>
-        {/* One round action: the microphone until there is something to send. */}
+        {/* One round action: the microphone until there is something to send. Held, it offers
+            send effects for a plain text message. */}
+        <div className="relative shrink-0">
+        {effectsOpen ? (
+          <EffectPicker
+            onPick={(slug) => {
+              setEffectsOpen(false);
+              if (filled) submit(value, slug);
+            }}
+            onClose={() => setEffectsOpen(false)}
+          />
+        ) : null}
         <button
-          type={filled ? "submit" : "button"}
+          type={filled && !voice.recording ? "submit" : "button"}
           disabled={pending}
           onClick={
-            filled
-              ? undefined
-              : () =>
-                  notify("Voice messages", {
-                    variant: "info",
-                    detail: "Coming in the next update"
-                  })
+            filled && !voice.recording
+              ? (event) => {
+                  // A hold that opened the effects is not also a tap that sends.
+                  if (heldForEffects.current) {
+                    event.preventDefault();
+                    heldForEffects.current = false;
+                  }
+                }
+              : () => void toggleVoice()
           }
-          className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-white transition hover:brightness-110 active:scale-95 disabled:opacity-50"
+          onContextMenu={
+            filled && !voice.recording && !editing && !attachment
+              ? (event) => {
+                  event.preventDefault();
+                  setEffectsOpen(true);
+                }
+              : undefined
+          }
+          onPointerDown={() => {
+            if (!filled || voice.recording || editing || attachment) return;
+            heldForEffects.current = false;
+            holdTimer.current = setTimeout(() => {
+              heldForEffects.current = true;
+              setEffectsOpen(true);
+            }, 450);
+          }}
+          onPointerUp={() => {
+            if (holdTimer.current) clearTimeout(holdTimer.current);
+          }}
+          onPointerLeave={() => {
+            if (holdTimer.current) clearTimeout(holdTimer.current);
+          }}
+          data-recording={voice.recording ? "true" : "false"}
+          className="voice-button inline-flex size-11 shrink-0 items-center justify-center rounded-full text-white transition hover:brightness-110 active:scale-95 disabled:opacity-50"
           style={{ background: "var(--chat-accent, var(--primary))" }}
           aria-label={
             filled
@@ -389,9 +558,20 @@ export const MessageComposer = forwardRef<ComposerHandle, {
               : "Voice message"
           }
         >
-          {filled ? <Send size={20} /> : <Mic size={22} />}
+          {filled || voice.recording ? <Send size={20} /> : <Mic size={22} />}
         </button>
+        </div>
       </div>
+      {roundOpen && onRound ? <RoundRecorder onSend={onRound} onClose={() => setRoundOpen(false)} /> : null}
+      {onPoll ? (
+        <PollComposer
+          kind={pollKind}
+          onOpenChange={(open) => {
+            if (!open) setPollKind(null);
+          }}
+          onSend={onPoll}
+        />
+      ) : null}
     </form>
   );
 });

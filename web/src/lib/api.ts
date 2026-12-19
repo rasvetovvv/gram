@@ -1,4 +1,7 @@
 import type {
+  CryptoCoin,
+  CryptoInvoice,
+  CryptoStatus,
   AccountSettings,
   AccountSlot,
   AdminAction,
@@ -22,12 +25,15 @@ import type {
   Chat,
   ChatFolder,
   ChatInfo,
+  ChatMembershipSnapshot,
   Comment,
   Community,
   CommunityCreateInput,
   CommunityPost,
   CreatorAnalytics,
+  ChatPoll,
   CreatorSettings,
+  CrownRace,
   FollowRequestEntry,
   FollowResult,
   Gift,
@@ -36,6 +42,15 @@ import type {
   GiftMarketItem,
   GiftModel,
   GiftPurchaseResult,
+  GiftResalePage,
+  GiftAuction,
+  GiftRelease,
+  GiftReleaseCreateInput,
+  InviteOverview,
+  PassState,
+  ForbesOut,
+  GiftCraftResult,
+  ProfileViewer,
   GiftOffer,
   GroupInvitePreview,
   GiftProvenanceEvent,
@@ -134,6 +149,14 @@ export type AdminAccountDeleteInput = {
   communities?: "transfer" | "delete";
 };export type GiftCatalogSort = "position" | "price-asc" | "price-desc" | "rarity" | "supply";
 export type GiftMarketSort = "recent" | "price-asc" | "price-desc";
+export type GiftResaleQuery = {
+  sort?: "price-asc" | "recent" | "number";
+  model?: string[];
+  backdrop?: string[];
+  symbol?: string[];
+  offset?: number;
+  limit?: number;
+};
 
 /**
  * Artwork lives behind our own API, not on the source CDN.
@@ -233,6 +256,11 @@ function errorMessage(body: ApiErrorShape): string {
  */
 const NAIVE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/;
 
+/** The same clean-up for frames that arrive over a socket rather than through `request`. */
+export function normalizeApiPayload<T>(value: T): T {
+  return normalizePayload(value) as T;
+}
+
 function normalizePayload(value: unknown): unknown {
   if (typeof value === "string" && NAIVE_TIMESTAMP.test(value)) return `${value}Z`;
   return withAbsoluteMedia(value);
@@ -291,7 +319,7 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   return fetch(`${API_URL}${path}`, { ...init, credentials: "include", headers });
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response = await send(path, init);
 
   // The access cookie is short-lived, so an expired session is refreshed once and retried
@@ -355,10 +383,33 @@ export const api = {
       body: JSON.stringify({ challenge_id: challengeId })
     }),
   refreshSession: () => request<AuthSession>("/api/auth/refresh", { method: "POST" }),
+  issueWireTicket: (confirmation: string, signal: AbortSignal) =>
+    request<{ ticket?: unknown }>("/api/auth/wire-ticket", {
+      method: "POST",
+      cache: "no-store",
+      redirect: "error",
+      signal,
+      headers: { Accept: "application/json", "X-Gram-Wire-Channel-Binding": confirmation }
+    }),
   authMe: () => request<User>("/api/auth/me"),
   restoreSession,
   logout: () => request<{ detail: string }>("/api/auth/logout", { method: "POST" }),
   authSessions: () => request<AuthSessionInfo[]>("/api/auth/sessions"),
+  revokeSession: (id: string) =>
+    request<{ detail: string }>(`/api/auth/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  twoFactorStatus: () => request<{ enabled: boolean }>("/api/auth/two-factor"),
+  startTwoFactor: (password: string) =>
+    request<{ enrollment: string; secret: string; uri: string }>("/api/auth/two-factor/start", {
+      method: "POST", body: JSON.stringify({ password })
+    }),
+  confirmTwoFactor: (enrollment: string, code: string) =>
+    request<{ codes: string[] }>("/api/auth/two-factor/confirm", {
+      method: "POST", body: JSON.stringify({ enrollment, code })
+    }),
+  disableTwoFactor: (password: string, code: string) =>
+    request<{ enabled: boolean }>("/api/auth/two-factor/disable", {
+      method: "POST", body: JSON.stringify({ password, code })
+    }),
   authAccounts: () => request<AccountSlot[]>("/api/auth/accounts"),
   activateAccount: (userId: string) =>
     request<AuthSession>(`/api/auth/accounts/${encodeURIComponent(userId)}/activate`, {
@@ -370,10 +421,10 @@ export const api = {
     }),
   revokeOtherSessions: () =>
     request<{ detail: string }>("/api/auth/sessions", { method: "DELETE" }),
-  changePassword: (currentPassword: string, newPassword: string) =>
+  changePassword: (currentPassword: string, newPassword: string, code = "") =>
     request<{ detail: string }>("/api/auth/password", {
       method: "POST",
-      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword, two_factor_code: code })
     }),
   deleteAccount: (password: string) =>
     request<{ detail: string }>("/api/users/me", {
@@ -426,8 +477,20 @@ export const api = {
     request<{ detail: string }>(`/api/users/${userPath(username)}/block`, { method: "POST" }),
   unblockUser: (username: string) =>
     request<{ detail: string }>(`/api/users/${userPath(username)}/block`, { method: "DELETE" }),
+  /** Everyone I have blocked, newest first. */
+  myBlocked: () => request<User[]>("/api/users/me/blocked"),
   followers: (username: string) =>
     request<User[]>(`/api/users/${userPath(username)}/followers`),
+  /** «Друзья»: mutual follows, how many there are and how many are online. */
+  userFriends: (username: string, limit = 12, offset = 0, q = "") =>
+    request<{ total: number; online: number; items: User[]; online_preview: User[] }>(
+      `/api/users/${userPath(username)}/friends?limit=${limit}&offset=${offset}&q=${encodeURIComponent(q)}`
+    ),
+  bestFriends: () => request<{ usernames: string[]; max: number }>("/api/users/me/best-friends"),
+  setBestFriend: (username: string, best: boolean) =>
+    request<{ usernames: string[]; max: number }>(`/api/users/me/best-friends/${userPath(username)}`, {
+      method: best ? "PUT" : "DELETE"
+    }),
   following: (username: string) =>
     request<User[]>(`/api/users/${userPath(username)}/following`),
   profileStories: (username: string) =>
@@ -480,11 +543,18 @@ export const api = {
       body: JSON.stringify({ content })
     }),
 
-  feed: (options: { mode?: "for_you" | "following"; author?: string; hashtag?: string; limit?: number } = {}) => {
+  feedSuppressions: () => request<{ posts: string[]; authors: string[] }>("/api/feed/suppressions"),
+  setFeedSuppression: (kind: "post" | "author", id: string, hidden: boolean) =>
+    request<{ detail: string }>(`/api/feed/suppressions/${kind}/${encodeURIComponent(id)}`, {
+      method: hidden ? "PUT" : "DELETE"
+    }),
+  feed: (options: { mode?: "for_you" | "following"; author?: string; hashtag?: string; wall?: string; q?: string; limit?: number } = {}) => {
     const search = new URLSearchParams();
     if (options.mode) search.set("mode", options.mode);
     if (options.author) search.set("author", options.author);
+    if (options.wall) search.set("wall", options.wall);
     if (options.hashtag) search.set("hashtag", options.hashtag);
+    if (options.q) search.set("q", options.q);
     if (options.limit) search.set("limit", String(options.limit));
     const query = search.toString();
     return request<Post[]>(`/api/feed${query ? `?${query}` : ""}`);
@@ -500,17 +570,27 @@ export const api = {
     file?: { url: string; name: string; size: number } | null,
     /* Anything that is not part of what a post *is*. `publishAt` queues it: an ISO moment in the
        future keeps the post to its author until then, and Premium is what may set one. */
-    options?: { publishAt?: string | null }
+    options?: {
+      publishAt?: string | null;
+      wallUsername?: string;
+      background?: string | null;
+      pollDurationDays?: number | null;
+      clientPostId?: string;
+    }
   ) =>
     request<Post>("/api/feed", {
       method: "POST",
       body: JSON.stringify({
         content,
         publish_at: options?.publishAt || undefined,
+        wall_username: options?.wallUsername || undefined,
+        background: options?.background || undefined,
         image_url: imageUrls?.[0],
         image_urls: imageUrls?.length ? imageUrls : undefined,
         video_url: videoUrl || undefined,
         poll_options: pollOptions?.length ? pollOptions : undefined,
+        poll_duration_days: pollOptions?.length ? options?.pollDurationDays : undefined,
+        client_post_id: options?.clientPostId,
         sensitive: sensitive || undefined,
         file_url: file?.url,
         file_name: file?.name,
@@ -579,6 +659,10 @@ export const api = {
   /** Answers a poll. One vote per person, and the server refuses the second. */
   voteInPoll: (id: string, optionIndex: number) =>
     request<Post>(`/api/feed/${id}/poll/${optionIndex}`, { method: "POST" }),
+  postViewers: (id: string) =>
+    request<(Pick<User, "id" | "username" | "display_name" | "avatar_url"> & { viewed_at: string })[]>(
+      `/api/feed/${id}/viewers?limit=100`
+    ),
   pinPost: (id: string, pinned: boolean) =>
     request<Post>(`/api/feed/${id}/pin`, { method: pinned ? "POST" : "DELETE" }),
   /** Switches notifications about one post on or off, without leaving the conversation. */
@@ -688,6 +772,36 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ title, members, is_public: isPublic, is_secret: isSecret })
     }),
+  createChatChannel: (payload: { title: string; description: string; is_public: boolean; handle: string | null }) =>
+    request<Chat>("/api/chats/channels", { method: "POST", body: JSON.stringify(payload) }),
+  chatChannelHandleAvailable: (handle: string) =>
+    request<{ slug: string; available: boolean }>(`/api/chats/channels/handles/${encodeURIComponent(handle)}`),
+  chatChannelPreview: (handle: string) =>
+    request<GroupInvitePreview>(`/api/chats/channels/public/${encodeURIComponent(handle)}`),
+  publicChatChannelPosts: (handle: string) =>
+    request<Pick<Message, "id" | "sender_kind" | "sender" | "content" | "created_at" | "media_url" | "media_kind" | "file_url" | "file_name" | "file_size">[]>(
+      `/api/chats/channels/public/${encodeURIComponent(handle)}/posts`, { cache: "no-store" }
+    ),
+  subscribeToChatChannel: (handle: string) =>
+    request<Chat>(`/api/chats/channels/public/${encodeURIComponent(handle)}`, { method: "POST" }),
+  updateChatChannel: (chatId: string, patch: {
+    title?: string; description?: string; is_public?: boolean; handle?: string; reactions?: boolean;
+  }) => request<Chat>(`/api/chats/${chatId}/channel`, { method: "PATCH", body: JSON.stringify(patch) }),
+  uploadChatChannelAvatar: (chatId: string, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return request<Chat>(`/api/chats/${chatId}/channel/avatar`, { method: "POST", body });
+  },
+  rotateChatChannelInvite: (chatId: string) =>
+    request<Chat>(`/api/chats/${chatId}/channel/invite`, { method: "POST" }),
+  setChatChannelAdmin: (chatId: string, username: string, isAdmin: boolean) =>
+    request<{ detail: string }>(`/api/chats/${chatId}/channel/admins/${userPath(username)}`, {
+      method: "PATCH", body: JSON.stringify({ is_admin: isAdmin })
+    }),
+  deleteChatChannel: (chatId: string) =>
+    request<{ detail: string }>(`/api/chats/${chatId}/channel`, { method: "DELETE" }),
+  openChatChannelDiscussion: (chatId: string) =>
+    request<Chat>(`/api/chats/${chatId}/channel/discussion`, { method: "POST" }),
   /** Open a group to its link, or close it — the link dies with the group's privacy. */
   updateGroupAccess: (chatId: string, isPublic: boolean) =>
     request<Chat>(`/api/chats/${chatId}/access`, {
@@ -713,6 +827,8 @@ export const api = {
       method: "DELETE"
     }),
   chatInfo: (chatId: string) => request<ChatInfo>(`/api/chats/${chatId}/info`),
+  chatMembers: (chatId: string) =>
+    request<ChatMembershipSnapshot>(`/api/chats/${chatId}/members`, { cache: "no-store" }),
   updateChatState: (
     chatId: string,
     patch: { pinned?: boolean; archived?: boolean; marked_unread?: boolean; muted?: boolean }
@@ -734,15 +850,54 @@ export const api = {
    */
   markChatRead: (chatId: string) =>
     request<{ detail: string }>(`/api/chats/${chatId}/read`, { method: "POST" }),
-  messages: (chatId: string) => request<Message[]>(`/api/chats/${chatId}/messages`),
-  sendMessage: (chatId: string, content: string, replyToId?: string | null) =>
+  /** The newest window, or — with `before` — the page of history just above that message. */
+  messages: (chatId: string, page?: { before?: string; limit?: number; markRead?: boolean }) => {
+    const query = new URLSearchParams();
+    if (page?.before) query.set("before", page.before);
+    if (page?.limit) query.set("limit", String(page.limit));
+    if (page?.markRead === false) query.set("mark_read", "false");
+    const suffix = query.size ? `?${query}` : "";
+    return request<Message[]>(`/api/chats/${chatId}/messages${suffix}`);
+  },
+  sendMessage: (
+    chatId: string,
+    content: string,
+    replyToId?: string | null,
+    effect?: string | null,
+    groupRevision?: string,
+    clientMessageId?: string,
+    sendAs?: "channel" | "self"
+  ) =>
     request<Message>(`/api/chats/${chatId}/messages`, {
       method: "POST",
-      body: JSON.stringify({ content, reply_to_id: replyToId ?? null })
+      ...(clientMessageId ? { signal: AbortSignal.timeout(20_000) } : {}),
+      body: JSON.stringify({
+        content,
+        reply_to_id: replyToId ?? null,
+        ...(effect ? { effect } : {}),
+        ...(groupRevision ? { group_revision: groupRevision } : {}),
+        ...(sendAs ? { send_as: sendAs } : {}),
+        ...(clientMessageId ? { client_message_id: clientMessageId } : {})
+      })
+    }),
+  sendPoll: (
+    chatId: string,
+    draft: { kind: "poll" | "checklist"; question: string; options: string[]; multiple: boolean },
+    replyToId?: string | null, sendAs?: "channel" | "self"
+  ) =>
+    request<Message>(`/api/chats/${chatId}/polls`, {
+      method: "POST",
+      body: JSON.stringify({ ...draft, reply_to_id: replyToId ?? null, send_as: sendAs })
+    }),
+  votePoll: (chatId: string, messageId: string, options: number[]) =>
+    request<ChatPoll>(`/api/chats/${chatId}/messages/${messageId}/vote`, {
+      method: "POST",
+      body: JSON.stringify({ options })
     }),
   /** A picture with the text beside it as its caption; `FormData` sets its own content type. */
-  sendMessageMedia: (chatId: string, file: File, caption: string, replyToId?: string | null) => {
+  sendMessageMedia: (chatId: string, file: File, caption: string, replyToId?: string | null, sendAs?: "channel" | "self") => {
     const body = new FormData();
+    if (sendAs) body.append("send_as", sendAs);
     body.append("file", file);
     body.append("caption", caption);
     if (replyToId) body.append("reply_to_id", replyToId);
@@ -777,6 +932,7 @@ export const api = {
       claimable?: boolean;
       message?: string | null;
       hide_my_name?: boolean;
+      quantity?: number;
     }
   ) =>
     request<Message>(`/api/chats/${chatId}/gifts`, {
@@ -785,8 +941,45 @@ export const api = {
     }),
   claimChatGift: (chatId: string, messageId: string) =>
     request<Message>(`/api/chats/${chatId}/messages/${messageId}/claim-gift`, { method: "POST" }),
+  transferChatGift: (chatId: string, giftId: string, username: string) =>
+    request<Message>(`/api/chats/${chatId}/gifts/${giftId}/transfer`, {
+      method: "POST",
+      body: JSON.stringify({ to_username: username })
+    }),
 
   starsWallet: () => request<StarWallet>("/api/stars/wallet"),
+  forbes: () => request<ForbesOut>("/api/forbes"),
+  crownRace: () => request<CrownRace>("/api/forbes/race"),
+  profileViews: () => request<ProfileViewer[]>("/api/users/me/profile-views"),
+  updateStickers: (
+    surface: "profile" | "balance",
+    stickers: { gift_id: string; x: number; y: number; scale: number; rotation: number }[]
+  ) =>
+    request<User>(`/api/users/me/stickers/${surface}`, { method: "PUT", body: JSON.stringify({ stickers }) }),
+  rollDice: (chatId: string) => request<Message>(`/api/chats/${chatId}/dice`, { method: "POST" }),
+  sendSticker: (chatId: string, slug: string, replyToId?: string | null, sendAs?: "channel" | "self") =>
+    request<Message>(`/api/chats/${chatId}/sticker`, {
+      method: "POST",
+      body: JSON.stringify({ slug, reply_to_id: replyToId ?? null, send_as: sendAs })
+    }),
+  sendRound: (chatId: string, blob: Blob, durationMs: number, replyToId?: string | null, sendAs?: "channel" | "self") => {
+    const body = new FormData();
+    if (sendAs) body.append("send_as", sendAs);
+    body.append("file", blob, `round.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
+    body.append("duration_ms", String(Math.min(60_000, Math.max(300, durationMs))));
+    if (replyToId) body.append("reply_to_id", replyToId);
+    return request<Message>(`/api/chats/${chatId}/round`, { method: "POST", body });
+  },
+  sendVoice: (chatId: string, blob: Blob, durationMs: number, peaks: number[], replyToId?: string | null, sendAs?: "channel" | "self") => {
+    const body = new FormData();
+    if (sendAs) body.append("send_as", sendAs);
+    const extension = blob.type.includes("mp4") ? "m4a" : "webm";
+    body.append("file", blob, `voice.${extension}`);
+    body.append("duration_ms", String(Math.min(600_000, Math.max(300, durationMs))));
+    body.append("peaks", peaks.join(","));
+    if (replyToId) body.append("reply_to_id", replyToId);
+    return request<Message>(`/api/chats/${chatId}/voice`, { method: "POST", body });
+  },
   starTransactions: (limit = 100) =>
     request<StarTransaction[]>(`/api/stars/transactions?limit=${encodeURIComponent(limit)}`),
   topUpStars: (amount: number) =>
@@ -796,6 +989,18 @@ export const api = {
     }),
   /** What a top-up costs in Telegram Stars: our prices, Telegram's charge. */
   starPackages: () => request<StarPackage[]>("/api/stars/packages"),
+  /** Whether crypto payments are switched on at all, and what they are priced in. */
+  cryptoStatus: () => request<CryptoStatus>("/api/crypto/status"),
+  /** Which coins can pay this pack, with the provider's own minimums and an estimate. */
+  cryptoCoins: (packageSlug: string) =>
+    request<CryptoCoin[]>(`/api/crypto/coins?package=${encodeURIComponent(packageSlug)}`),
+  /** Open (or reuse) an invoice: the server returns the exact sum, address and memo to pay. */
+  createCryptoInvoice: (packageSlug: string, currency: string) =>
+    request<CryptoInvoice>("/api/crypto/invoices", {
+      method: "POST",
+      body: JSON.stringify({ package: packageSlug, currency })
+    }),
+  cryptoInvoice: (id: string) => request<CryptoInvoice>(`/api/crypto/invoices/${encodeURIComponent(id)}`),
   /** Open an order and get the deep link that pays for it inside the bot. */
   createStarOrder: (packageSlug: string) =>
     request<StarOrder>("/api/stars/orders", {
@@ -854,6 +1059,27 @@ export const api = {
   createCommunity: (payload: CommunityCreateInput) =>
     request<Community>("/api/communities", { method: "POST", body: JSON.stringify(payload) }),
   community: (slug: string) => request<Community>(`/api/communities/${encodeURIComponent(slug)}`),
+  /** Whether a new channel may take this address, and if not, why. */
+  channelSlugAvailable: (slug: string) =>
+    request<{ slug: string; available: boolean; reason: string | null }>(
+      `/api/communities/slug-available?slug=${encodeURIComponent(slug)}`
+    ),
+  uploadCommunityCover: (slug: string, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return request<Community>(`/api/communities/${encodeURIComponent(slug)}/cover`, {
+      method: "POST",
+      body
+    });
+  },
+  uploadCommunityAvatar: (slug: string, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return request<Community>(`/api/communities/${encodeURIComponent(slug)}/avatar`, {
+      method: "POST",
+      body
+    });
+  },
   joinCommunity: (slug: string) =>
     request<Community>(`/api/communities/${encodeURIComponent(slug)}/join`, { method: "POST" }),
   leaveCommunity: (slug: string) =>
@@ -963,6 +1189,18 @@ export const api = {
   },
   giftCategories: () => request<GiftCategory[]>("/api/gifts/categories"),
   giftDesign: (slug: string) => request<GiftDesign>(`/api/gifts/catalog/${encodeURIComponent(slug)}`),
+  giftResale: (slug: string, query: GiftResaleQuery = {}) => {
+    const params = new URLSearchParams();
+    if (query.sort) params.set("sort", query.sort);
+    if (query.offset !== undefined) params.set("offset", String(query.offset));
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    for (const trait of ["model", "backdrop", "symbol"] as const) {
+      for (const name of query[trait] ?? []) params.append(trait, name);
+    }
+    return request<GiftResalePage>(
+      `/api/gifts/catalog/${encodeURIComponent(slug)}/resale?${params}`
+    );
+  },
   giftMarket: (query: { design?: string; sort?: GiftMarketSort } = {}) => {
     const params = new URLSearchParams({ sort: query.sort ?? "recent" });
     if (query.design) params.set("design", query.design);
@@ -972,6 +1210,8 @@ export const api = {
     slug: string,
     options: {
       toUsername?: string;
+      /** A gift for a channel: its owner holds it, the channel shows it. */
+      toCommunity?: string;
       message?: string;
       hideMyName?: boolean;
       quantity?: number;
@@ -982,10 +1222,20 @@ export const api = {
       body: JSON.stringify({
         slug,
         to_username: options.toUsername ? normalizeUsername(options.toUsername) : null,
+        to_community: options.toCommunity ?? null,
         message: options.message?.trim() || null,
         hide_my_name: Boolean(options.hideMyName),
-        quantity: Math.min(10, Math.max(1, options.quantity ?? 1))
+        quantity: options.quantity ?? 1
       })
+    }),
+  /** The channel's «Подарки» tab. */
+  communityGifts: (slug: string) =>
+    request<Gift[]>(`/api/communities/${encodeURIComponent(slug)}/gifts`),
+  /** Show one of your gifts on a channel you own, or take it off with null. */
+  setGiftChannel: (id: string, communitySlug: string | null) =>
+    request<Gift>(`/api/gifts/${id}/channel`, {
+      method: "PUT",
+      body: JSON.stringify({ community_slug: communitySlug })
     }),
   setGiftVisibility: (id: string, hidden: boolean) =>
     request<Gift>(`/api/gifts/${id}/visibility`, {
@@ -997,26 +1247,88 @@ export const api = {
     request<Gift>(`/api/gifts/${id}/pin`, { method: pinned ? "POST" : "DELETE" }),
   gift: (id: string) => request<Gift>(`/api/gifts/${id}`),
   upgradeGift: (id: string) => request<Gift>(`/api/gifts/${id}/upgrade`, { method: "POST" }),
+  craftGifts: (giftIds: string[], target?: string) =>
+    request<GiftCraftResult>("/api/gifts/craft", {
+      method: "POST",
+      body: JSON.stringify({ gift_ids: giftIds, target: target ?? null })
+    }),
   setGiftListing: (id: string, priceStars: number | null) =>
     request<Gift>(`/api/gifts/${id}/listing`, {
       method: "PUT",
       body: JSON.stringify({ price_stars: priceStars })
     }),
-  buyGift: (id: string) => request<Gift>(`/api/gifts/${id}/buy`, { method: "POST" }),
+  /** Winter Pass: opening it settles what tasks and levels have earned. */
+  seasonPass: (signal?: AbortSignal) => request<PassState>("/api/pass", { signal }),
+  claimPassPayday: () => request<PassState>("/api/pass/payday/claim", { method: "POST" }),
+  exchangePassTickets: () => request<PassState>("/api/pass/payday/exchange", { method: "POST" }),
+  solvePassTreasure: (day: number, answer: string) =>
+    request<PassState>("/api/pass/treasure", {
+      method: "POST",
+      body: JSON.stringify({ day, answer }),
+    }),
+  buySeasonPass: (product: "full" | "full_plus" | "lite", giftTo?: string) =>
+    request<PassState>("/api/pass/buy", {
+      method: "POST",
+      body: JSON.stringify({ product, gift_to: giftTo || null })
+    }),
+  /** «Пригласить друзей». */
+  invites: () => request<InviteOverview>("/api/invites"),
+  /** Upcoming and running round releases. */
+  giftReleases: () => request<GiftRelease[]>("/api/gifts/releases"),
+  giftRelease: (id: string) => request<GiftRelease>(`/api/gifts/releases/${encodeURIComponent(id)}`),
+  /** Place or raise your bid; a raise pays only the difference. */
+  bidGiftRelease: (id: string, amount: number) =>
+    request<GiftRelease>(`/api/gifts/releases/${encodeURIComponent(id)}/bids`, {
+      method: "POST",
+      body: JSON.stringify({ amount })
+    }),
+  adminGiftReleases: () => request<GiftRelease[]>("/api/admin/gift-releases"),
+  adminCreateGiftRelease: (input: GiftReleaseCreateInput) =>
+    request<GiftRelease>("/api/admin/gift-releases", { method: "POST", body: JSON.stringify(input) }),
+  adminCancelGiftRelease: (id: string) =>
+    request<GiftRelease>(`/api/admin/gift-releases/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  /** Running lots, ending soonest first — the «Аукционы» tab. */
+  giftAuctions: () => request<GiftAuction[]>("/api/gifts/auctions"),
+  giftAuction: (id: string) => request<GiftAuction>(`/api/gifts/auctions/${encodeURIComponent(id)}`),
+  startGiftAuction: (giftId: string, startPrice: number, hours: number) =>
+    request<GiftAuction>(`/api/gifts/${giftId}/auction`, {
+      method: "POST",
+      body: JSON.stringify({ start_price: startPrice, hours })
+    }),
+  bidGiftAuction: (id: string, amount: number) =>
+    request<GiftAuction>(`/api/gifts/auctions/${encodeURIComponent(id)}/bids`, {
+      method: "POST",
+      body: JSON.stringify({ amount })
+    }),
+  cancelGiftAuction: (id: string) =>
+    request<GiftAuction>(`/api/gifts/auctions/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  buyGift: (id: string, expectedPriceStars?: number) =>
+    request<Gift>(`/api/gifts/${id}/buy`, {
+      method: "POST",
+      body: expectedPriceStars === undefined
+        ? undefined
+        : JSON.stringify({ expected_price_stars: expectedPriceStars })
+    }),
   transferGift: (id: string, toUsername: string) =>
     request<Gift>(`/api/gifts/${id}/transfer`, {
       method: "POST",
       body: JSON.stringify({ to_username: toUsername })
     }),
+  exchangeGift: (id: string) =>
+    request<{ credited_stars: number; balance: number }>(`/api/gifts/${id}/exchange`, {
+      method: "POST"
+    }),
+  discardGift: (id: string) => request<void>(`/api/gifts/${id}`, { method: "DELETE" }),
   giftProvenance: (id: string) =>
     request<GiftProvenanceEvent[]>(`/api/gifts/${id}/provenance`),
   giftOffers: (id: string) => request<GiftOffer[]>(`/api/gifts/${id}/offers`),
   incomingGiftOffers: () => request<GiftOffer[]>("/api/gifts/offers/incoming"),
   outgoingGiftOffers: () => request<GiftOffer[]>("/api/gifts/offers/outgoing"),
-  makeGiftOffer: (id: string, starsAmount: number) =>
+  /** The stars are held from now until the owner answers or `hours` pass. */
+  makeGiftOffer: (id: string, starsAmount: number, hours = 24) =>
     request<GiftOffer>(`/api/gifts/${id}/offers`, {
       method: "POST",
-      body: JSON.stringify({ amount_stars: starsAmount })
+      body: JSON.stringify({ amount_stars: starsAmount, hours })
     }),
   acceptGiftOffer: (offerId: string) =>
     request<Gift>(`/api/gifts/offers/${offerId}/accept`, { method: "POST" }),

@@ -1,20 +1,24 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, BellOff, Check, Pin, Plus, Search } from "lucide-react";
+import { Ban, BellOff, Check, Megaphone, Pin, Plus, Search } from "@/components/icons";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { useLocale } from "@/lib/i18n";
+import { isRussianUi } from "@/lib/utils";
 import type { Chat, ChatFolder, Message } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { UserAvatar } from "../user-avatar";
 import { PremiumMark } from "../premium-mark";
+import { NameMarks } from "../name-marks";
 import { AdminMark } from "../admin-mark";
 import { VerifiedMark } from "../verified-mark";
 import { useToast } from "../ui/toast";
 import { ChatListMenu, ChatRowMenu } from "./chat-list-menus";
 import { NewChatLauncher } from "./new-chat-launcher";
+import { channelHandlePattern } from "./new-chat-channel-dialog";
 
 type Filter = "all" | "pinned" | "archived";
 
@@ -35,6 +39,7 @@ export function ChatList({
   const params = useSearchParams();
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { t } = useLocale();
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   /** The feed menu links straight to the archive, so the tab can arrive in the URL. */
@@ -44,9 +49,17 @@ export function ChatList({
   );
   const [folderId, setFolderId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-
   const folders = useQuery({ queryKey: ["chat-folders"], queryFn: api.chatFolders });
   const activeFolder = folders.data?.find((folder) => folder.id === folderId) ?? null;
+  const channelAddress = search.trim().toLowerCase().replace(/^@/, "");
+  const channelResult = useQuery({
+    queryKey: ["chat-channel-preview", channelAddress],
+    queryFn: () => api.chatChannelPreview(channelAddress),
+    enabled: search.trim().startsWith("@") && channelHandlePattern.test(channelAddress) && filter === "all" && !activeFolder,
+    retry: false
+  });
+  const foundChannel = channelResult.isEnabled && !channelResult.data?.is_member ? channelResult.data : undefined;
+
   const { data: me } = useQuery({ queryKey: ["me"], queryFn: api.currentUser });
   const stories = useQuery({
     queryKey: ["profile-stories", me?.username],
@@ -88,7 +101,7 @@ export function ChatList({
     const needle = search.trim().toLowerCase();
     const matches = (chat: Chat) =>
       !needle ||
-      `${chat.title ?? ""} ${chat.participant?.display_name ?? ""} ${chat.participant?.username ?? ""} ${chat.last_message}`
+      `${chat.title ?? ""} ${chat.channel_handle ? `@${chat.channel_handle}` : ""} ${chat.participant?.display_name ?? ""} ${chat.participant?.username ?? ""} ${chat.last_message}`
         .toLowerCase()
         .includes(needle);
     // Archive is a separate shelf: an archived chat only appears under its own tab.
@@ -113,39 +126,40 @@ export function ChatList({
     <>
       <header className="sticky top-0 z-20 flex-none pt-4 backdrop-blur-xl">
         <div className="flex items-center gap-1 px-2 py-2">
-          <h1 className="m-0 flex-1 truncate px-2 text-[20px] font-medium leading-7 tracking-[0.5px]">
-            Messages
+          <h1 className="m-0 flex-1 truncate px-2 text-[20px] font-medium leading-7 tracking-[0.5px] md:px-1 md:text-[21px]">
+            {t("Messages")}
           </h1>
+          {/* Phones open the field from an icon; wide screens always show it, as the reference does. */}
           <button
             type="button"
-            aria-label="Search"
+            aria-label={t("Search")}
             aria-expanded={searchOpen}
             onClick={() => {
               setSearchOpen((open) => !open);
               requestAnimationFrame(() => searchRef.current?.focus());
             }}
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-full transition active:bg-white/10"
+            className="inline-flex size-10 shrink-0 items-center justify-center rounded-full transition active:bg-white/10 md:hidden"
           >
             <Search size={22} />
           </button>
           <ChatListMenu onOpenSaved={() => openSaved.mutate()} />
         </div>
 
-        {searchOpen ? (
-          <div className="px-3 pb-2">
-            <label className="flex h-10 items-center gap-2 rounded-full bg-white/[0.06] px-4">
-              <Search size={18} className="flex-none text-[var(--muted)]" />
-              <input
-                ref={searchRef}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search conversations"
-                aria-label="Search conversations"
-                className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-[var(--muted)]"
-              />
-            </label>
-          </div>
-        ) : null}
+        <div className={`${searchOpen ? "block" : "hidden"} px-3 pb-2 md:block`}>
+          <label className="chat-list-search">
+            <Search size={18} className="flex-none text-[#8b8b92]" />
+            <input
+              ref={searchRef}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setSearch("");
+              }}
+              placeholder={t("Search")}
+              aria-label={t("Search conversations")}
+            />
+          </label>
+        </div>
 
         <StoriesStrip
           me={me?.username}
@@ -154,9 +168,9 @@ export function ChatList({
           count={stories.data?.length ?? 0}
         />
 
-        <div className="folder-tabs px-1" role="tablist" aria-label="Chat filters">
+        <div className="folder-tabs folder-track" role="tablist" aria-label={t("Chat filters")}>
           <FolderTab
-            label="All"
+            label={t("All")}
             count={counts.all}
             active={filter === "all" && !folderId}
             onSelect={() => {
@@ -165,7 +179,7 @@ export function ChatList({
             }}
           />
           <FolderTab
-            label="Pinned"
+            label={t("Pinned")}
             count={counts.pinned}
             active={filter === "pinned"}
             onSelect={() => {
@@ -174,7 +188,7 @@ export function ChatList({
             }}
           />
           <FolderTab
-            label="Archive"
+            label={t("Archive")}
             count={counts.archived}
             active={filter === "archived"}
             onSelect={() => {
@@ -196,9 +210,9 @@ export function ChatList({
           ))}
           <button
             type="button"
-            aria-label="New folder"
+            aria-label={t("New folder")}
             onClick={() => {
-              const title = window.prompt("Folder name");
+              const title = window.prompt(t("Folder name"));
               if (title?.trim()) createFolder.mutate(title.trim());
             }}
             disabled={createFolder.isPending}
@@ -240,15 +254,24 @@ export function ChatList({
               </div>
             ))
           : null}
-        {!isLoading && !visible.length ? (
+        {foundChannel ? (
+          <Link href={`/ch/${channelAddress}`} className="mx-2 flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/[0.06]">
+            <UserAvatar src={foundChannel.avatar_url} name={foundChannel.title} size={44} />
+            <span className="min-w-0 flex-1 truncate text-sm">
+              {foundChannel.title}<span className="block text-xs text-[var(--muted)]">@{channelAddress}</span>
+            </span>
+            <Megaphone size={18} className="text-[var(--muted)]" />
+          </Link>
+        ) : null}
+        {!isLoading && !visible.length && !foundChannel ? (
           <p className="px-4 py-10 text-center text-[13px] text-[var(--muted)]">
             {filter === "archived"
-              ? "Archive is empty"
+              ? t("Archive is empty")
               : filter === "pinned"
-                ? "Nothing pinned"
+                ? t("Nothing pinned")
                 : search.trim()
-                  ? "Nothing found"
-                  : "Start your first conversation"}
+                  ? t("Nothing found")
+                  : t("Start your first conversation")}
           </p>
         ) : null}
         {visible.map((chat) => (
@@ -256,9 +279,16 @@ export function ChatList({
             <div className="flex items-center">
               <button
                 type="button"
-                onClick={() => router.push(`/chats?chat=${chat.id}`)}
-                className="lift relative flex h-[72px] min-w-0 flex-1 items-center gap-3 rounded-[10px] px-3 text-left hover:bg-white/[0.045] active:bg-white/[0.07]"
-                style={chat.id === activeId ? { background: "rgba(255,255,255,.06)" } : undefined}
+                onClick={() => {
+                  const next = new URLSearchParams(params.toString());
+                  if (chat.id === activeId) next.delete("chat");
+                  else next.set("chat", chat.id);
+                  const searchParams = next.toString();
+                  router.push(searchParams ? `/chats?${searchParams}` : "/chats", { scroll: false });
+                }}
+                className="chat-row lift relative flex h-[72px] min-w-0 flex-1 items-center gap-[10px] rounded-[10px] px-[9px] text-left transition-colors duration-150 hover:bg-white/[0.06] active:bg-white/[0.09]"
+                data-active={chat.id === activeId ? "true" : "false"}
+                aria-current={chat.id === activeId ? "true" : undefined}
               >
                 <ChatAvatar chat={chat} />
                 <span className="flex min-w-0 flex-1 flex-col justify-center gap-[3px] self-stretch py-2.5">
@@ -267,13 +297,10 @@ export function ChatList({
                       {chat.kind === "secret" ? (
                         <SecretGlyph />
                       ) : null}
+                      {chat.kind === "channel" ? <Megaphone size={16} className="shrink-0 text-[var(--muted)]" /> : null}
                       <span
                         className="truncate text-[16px] font-semibold leading-[22px]"
-                        style={{
-                          color: chat.is_group
-                            ? "var(--ink)"
-                            : nameColor(chat.participant?.profile_color)
-                        }}
+                        style={chat.is_group ? { color: "var(--ink)" } : nickStyle(chat.participant)}
                       >
                         {chat.title ?? chat.participant?.display_name}
                       </span>
@@ -284,6 +311,7 @@ export function ChatList({
                       {!chat.is_group && chat.participant?.is_premium ? (
                         <PremiumMark size={14} profileColor={chat.participant.profile_color} />
                       ) : null}
+                      {!chat.is_group ? <NameMarks marks={chat.participant?.name_marks} size={14} /> : null}
                     </span>
                     <span className="flex shrink-0 items-center gap-1 pl-1.5">
                       {chat.peer_blocked || chat.blocked_by_peer ? (
@@ -305,13 +333,13 @@ export function ChatList({
                   <span className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate text-[15px] leading-[18px] text-[var(--muted)]">
                       {chat.is_typing ? (
-                        <em className="not-italic text-[var(--link)]">typing…</em>
+                        <em className="not-italic text-[var(--link)]">{t("typing…")}</em>
                       ) : (
                         preview(chat)
                       )}
                     </span>
                     {chat.unread_count ? (
-                      <span className="inline-flex h-[22px] min-w-[22px] flex-none items-center justify-center rounded-full px-1.5 text-[12px] font-semibold text-white" style={{ background: "var(--primary)" }}>
+                      <span className="chat-row-unread inline-flex h-[22px] min-w-[22px] flex-none items-center justify-center rounded-full px-1.5 text-[12px] font-semibold text-white" style={{ background: "var(--primary)" }}>
                         {chat.unread_count > 99 ? "99+" : chat.unread_count}
                       </span>
                     ) : null}
@@ -427,11 +455,15 @@ function looksEncrypted(body: string | undefined): boolean {
  * something, and the list said nothing about it.
  */
 function wordless(detail: Message) {
-  if (detail.story) return "Story";
-  if (detail.gift) return "Gift";
-  if (detail.media_kind === "video") return "Video";
-  if (detail.media_url) return "Photo";
-  if (detail.file_name) return `File · ${detail.file_name}`;
+  const ru = isRussianUi();
+  if (detail.story) return ru ? "История" : "Story";
+  if (detail.gift) return ru ? "Подарок" : "Gift";
+  if (detail.media_kind === "voice") return ru ? "Голосовое сообщение" : "Voice message";
+  if (detail.media_kind === "round") return ru ? "Видеосообщение" : "Video message";
+  if (detail.sticker) return ru ? "Стикер" : "Sticker";
+  if (detail.media_kind === "video") return ru ? "Видео" : "Video";
+  if (detail.media_url) return ru ? "Фото" : "Photo";
+  if (detail.file_name) return `${ru ? "Файл" : "File"} · ${detail.file_name}`;
   return "";
 }
 
@@ -457,7 +489,7 @@ function FolderTab({
       {label}
       {count > 0 ? (
         <span
-          className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-bold"
+          className="folder-count inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-bold"
           style={
             active
               ? { background: "var(--primary)", color: "#fff" }
@@ -486,6 +518,7 @@ function StoriesStrip({
   avatar?: string | null;
   count: number;
 }) {
+  const { t } = useLocale();
   return (
     <div className="px-3 pb-2 pt-1">
       <div className="flex gap-3.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -514,7 +547,7 @@ function StoriesStrip({
               <Plus size={11} />
             </span>
           </span>
-          <span className="w-full truncate text-[11px] text-[var(--muted)]">My story</span>
+          <span className="w-full truncate text-[11px] text-[var(--muted)]">{t("My story")}</span>
         </Link>
         {!count ? (
           <div className="flex items-center px-2 text-xs text-[var(--dim)]">
@@ -530,14 +563,23 @@ function StoriesStrip({
 function listTime(iso: string) {
   const date = new Date(iso);
   const now = new Date();
+  // Russian reads «сб» and «15 нояб.», as the reference's list does.
+  const ru = isRussianUi();
+  const locale = ru ? "ru-RU" : "en-US";
   if (date.toDateString() === now.toDateString())
-    return new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
+    return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString()) return "yesterday";
+  if (date.toDateString() === yesterday.toDateString()) return ru ? "вчера" : "yesterday";
   if (now.getTime() - date.getTime() < 6 * 864e5)
-    return new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(date);
-  return new Intl.DateTimeFormat("en-US", {
+    return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(date);
+  if (ru)
+    return new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      month: "short",
+      ...(date.getFullYear() === now.getFullYear() ? {} : { year: "2-digit" })
+    }).format(date);
+  return new Intl.DateTimeFormat(locale, {
     day: "2-digit",
     month: "2-digit",
     ...(date.getFullYear() === now.getFullYear() ? {} : { year: "2-digit" })

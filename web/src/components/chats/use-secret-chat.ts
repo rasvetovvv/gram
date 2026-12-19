@@ -5,6 +5,10 @@ import type { Chat, Message } from "@/lib/types";
 import { e2eeManager } from "@/lib/e2ee/manager";
 import type { VerificationStatus } from "@/lib/e2ee/fingerprint";
 import { looksLikeEnvelope } from "@/lib/e2ee/envelope-detect";
+import { GROUP_KEY_DISTRIBUTION_MARKER } from "@/lib/e2ee/group-wire";
+
+const EMPTY_PLAINTEXT: Readonly<Record<string, string>> = {};
+const UNREADABLE_MESSAGE = "🔒 Не удалось расшифровать на этом устройстве";
 
 /** Device-wide key health, surfaced read-only in the secret-chat security sheet. */
 export interface KeyHealth {
@@ -36,9 +40,15 @@ export function useSecretChat(
   const chatId = activeChat?.id;
   const peerUsername = activeChat?.participant?.username;
 
-  // messageId -> decrypted plaintext (or a marker when it could not be decrypted on this device).
-  const [plaintextById, setPlaintextById] = useState<Record<string, string>>({});
-  const decryptingRef = useRef<Set<string>>(new Set());
+  const scope = isSecret && currentUserId && chatId ? JSON.stringify([currentUserId, chatId]) : null;
+  const [decrypted, setDecrypted] = useState<{
+    scope: string;
+    rows: Record<string, string>;
+    hasDecrypted: boolean;
+  }>();
+  const plaintextById = decrypted && decrypted.scope === scope ? decrypted.rows : EMPTY_PLAINTEXT;
+  const hasDecrypted = Boolean(decrypted && decrypted.scope === scope && decrypted.hasDecrypted);
+  const attemptsRef = useRef<{ scope: string; seen: Set<string> } | null>(null);
   // The safety number for this chat, recomputed whenever a session first appears or its keys change.
   const [safetyNumber, setSafetyNumber] = useState<string | null>(null);
   const [safetyQr, setSafetyQr] = useState<string | null>(null);
@@ -61,37 +71,37 @@ export function useSecretChat(
 
   // Decrypt any inbound envelopes we have not decrypted yet.
   useEffect(() => {
-    if (!isSecret || !currentUserId || !chatId) return;
+    if (!scope || !currentUserId || !chatId) return;
+    if (attemptsRef.current?.scope !== scope) {
+      attemptsRef.current = { scope, seen: new Set() };
+    }
+    const attempts = attemptsRef.current;
     const manager = e2eeManager(currentUserId);
-    let cancelled = false;
-    (async () => {
-      for (const message of messages) {
-        if (message.service) continue;
-        // A pending optimistic bubble already holds the typed plaintext; it has no ciphertext to
-        // decrypt and must not be masked.
-        if (message.pending) continue;
-        if (plaintextById[message.id] !== undefined) continue;
-        if (decryptingRef.current.has(message.id)) continue;
-        decryptingRef.current.add(message.id);
-        try {
-          const plaintext = await manager.decrypt(chatId, message.content);
-          if (!cancelled) setPlaintextById((prev) => ({ ...prev, [message.id]: plaintext }));
-        } catch {
-          if (!cancelled) {
-            setPlaintextById((prev) => ({
-              ...prev,
-              [message.id]: "🔒 Не удалось расшифровать на этом устройстве"
-            }));
-          }
-        } finally {
-          decryptingRef.current.delete(message.id);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
+    const publish = (id: string, plaintext: string, succeeded: boolean) => {
+      if (attemptsRef.current !== attempts) return;
+      setDecrypted((previous) => {
+        const current = previous?.scope === scope ? previous : undefined;
+        return {
+          scope,
+          rows: { ...current?.rows, [id]: plaintext },
+          hasDecrypted: succeeded || Boolean(current?.hasDecrypted)
+        };
+      });
     };
-  }, [isSecret, currentUserId, chatId, messages, plaintextById]);
+    for (const message of messages) {
+      if (message.chat_id !== chatId || message.service || message.pending || !looksLikeEnvelope(message.content)) {
+        continue;
+      }
+      if (attempts.seen.has(message.id)) continue;
+      attempts.seen.add(message.id);
+      // The manager processes these in order under its lock. Posting one result must not cancel
+      // work for the remaining messages when a socket update or render arrives.
+      void manager.decrypt(chatId, message.content, message.sender_id, message.id).then(
+        (plaintext) => publish(message.id, plaintext, true),
+        () => publish(message.id, UNREADABLE_MESSAGE, false)
+      );
+    }
+  }, [scope, currentUserId, chatId, messages]);
 
   // Recompute the safety number whenever the session may have changed (a message arrived or the
   // chat switched). It becomes available only after a session exists on this device, so this
@@ -133,7 +143,7 @@ export function useSecretChat(
     return () => {
       cancelled = true;
     };
-  }, [isSecret, currentUserId, chatId, messages, verifyEpoch]);
+  }, [isSecret, currentUserId, chatId, messages, verifyEpoch, hasDecrypted]);
 
   // Replace ciphertext with the decrypted body for rendering, leaving service messages untouched.
   const displayMessages = useMemo(() => {
@@ -150,13 +160,14 @@ export function useSecretChat(
       return looksLikeEnvelope(message.content)
         ? { ...message, content: "🔒 …" }
         : message;
-    });
+    }).filter((message) => message.content !== GROUP_KEY_DISTRIBUTION_MARKER);
   }, [isSecret, messages, plaintextById]);
 
   /** Encrypt outgoing text for the wire. Returns the text unchanged for non-secret chats. */
   const encryptForSend = useCallback(
     async (text: string): Promise<string> => {
-      if (!isSecret || !currentUserId || !chatId || !peerUsername) return text;
+      if (!isSecret) return text;
+      if (!currentUserId || !chatId || !peerUsername) throw new Error("e2ee: secret chat unavailable");
       return e2eeManager(currentUserId).encrypt(chatId, peerUsername, text);
     },
     [isSecret, currentUserId, chatId, peerUsername]

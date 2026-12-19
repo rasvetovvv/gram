@@ -7,6 +7,8 @@ import {
   GramWireClient,
   gramWireBrowserEnabled,
   gramWireFailureClass,
+  gramWireRetryDelay,
+  type GramWireFailure,
   gramWireSocialEventType
 } from "@/lib/gram-wire";
 
@@ -40,7 +42,9 @@ const listeners = new Set<Listener>();
 let socket: WebSocket | null = null;
 let wire: GramWireClient | null = null;
 let wireConnecting = false;
-let wireFallback = false;
+let wireBlocked = false;
+let wireAttempts = 0;
+let wireRetry: ReturnType<typeof setTimeout> | undefined;
 let wireGeneration = 0;
 let idleTeardown: ReturnType<typeof setTimeout> | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
@@ -82,7 +86,39 @@ function teardown() {
   wire?.close();
   wire = null;
   wireConnecting = false;
-  wireFallback = false;
+  wireBlocked = false;
+  wireAttempts = 0;
+  if (wireRetry) clearTimeout(wireRetry);
+  wireRetry = undefined;
+  if (typeof window !== "undefined") window.removeEventListener("online", resumeOnline);
+}
+
+function resumeOnline() {
+  if (!wireRetry) return;
+  clearTimeout(wireRetry);
+  wireRetry = undefined;
+  connect();
+}
+
+function trackWireFailure(candidate: GramWireClient, reason: GramWireFailure) {
+  try {
+    sessionStorage.setItem("gram-wire-last-failure", `${candidate.failureStage()}:${reason}`);
+  } catch {
+    // Diagnostics are optional when browser storage is disabled.
+  }
+  wire = null;
+  wireConnecting = false;
+  if (!listeners.size) return;
+  connectLegacy();
+  const delay = gramWireRetryDelay(reason, wireAttempts++);
+  wireBlocked = delay === undefined;
+  if (delay !== undefined && !wireRetry) {
+    wireRetry = setTimeout(() => {
+      wireRetry = undefined;
+      connect();
+    }, delay + Math.round(Math.random() * 350));
+    window.addEventListener("online", resumeOnline);
+  }
 }
 
 function connectLegacy() {
@@ -128,8 +164,8 @@ function connectLegacy() {
 function connect() {
   if (idleTeardown) clearTimeout(idleTeardown);
   idleTeardown = undefined;
-  if (typeof window === "undefined" || refused || !listeners.size || wire || wireConnecting) return;
-  if (!gramWireBrowserEnabled() || wireFallback) {
+  if (typeof window === "undefined" || refused || !listeners.size || wire || wireConnecting || wireRetry) return;
+  if (!gramWireBrowserEnabled() || wireBlocked) {
     connectLegacy();
     return;
   }
@@ -150,14 +186,14 @@ function connect() {
       emit(social);
     },
     onResync: () => {
-      if (wireGeneration === generation) emit({ type: "chat_activity" });
+      if (wireGeneration === generation) {
+        emit({ type: "chat_activity" });
+        emit({ type: "feed_resync" });
+      }
     },
     onDisconnect: (reason) => {
       if (wireGeneration !== generation || wire !== candidate) return;
-      sessionStorage.setItem("gram-wire-last-failure", `${candidate.failureStage()}:${reason}`);
-      wire = null;
-      wireFallback = true;
-      if (listeners.size) connectLegacy();
+      trackWireFailure(candidate, reason);
     }
   });
   wire = candidate;
@@ -176,20 +212,15 @@ function connect() {
         return;
       }
       if (GRAM_WIRE_PRIMARY) teardownLegacy();
-      sessionStorage.removeItem("gram-wire-last-failure");
+      try { sessionStorage.removeItem("gram-wire-last-failure"); } catch { /* Optional diagnostics. */ }
+      window.removeEventListener("online", resumeOnline);
+      wireAttempts = 0;
       attempts = 0;
     })
     .catch((error: unknown) => {
       candidate.close();
       if (wireGeneration !== generation) return;
-      sessionStorage.setItem(
-        "gram-wire-last-failure",
-        `${candidate.failureStage()}:${gramWireFailureClass(error)}`
-      );
-      if (wire === candidate) wire = null;
-      wireConnecting = false;
-      wireFallback = true;
-      if (listeners.size) connectLegacy();
+      if (wire === candidate) trackWireFailure(candidate, gramWireFailureClass(error));
     });
 }
 

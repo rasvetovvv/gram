@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, Film, Image as ImageIcon, Send, Trash2 } from "lucide-react";
+import { CalendarClock, Film, Image as ImageIcon, Send, Trash2 } from "@/components/icons";
 import { api } from "@/lib/api";
 import type { Post } from "@/lib/types";
 import { BottomSheet } from "../ui/bottom-sheet";

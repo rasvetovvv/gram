@@ -8,7 +8,6 @@ import {
   Copy,
   Flag,
   Forward,
-  Languages,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -16,7 +15,7 @@ import {
   Reply,
   Trash2,
   Users
-} from "lucide-react";
+} from "@/components/icons";
 import { api } from "@/lib/api";
 import type { Message } from "@/lib/types";
 import { useToast } from "../ui/toast";
@@ -48,23 +47,23 @@ export function useMessageActions({
   chatId,
   onReply,
   onEdit,
+  canPin = true,
   onForward,
   onSelect,
   onReport
 }: {
   message: Message;
   chatId: string;
-  onReply: (message: Message) => void;
-  onEdit: (message: Message) => void;
+  onReply?: (message: Message) => void;
+  onEdit?: (message: Message) => void;
+  canPin?: boolean;
   /** Both open the selection the chat already owns, with this message already picked. */
-  onForward: (message: Message) => void;
+  onForward?: (message: Message) => void;
   onSelect: (message: Message) => void;
   onReport: (message: Message) => void;
 }): Action[] {
   const queryClient = useQueryClient();
   const { notify } = useToast();
-  const soon = (label: string) => () =>
-    notify(label, { variant: "info", detail: "Coming in the next update" });
 
   const refresh = () =>
     Promise.all([
@@ -92,7 +91,7 @@ export function useMessageActions({
   });
 
   // Service notices are the system talking, not a message anyone can act on.
-  if (message.service) return [];
+  if (message.service || message.pending) return [];
 
   /**
    * A gift card is neither forwarded nor edited.
@@ -103,7 +102,7 @@ export function useMessageActions({
   const isGift = Boolean(message.gift);
 
   return [
-    { key: "reply", label: "Reply", icon: Reply, run: () => onReply(message) },
+    ...(onReply ? [{ key: "reply", label: "Reply", icon: Reply, run: () => onReply(message) }] : []),
     {
       key: "copy",
       label: "Copy",
@@ -114,21 +113,20 @@ export function useMessageActions({
           .then(() => notify("Text copied", { variant: "success" }))
           .catch(() => notify("Couldn't copy", { variant: "error" }))
     },
-    { key: "translate", label: "Translate", icon: Languages, run: soon("Message translation") },
-    {
+    ...(canPin ? [{
       key: "pin",
       label: message.pinned ? "Unpin" : "Pin",
       icon: message.pinned ? PinOff : Pin,
       run: () => pin.mutate()
-    },
-    ...(isGift
-      ? []
-      : [{ key: "forward", label: "Forward", icon: Forward, run: () => onForward(message) }]),
+    }] : []),
+    ...(!isGift && onForward
+      ? [{ key: "forward", label: "Forward", icon: Forward, run: () => onForward(message) }]
+      : []),
     { key: "select", label: "Select", icon: CheckCircle2, run: () => onSelect(message) },
     ...(message.is_mine
-      ? isGift
-        ? []
-        : [{ key: "edit", label: "Edit", icon: Pencil, run: () => onEdit(message) }]
+      ? !isGift && onEdit
+        ? [{ key: "edit", label: "Edit", icon: Pencil, run: () => onEdit(message) }]
+        : []
       : [
           {
             key: "report",
@@ -138,7 +136,7 @@ export function useMessageActions({
           }
         ]),
     { key: "hide", label: "Delete for me", icon: Trash2, danger: true, run: () => remove.mutate("me") },
-    ...(message.is_mine
+    ...(message.is_mine && canPin
       ? [
           {
             key: "recall",

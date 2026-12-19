@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { CircleHelp, LifeBuoy } from "lucide-react";
+import { CircleHelp, LifeBuoy } from "@/components/icons";
 import Link from "next/link";
 
 import { FAQ_ITEMS } from "@/components/public/help-data";
@@ -10,7 +10,7 @@ import { absolute, breadcrumbSchema, webPageSchema } from "@/lib/seo";
 export const metadata: Metadata = {
   title: "FAQ — frequently asked questions",
   description:
-    "Frequently asked questions about GRAM: is the service free, why the email code at sign-in, is there end-to-end encryption, " +
+    "Frequently asked questions about GRAM: is the service free, how two-factor authentication works, is there end-to-end encryption, " +
     "how to hide your last-seen time, how a channel differs from a community, what Stars are, how to report and delete your data.",
   alternates: { canonical: "/faq" },
   openGraph: {
@@ -22,6 +22,7 @@ export const metadata: Metadata = {
 };
 
 export default function FaqPage() {
+  const questions = FAQ_ITEMS.map((item, index) => ({ ...item, id: `question-${index + 1}` }));
   const faqPage = {
     "@type": "FAQPage",
     "@id": `${absolute("/faq")}#faq`,
@@ -51,24 +52,22 @@ export default function FaqPage() {
           ])
         ]}
       />
+      <div className={styles.readingWidth}>
       <header className={styles.hero}>
-        <p className={styles.eyebrow}>FAQ</p>
         <h1>Frequently asked questions</h1>
         <p className={styles.heroLead}>
           Short answers about security, privacy, communities, digital features and support.
         </p>
       </header>
 
-      <div className={styles.faqList}>
-        {FAQ_ITEMS.map((item) => (
-          <details key={item.question} className={styles.faqItem}>
-            <summary>{item.question}</summary>
-            <div className={styles.helpAnswer}>
-              <p>{item.answer}</p>
-            </div>
-          </details>
-        ))}
-      </div>
+      <nav className={styles.jumpList} aria-label="FAQ topics">
+        {questions.map((item) => <a key={item.id} href={`#${item.id}`}>{item.question}<span aria-hidden>↓</span></a>)}
+      </nav>
+      <article className={styles.article}>
+        {questions.map((item) => <section key={item.id} id={item.id} className={styles.section}>
+          <h2>{item.question}</h2><p>{item.answer}</p>
+        </section>)}
+      </article>
 
       <div className={`${styles.indexGrid} mt-8`}>
         <Link href="/help" className={styles.indexCard}>
@@ -87,6 +86,7 @@ export default function FaqPage() {
           </span>
           <span className={styles.cardArrow}>Submit a request →</span>
         </Link>
+      </div>
       </div>
     </>
   );

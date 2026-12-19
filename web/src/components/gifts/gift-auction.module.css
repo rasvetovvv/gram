@@ -1,0 +1,285 @@
+/* A gift auction, after the reference: a hero card in the gift's colours with the timer, a
+   table of numbers, quick bids, the bid list and the rules — one 680px column. */
+.page {
+  max-width: 680px;
+  margin-inline: auto;
+  padding: 16px 16px 112px;
+  color: #f4f4f5;
+}
+
+.hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  padding: 40px 20px 28px;
+  border-radius: 28px;
+  text-align: center;
+}
+
+.heroSkeleton {
+  display: block;
+  height: 420px;
+  border-radius: 28px;
+}
+
+.back {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
+  color: #fff;
+  transition: background 160ms ease;
+}
+
+.back:hover { background: rgba(0, 0, 0, 0.42); }
+
+.title {
+  margin: 10px 0 0;
+  font-size: clamp(22px, 5vw, 28px);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #fff;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.3);
+}
+
+.sub {
+  margin: 0;
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.sub a { font-weight: 700; color: #fff; }
+
+.timer {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  margin-top: 14px;
+  padding: 12px 24px;
+  border-radius: 18px;
+  background: rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(16px);
+}
+
+.timer strong {
+  font-size: 30px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+
+.timer span {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.table {
+  margin: 16px 0 0;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #141418;
+}
+
+.table > div {
+  display: flex;
+  min-height: 60px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 20px;
+}
+
+.table > div + div { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.table dt { color: #a1a1aa; font-size: 16px; }
+.table dd { margin: 0; font-size: 16px; font-weight: 600; text-align: right; }
+.table dd a { color: var(--link); }
+
+.section {
+  margin-top: 20px;
+  padding: 18px 20px;
+  border-radius: 20px;
+  background: #141418;
+}
+
+.caps {
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a8a93;
+}
+
+.howTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.rule { margin: 8px 0 0; font-size: 14.5px; line-height: 21px; color: #b4b4bd; }
+.rule b { color: #f4f4f5; }
+
+.leading { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: #4ade80; }
+
+.quick {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quick button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 14px;
+  background: #1e1e24;
+  color: #f4f4f5;
+  font-size: 15px;
+  font-weight: 600;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.quick button:hover { background: #26262d; }
+.quick button[aria-pressed="true"] { background: #f4f4f5; color: #0a0a0a; }
+.quick svg { color: var(--stars); }
+
+.input {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 0 14px;
+  border-radius: 14px;
+  background: #1e1e24;
+}
+
+.input:focus-within { box-shadow: inset 0 0 0 1px rgba(255, 149, 0, 0.6); }
+.input input { min-width: 0; flex: 1; background: transparent; color: #f4f4f5; font-size: 17px; outline: none; }
+.note { margin: 10px 0 0; font-size: 13px; line-height: 19px; color: #8a8a93; }
+.error { margin: 8px 0 0; font-size: 13px; color: #f87171; }
+
+.primary, .secondary {
+  width: 100%;
+  min-height: 50px;
+  margin-top: 12px;
+  border-radius: 16px;
+  font-size: 16px;
+  font-weight: 700;
+  transition: opacity 160ms ease, transform 120ms ease;
+}
+
+.primary { background: #f4f4f5; color: #0a0a0a; }
+.secondary { background: transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); color: #f4f4f5; }
+.primary:active:not(:disabled), .secondary:active:not(:disabled) { transform: scale(0.99); }
+.primary:disabled, .secondary:disabled { opacity: 0.45; }
+
+.bids { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.bids li { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+
+/* The tab's tiles: the gift on its own backdrop, a gold number ribbon, «от N». */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.tile {
+  display: block;
+  overflow: hidden;
+  border-radius: 12px;
+  transition: transform 140ms ease;
+}
+
+.tile:active { transform: scale(0.97); }
+.tile:focus-visible { outline: 2px solid #f4f4f5; outline-offset: 2px; }
+
+.tileSkeleton { display: block; aspect-ratio: 118 / 150; border-radius: 12px; }
+
+.tileBackdrop {
+  position: relative;
+  display: flex;
+  aspect-ratio: 118 / 150;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ribbon {
+  position: absolute;
+  top: 12px;
+  right: -26px;
+  width: 96px;
+  padding: 3px 0;
+  transform: rotate(45deg);
+  background: #c98a1b;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.from {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--stars);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.05;
+}
+
+.from > span { display: grid; justify-items: center; }
+.from small { font-size: 10px; font-weight: 600; opacity: 0.85; }
+
+@media (max-width: 520px) {
+  .page { padding-inline: 12px; }
+  .table > div { padding: 0 16px; }
+  .section { padding: 16px; }
+}
+
+/* Round releases: a gold hero, a note under the title, ranks in the bid list. */
+.releaseHero {
+  background:
+    radial-gradient(circle at 50% 34%, rgba(110, 80, 10, 0.55), transparent 55%),
+    linear-gradient(160deg, #d6aa3f, #a8771c 45%, #f2c75a);
+}
+.releaseNote {
+  max-width: 44ch;
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 21px;
+  color: rgba(255, 255, 255, 0.92);
+}
+.rank {
+  width: 22px;
+  flex: none;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #8a8a93;
+}
+.soon { background: #c98a1b; }
+.round { background: #3a7bd5; }

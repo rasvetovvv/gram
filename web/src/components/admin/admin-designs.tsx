@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Search } from "lucide-react";
+import { Check, Search } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { AdminDesign } from "@/lib/types";

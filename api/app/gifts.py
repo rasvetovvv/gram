@@ -23,6 +23,7 @@ from app import giftart
 from app.models import GiftRarity
 
 CATEGORIES: tuple[tuple[str, str], ...] = (
+    ("regular", "Обычные"),
     ("classic", "Классика"),
     ("holiday", "Праздники"),
     ("party", "Вечеринка"),
@@ -81,6 +82,7 @@ class GiftDesign:
     edition_size: int
     limited: bool
     on_market: bool
+    can_upgrade: bool = True
 
     @property
     def upgrade_price_stars(self) -> int:
@@ -91,7 +93,7 @@ class GiftDesign:
         step — the roll is the point, not the toll — but it still has to scale with a design
         whose plain version cost thousands.
         """
-        return max(25, round(self.price_stars / 4 / 5) * 5)
+        return max(25, round(self.price_stars / 4 / 5) * 5) if self.can_upgrade else 0
 
     @property
     def models(self) -> tuple[giftart.Variant, ...]:
@@ -159,8 +161,27 @@ def _build() -> tuple[GiftDesign, ...]:
     return tuple(designs)
 
 
-DESIGNS: tuple[GiftDesign, ...] = _build()
+REGULAR_DESIGNS: tuple[GiftDesign, ...] = tuple(
+    GiftDesign(
+        slug=f"regular-{slug}", name=name, tg_name="", tg_gift_id="",
+        description="Обычный подарок. Остаётся в коллекции получателя без улучшения.",
+        category="regular", rarity=GiftRarity.RARE, price_stars=price,
+        edition_size=0, limited=False, on_market=False, can_upgrade=False,
+    )
+    for slug, name, price in (
+        ("heart", "Heart", 15), ("bear", "Teddy Bear", 15), ("rose", "Rose", 25),
+        ("bouquet", "Bouquet", 50), ("cake", "Birthday Cake", 50), ("rocket", "Rocket", 50),
+        ("trophy", "Trophy", 100), ("ring", "Ring", 100),
+    )
+)
+GIFT_TRANSFER_FEE_STARS = 25
+DESIGNS: tuple[GiftDesign, ...] = _build() + REGULAR_DESIGNS
 DESIGN_BY_SLUG: dict[str, GiftDesign] = {design.slug: design for design in DESIGNS}
+
+
+def is_regular_design(slug: str) -> bool:
+    design = DESIGN_BY_SLUG.get(slug)
+    return design is not None and not design.can_upgrade
 
 
 def slugify(name: str) -> str:

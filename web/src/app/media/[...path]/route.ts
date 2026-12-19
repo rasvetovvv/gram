@@ -26,8 +26,10 @@ const FORWARDED_RESPONSE_HEADERS = [
   "accept-ranges",
   "etag",
   "last-modified",
-  "cache-control"
+  "cache-control",
+  "vary"
 ];
+const PROTECTED_FOLDERS = new Set(["chats", "voice", "round", "posts", "stories"]);
 
 const notFound = () => new Response("Not found", { status: 404 });
 
@@ -41,15 +43,24 @@ async function proxy(request: Request, segments: string[], method: "GET" | "HEAD
   }
 
   const path = segments.map(encodeURIComponent).join("/");
+  const protectedMedia = PROTECTED_FOLDERS.has(segments[0]);
   const headers = new Headers();
   for (const name of FORWARDED_REQUEST_HEADERS) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  if (protectedMedia) {
+    for (const name of ["cookie", "authorization"]) {
+      const value = request.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+  }
 
   let response: Response;
   try {
-    response = await fetch(`${upstream()}/media/${path}`, { method, headers, cache: "no-store" });
+    response = await fetch(`${upstream()}/media/${path}`, {
+      method, headers, cache: "no-store", redirect: "error"
+    });
   } catch {
     return new Response("Media is unavailable", { status: 502 });
   }
@@ -61,6 +72,8 @@ async function proxy(request: Request, segments: string[], method: "GET" | "HEAD
   }
   // Uploads are somebody's bytes: never let a browser guess a type for them.
   out.set("X-Content-Type-Options", "nosniff");
+  out.set("Content-Security-Policy", "sandbox");
+  if (protectedMedia) out.set("Cache-Control", "private, no-store");
 
   return new Response(method === "HEAD" ? null : response.body, {
     status: response.status,

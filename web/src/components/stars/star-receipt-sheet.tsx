@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Clock, Copy, Receipt, RotateCcw, Send, X } from "lucide-react";
+import { Check, Clock, Copy, Receipt, RotateCcw, Send, X } from "@/components/icons";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { StarTransaction } from "@/lib/social-types";
@@ -28,6 +28,8 @@ const KIND_TITLES: Record<string, string> = {
   premium_purchase: "GRAM Premium",
   gift_purchase: "Gift purchase",
   gift_sale: "Gift sale",
+  gift_exchange: "Gift exchanged for Stars",
+  gift_transfer: "Gift transfer fee",
   username_purchase: "Username purchase",
   username_sale: "Username sale",
   username_offer_hold: "Username bid",

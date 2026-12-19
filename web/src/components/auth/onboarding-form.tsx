@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, LoaderCircle, UserRound } from "lucide-react";
+import { Camera, LoaderCircle, UserRound } from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
@@ -110,7 +110,7 @@ export function OnboardingScreen() {
 
   useEffect(() => {
     if (!(session.error instanceof ApiError) || session.error.status !== 401) return;
-    clearSession();
+    clearSession(true);
     router.replace("/login");
   }, [clearSession, router, session.error]);
 

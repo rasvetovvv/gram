@@ -1,0 +1,5 @@
+8c44d6d31c35ad960e59cc76e95f9a1254502ce41fd696ba98845ecf8b86ab2f  src/lib/api.ts
+04c387dc2ef8bb40bf66429b11df9c7af501cd884697277eb8f1641caf1224a1  src/lib/types.ts
+b402761b888ba8f4b6e26498e8797aec246e0be5e8f1a46a283d909925942369  src/lib/i18n.ts
+f51ec30cae3f8b085ed1421b8d7423fe02f217f579640576be855e714759ec0b  src/components/profile/settings-switches.tsx
+ABSENT src/components/profile/privacy-rules.tsx

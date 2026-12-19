@@ -1,6 +1,6 @@
 "use client";
 
-import { ExternalLink } from "lucide-react";
+import { ExternalLink } from "@/components/icons";
 import { useState } from "react";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 

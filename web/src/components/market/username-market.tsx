@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { AtSign, BadgeCheck, Hash, Search, Sparkles, Star } from "lucide-react";
+import { AtSign, BadgeCheck, Hash, Search, Sparkles, Star } from "@/components/icons";
 import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";

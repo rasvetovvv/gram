@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink } from "@/components/icons";
 import { useEffect, useRef } from "react";
 import { api } from "@/lib/api";
 import type { PostMusic } from "@/lib/types";

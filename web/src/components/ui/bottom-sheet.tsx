@@ -22,6 +22,8 @@ export function BottomSheet({
   children,
   footer,
   className = "",
+  scrollRef,
+  dragLabel = "Drag to close",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -32,6 +34,8 @@ export function BottomSheet({
   children: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
+  scrollRef?: React.Ref<HTMLDivElement>;
+  dragLabel?: string;
 }) {
   const reduceMotion = useReducedMotion();
   const [offset, setOffset] = useState(0);
@@ -77,10 +81,10 @@ export function BottomSheet({
                 : "transform var(--dur-base) var(--ease-out)",
           }}
         >
-          <div className={`relative flex-none ${headerRight ? "min-h-11" : ""}`}>
+          <div data-sheet-handle="" className={`relative flex-none ${headerRight ? "min-h-11" : ""}`}>
             <button
               type="button"
-              aria-label="Drag to close"
+              aria-label={dragLabel}
               /*
                * A pointer affordance only: keeping it out of the tab order stops Radix
                * autofocusing it, which painted a full-width focus ring across the sheet.
@@ -121,7 +125,7 @@ export function BottomSheet({
               {description}
             </Dialog.Description>
           ) : null}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div ref={scrollRef} data-sheet-body="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
             {children}
           </div>
           {footer ? (

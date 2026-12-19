@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Search, ShieldCheck } from "lucide-react";
+import { Search, ShieldCheck } from "@/components/icons";
 import { useState } from "react";
 import { api, type AdminUserScope } from "@/lib/api";
 import type { AdminUser } from "@/lib/types";

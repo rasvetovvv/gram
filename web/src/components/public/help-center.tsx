@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, LifeBuoy, Search } from "lucide-react";
+import { ArrowRight, LifeBuoy, Search } from "@/components/icons";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
@@ -28,14 +28,14 @@ export function HelpCenter() {
   return (
     <>
       <header className={styles.hero}>
-        <p className={styles.eyebrow}>Help Center / Support</p>
         <h1>Help Center</h1>
         <p className={styles.heroLead}>
-          Step-by-step answers about your account, privacy, chats, channels, posts, Stars, and
-          safety.
+          Find a guide for your account, chats, channels or Stars.
         </p>
       </header>
 
+      <div className={styles.supportLayout}>
+      <div className={styles.supportMain}>
       <div className={styles.helpToolbar}>
         <label className={styles.searchBox}>
           <Search size={20} aria-hidden />
@@ -93,20 +93,21 @@ export function HelpCenter() {
         </div>
       )}
 
-      <aside className={`${styles.callout} mt-8`}>
+      </div>
+      <aside className={styles.supportAside} aria-label="More help">
         <strong className="flex items-center gap-2">
           <LifeBuoy size={18} />
-          No answer, or need a staff review?
+          Contact support
         </strong>
-        <p>
-          Describe the problem through the <Link href="/report">contact form</Link> and keep your
-          ticket number. Don&apos;t send your password or a one-time code.
-        </p>
-        <Link href="/report" className={`${styles.secondaryLink} mt-4`}>
+        <p>Send a request about a technical issue, account access or content. Keep the ticket number for follow-up.</p>
+        <Link href="/report" className={styles.secondaryLink}>
           Open the form
           <ArrowRight size={15} />
         </Link>
+        <Link href="/faq" className={styles.inlineLink}>Frequently asked questions</Link>
+        <Link href="/status" className={styles.inlineLink}>Service status</Link>
       </aside>
+      </div>
     </>
   );
 }

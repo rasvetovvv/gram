@@ -1,62 +1,78 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import {
+  Archive,
   Bell,
+  Bookmark,
+  ChevronRight,
   CircleHelp,
   Compass,
-  Gift,
-  Home,
-  MessageCircle,
-  Plus,
-  Settings,
-  Star,
-  Store,
-  UserRound,
-  UsersRound,
-  WandSparkles,
-  LogOut,
   Crown,
   Gavel,
-} from "lucide-react";
+  Gift,
+  Home,
+  LogOut,
+  Menu,
+  MessageCircle,
+  Palette,
+  Plus,
+  Settings,
+  Snowflake,
+  Sparkles,
+  Star,
+  Store,
+  UserPlus,
+  UsersRound,
+  WalletCards,
+  WandSparkles,
+  X
+} from "@/components/icons";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
+import { nickStyle } from "@/lib/profile-color";
 import { useUiStore } from "@/store/ui";
+import { AccountSwitcher } from "./auth/account-switcher";
 import { useLogout } from "./auth/use-logout";
 import { UserAvatar } from "./user-avatar";
 
 /**
- * The rail's order is the reference's own, with the market added: it is a place of its own in
- * GRAM, and it used to be reachable only through the right column.
+ * Navigation, on the reference's frame.
+ *
+ * Wide screens get a 72px rail pinned to the left edge: the logo, the everyday destinations as
+ * bare icons — grey at rest, white and filled when current — Premium in gold, the reader's own
+ * avatar, and a menu button at the bottom. Everything visited less often (the market, gifts, the
+ * studio, Forbes, settings, help, signing out, other accounts) lives in the drawer that button
+ * opens, so the rail stays short enough to read at a glance.
+ *
+ * Phones get a floating glass dock with a white disc that springs to whichever tab is current,
+ * and Premium as a gold button in the middle.
  */
-const desktopItems = [
+
+const RAIL = [
   { href: "/", label: "Feed", icon: Home },
   { href: "/discover", label: "Search", icon: Compass },
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/chats", label: "Messages", icon: MessageCircle },
   { href: "/communities", label: "Communities", icon: UsersRound },
-  { href: "/market", label: "Market", icon: Store },
-  { href: "/gifts", label: "Gifts", icon: Gift, sheet: "gifts" as const },
-  { href: "/studio", label: "Studio", icon: WandSparkles },
   { href: "/stars", label: "Stars", icon: Star },
-  { href: "/profile", label: "Profile", icon: UserRound },
-];
-
-/** One row shape for every sidebar destination, matching the reference's 44px pills. */
-const NAV_ROW =
-  "nav-link group relative flex h-11 w-full items-center gap-3 rounded-xl px-3 text-base transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink)]";
+  { href: "/wallet", label: "Wallet", icon: WalletCards },
+  { href: "/invite", label: "Invite friends", icon: UserPlus },
+  { href: "/pass", label: "Winter Pass", icon: Snowflake }
+] as const;
 
 function active(pathname: string, href: string) {
-  if (href === "/profile")
-    return pathname.startsWith("/profile/") || pathname.startsWith("/u/");
+  if (href === "/profile") return pathname.startsWith("/profile/") || pathname.startsWith("/u/");
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
 }
+
 function useNavigationData() {
   const me = useQuery({ queryKey: ["me"], queryFn: api.currentUser });
-  // Dock badges track unread the way the reference does: a poll rather than a page reload.
-  // Interval matches LiveNotifications; TanStack shares the single cached query.
+  // Badges track unread the way the reference does: a poll rather than a page reload. The
+  // interval matches LiveNotifications; TanStack shares the single cached query.
   const notifications = useQuery({
     queryKey: ["notifications"],
     queryFn: api.notifications,
@@ -72,178 +88,275 @@ function useNavigationData() {
   return {
     me: me.data,
     unread: (notifications.data ?? []).filter((item) => !item.read).length,
-    unreadChats: (chats.data ?? []).reduce(
-      (total, chat) => total + (chat.unread_count ?? 0),
-      0,
-    ),
+    unreadChats: (chats.data ?? []).reduce((total, chat) => total + (chat.unread_count ?? 0), 0)
   };
 }
 
+function Badge({ count, className }: { count: number; className: string }) {
+  if (!count) return null;
+  return (
+    <span className={className}>
+      {count > 99 ? "99+" : count}
+      <span className="sr-only"> unread</span>
+    </span>
+  );
+}
+
 export function DesktopNavigation() {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? "";
   const { me, unread, unreadChats } = useNavigationData();
-  const logout = useLogout();
   const { t } = useLocale();
   const openPremium = useUiStore((state) => state.openPremium);
-  const openGifts = useUiStore((state) => state.openGifts);
-  const profileHref = me ? `/u/${me.username}` : "/login";
-  // Only these two rows carry a live count; the rest have nothing to accumulate.
+  const openMenu = useUiStore((state) => state.openMenu);
   const badges: Record<string, number> = { "/notifications": unread, "/chats": unreadChats };
+  const profileHref = me ? `/u/${me.username}` : "/login";
+  const onProfile = active(pathname, "/profile");
   return (
-    <div className="sidebar-shell">
-      <div className="sidebar-scroll">
-        <Link
-          href="/"
-          className="flex h-10 items-center justify-center gap-1.5 min-[1180px]:justify-start"
-          aria-label="GRAM — home"
-        >
-          <span className="grid size-8 flex-none place-items-center rounded-lg bg-[linear-gradient(90deg,#191a1c_25%,#16171a_50%,#08090b_100%)] text-[13px] font-black leading-none text-white">
-            G
-          </span>
-          <span className="brand-copy text-base font-extrabold">GRAM</span>
-        </Link>
-        <nav className="sidebar-nav" aria-label="Main navigation">
-          {desktopItems.map(({ href, label, icon: Icon, ...item }) => {
-            const selected = active(pathname, href);
-            const destination = href === "/profile" ? profileHref : href;
-            const count = badges[href] ?? 0;
-            const style = {
-              color: selected || count ? "var(--ink)" : "var(--muted)",
-              background: selected ? "var(--surface-raised)" : undefined,
-            };
-            // A sheet is not a destination: it opens over whatever the reader is on.
-            if ("sheet" in item)
-              return (
-                <button
-                  key={href}
-                  type="button"
-                  onClick={() => openGifts()}
-                  className={`${NAV_ROW} border-0 bg-transparent text-left`}
-                  style={style}
-                >
-                  <Icon size={20} strokeWidth={1.9} className="flex-none" />
-                  <span className="nav-copy">{t(label)}</span>
-                </button>
-              );
-            return (
-              <Link
-                key={href}
-                href={destination}
-                className={NAV_ROW}
-                style={style}
-                aria-current={selected ? "page" : undefined}
-              >
-                <Icon size={20} strokeWidth={selected ? 2.3 : 1.9} className="flex-none" />
-                <span className="nav-copy">{t(label)}</span>
-                {count ? (
-                  <span
-                    className="nav-badge grid place-items-center rounded-full font-extrabold text-white"
-                    style={{ background: "var(--primary)" }}
-                  >
-                    {count > 99 ? "99+" : count}
-                    <span className="sr-only">unread</span>
-                  </span>
-                ) : null}
-              </Link>
-            );
-          })}
-        </nav>
-        <div className="sidebar-footer">
-          <button
-            type="button"
-            onClick={openPremium}
-            className={`${NAV_ROW} border-0 bg-transparent text-left`}
-            style={{ color: "var(--muted)" }}
-          >
-            <Crown size={20} strokeWidth={1.9} className="text-[var(--premium)]" />
-            <span className="nav-copy">{t("GRAM Premium")}</span>
-          </button>
-          {/* Staff only. Shown rather than hidden behind a memorised URL: an admin needs to see
-              the queue is waiting, and the route refuses everyone else on the server anyway. */}
-          {me?.is_admin ? (
-            <Link href="/admin" className={NAV_ROW} style={{ color: "var(--muted)" }}>
-              <Gavel size={20} strokeWidth={1.9} className="text-[var(--primary-strong)]" />
-              <span className="nav-copy">{t("Administration")}</span>
-            </Link>
-          ) : null}
-          <Link href="/settings" className={NAV_ROW} style={{ color: "var(--muted)" }}>
-            <Settings size={20} strokeWidth={1.9} />
-            <span className="nav-copy">{t("Settings")}</span>
-          </Link>
-          <Link href="/help" className={NAV_ROW} style={{ color: "var(--muted)" }}>
-            <CircleHelp size={20} strokeWidth={1.9} />
-            <span className="nav-copy">{t("Help and rules")}</span>
-          </Link>
-          {me ? (
-            <button
-              className={`${NAV_ROW} border-0 bg-transparent text-left`}
-              style={{ color: "var(--muted)" }}
-              onClick={() => logout.mutate()}
-              disabled={logout.isPending}
+    <div className="rail">
+      <Link href="/" className="rail-logo" aria-label="GRAM — home">
+        G
+      </Link>
+      <nav className="rail-nav" aria-label="Main navigation">
+        {RAIL.map(({ href, label, icon: Icon }) => {
+          const selected = active(pathname, href);
+          return (
+            <Link
+              key={href}
+              href={href}
+              className="rail-link"
+              data-active={selected}
+              aria-label={t(label)}
+              title={t(label)}
+              aria-current={selected ? "page" : undefined}
             >
-              <LogOut size={20} strokeWidth={1.9} />
-              <span className="nav-copy">{t("Log out")}</span>
-            </button>
-          ) : null}
-        </div>
-      </div>
+              <Icon size={26} weight={selected ? "fill" : "regular"} className="nav-icon" />
+              <Badge count={badges[href] ?? 0} className="rail-badge" />
+            </Link>
+          );
+        })}
+        <button type="button" className="rail-link rail-premium" onClick={openPremium} aria-label="GRAM Premium" title="GRAM Premium">
+          <Crown size={26} weight="fill" />
+          {me?.is_premium ? null : <span className="rail-dot" aria-hidden />}
+        </button>
+        <Link
+          href={profileHref}
+          className="rail-link rail-avatar"
+          data-active={onProfile}
+          aria-label={t("Profile")}
+          title={t("Profile")}
+          aria-current={onProfile ? "page" : undefined}
+        >
+          <UserAvatar src={me?.avatar_url} name={me?.display_name ?? "GRAM"} size={30} ringColor="transparent" />
+        </Link>
+      </nav>
+      <button type="button" className="rail-link rail-menu" onClick={openMenu} aria-label={t("Menu")} title={t("Menu")}>
+        <Menu size={24} />
+      </button>
     </div>
   );
 }
+
+/** One row of the drawer: a coloured tile, a label and, where it leads somewhere, a chevron. */
+function DrawerRow({
+  icon: Icon,
+  tone,
+  label,
+  href,
+  onSelect,
+  danger
+}: {
+  icon: typeof Home;
+  tone: string;
+  label: string;
+  href?: string;
+  onSelect?: () => void;
+  danger?: boolean;
+}) {
+  const close = useUiStore((state) => state.closeMenu);
+  const body = (
+    <>
+      <span className="drawer-icon" style={{ background: tone }}>
+        <Icon size={18} weight="fill" />
+      </span>
+      <span className={`min-w-0 flex-1 truncate ${danger ? "text-[var(--danger)]" : ""}`}>{label}</span>
+      {href ? <ChevronRight size={16} className="text-[var(--faint)]" /> : null}
+    </>
+  );
+  return href ? (
+    <Link href={href} className="drawer-row" onClick={close}>
+      {body}
+    </Link>
+  ) : (
+    <button
+      type="button"
+      className="drawer-row"
+      onClick={() => {
+        close();
+        onSelect?.();
+      }}
+    >
+      {body}
+    </button>
+  );
+}
+
+/**
+ * The menu behind the rail's last button (and the phone header's): who is signed in, the other
+ * accounts on this device, and every destination the rail leaves out.
+ */
+export function NavDrawer() {
+  const open = useUiStore((state) => state.menuOpen);
+  const close = useUiStore((state) => state.closeMenu);
+  const openPremium = useUiStore((state) => state.openPremium);
+  const openGifts = useUiStore((state) => state.openGifts);
+  const { me } = useNavigationData();
+  const logout = useLogout();
+  const { t } = useLocale();
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => (next ? undefined : close())}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="drawer-overlay" />
+        <Dialog.Content className="nav-drawer" aria-describedby={undefined}>
+          <Dialog.Title className="sr-only">{t("Menu")}</Dialog.Title>
+          <div className="flex items-start justify-between gap-3 px-4 pb-3 pt-[max(1rem,env(safe-area-inset-top))]">
+            {me ? (
+              <Link href={`/u/${me.username}`} onClick={close} className="flex min-w-0 items-center gap-3">
+                <UserAvatar src={me.avatar_url} name={me.display_name} size={48} ringColor="transparent" />
+                <span className="min-w-0">
+                  <span className="block truncate text-[17px] font-bold" style={nickStyle(me)}>{me.display_name}</span>
+                  <span className="block truncate text-[14px] text-[var(--muted)]">@{me.username}</span>
+                </span>
+              </Link>
+            ) : (
+              <span />
+            )}
+            <Dialog.Close className="icon-button !size-10 flex-none" aria-label={t("Close")}>
+              <X size={18} />
+            </Dialog.Close>
+          </div>
+
+          <div className="drawer-scroll">
+            <section className="drawer-group">
+              <AccountSwitcher variant="app" />
+            </section>
+            <section className="drawer-group">
+              <DrawerRow icon={Crown} tone="linear-gradient(160deg, #ffd86b, #f2a20d)" label="GRAM Premium" onSelect={openPremium} />
+              <DrawerRow icon={Crown} tone="linear-gradient(160deg, #ffe89c, #c98a12)" label={t("Forbes")} href="/forbes" />
+              <DrawerRow icon={Store} tone="linear-gradient(160deg, #5ee08c, #22b35e)" label={t("Market")} href="/market" />
+              <DrawerRow icon={Gift} tone="linear-gradient(160deg, #ff7aa2, #e6386a)" label={t("Gifts")} onSelect={() => openGifts()} />
+              <DrawerRow icon={WandSparkles} tone="linear-gradient(160deg, #b9a8ff, #6d5fc4)" label={t("Studio")} href="/studio" />
+              <DrawerRow icon={Star} tone="linear-gradient(160deg, #ffc35a, #ff8a1f)" label={t("Stars")} href="/stars" />
+            </section>
+            <section className="drawer-group">
+              <DrawerRow icon={Bookmark} tone="linear-gradient(160deg, #ff9f5a, #f2621a)" label={t("Saved")} href="/saved" />
+              <DrawerRow icon={Archive} tone="linear-gradient(160deg, #8a8f9c, #4a4e59)" label={t("Archive")} href="/chats?filter=archived" />
+              <DrawerRow
+                icon={Sparkles}
+                tone="linear-gradient(160deg, #6fe3d7, #1fa99a)"
+                label={t("My stories")}
+                href={me ? `/u/${me.username}?tab=stories` : "/"}
+              />
+              <DrawerRow icon={UsersRound} tone="linear-gradient(160deg, #6fb6ff, #2468e8)" label={t("Contacts")} href="/contacts" />
+              <DrawerRow icon={Palette} tone="linear-gradient(160deg, #ff8ac4, #e2367f)" label={t("Appearance")} href="/appearance" />
+            </section>
+            <section className="drawer-group">
+              {me?.is_admin ? (
+                <DrawerRow icon={Gavel} tone="linear-gradient(160deg, #8fa2ff, #4a63ff)" label={t("Administration")} href="/admin" />
+              ) : null}
+              <DrawerRow icon={Settings} tone="linear-gradient(160deg, #8a8f9c, #4a4e59)" label={t("Settings")} href="/settings" />
+              <DrawerRow icon={CircleHelp} tone="linear-gradient(160deg, #5ab8ff, #1f7cf0)" label={t("Help and rules")} href="/help" />
+              {me ? (
+                <DrawerRow icon={LogOut} tone="linear-gradient(160deg, #ff7a7a, #d6334a)" label={t("Log out")} danger onSelect={() => logout.mutate()} />
+              ) : null}
+            </section>
+            <p className="m-0 px-5 pb-6 pt-2 text-[12px] text-[var(--faint)]">GRAM Web · 2026.11</p>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+const DOCK = [
+  { href: "/", label: "Home", icon: Home },
+  { href: "/discover", label: "Discover", icon: Compass },
+  { href: "/notifications", label: "Events", icon: Bell },
+  { href: "#premium", label: "GRAM Premium", icon: Crown },
+  { href: "/chats", label: "Chats", icon: MessageCircle },
+  { href: "/stars", label: "Stars", icon: Star },
+  { href: "/profile", label: "Profile", icon: null }
+] as const;
+
 export function MobileDock() {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? "";
   const { me, unread, unreadChats } = useNavigationData();
   const { t } = useLocale();
-  const items = [
-    { href: "/", label: "Home", icon: Home },
-    { href: "/discover", label: "Discover", icon: Compass },
-    { href: "/notifications", label: "Events", icon: Bell, badge: unread },
-    { href: "/chats", label: "Chats", icon: MessageCircle, badge: unreadChats },
-    /* Stars rather than the studio: the balance is checked constantly and the studio is a
-       once-in-a-while destination that the desktop rail still carries. */
-    { href: "/stars", label: "Stars", icon: Star },
-    {
-      href: me ? `/u/${me.username}` : "/login",
-      label: "Profile",
-      icon: me ? null : Settings,
-    },
-  ];
+  const openPremium = useUiStore((state) => state.openPremium);
+  const badges: Record<string, number> = { "/notifications": unread, "/chats": unreadChats };
+  const current = DOCK.findIndex((item) => item.href !== "#premium" && active(pathname, item.href));
   return (
-    <nav className="mobile-dock" aria-label="Mobile navigation">
-      {items.map(({ href, label, icon: Icon, badge }) => {
-        const selected = active(pathname, href);
-        return (
-          <Link
-            key={href}
-            href={href}
-            className="dock-link"
-            data-active={selected}
-            aria-label={t(label)}
-            aria-current={selected ? "page" : undefined}
-          >
-            <span className="relative grid size-6 place-items-center">
-              {Icon ? (
-                <Icon size={23} strokeWidth={selected ? 2.4 : 1.85} />
-              ) : (
-                <UserAvatar
-                  src={me?.avatar_url}
-                  name={me?.display_name ?? "GRAM"}
-                  size={26}
-                  ringColor="transparent"
-                />
-              )}
-              {badge && badge > 0 ? (
-                <span className="absolute -right-3 -top-2 unread-badge">
-                  {badge > 9 ? "9+" : badge}
+    <nav className="dock" aria-label="Mobile navigation">
+      <div className="dock-bar">
+        <div className="dock-row" style={{ gridTemplateColumns: `repeat(${DOCK.length}, minmax(0, 1fr))` }}>
+          {/* The disc behind the current tab; it springs from tab to tab instead of blinking. */}
+          <span
+            className="dock-pill"
+            aria-hidden
+            style={{
+              opacity: current < 0 ? 0 : 1,
+              left: `calc(${Math.max(current, 0)} * (100% / ${DOCK.length}) + (100% / ${DOCK.length} - 48px) / 2)`
+            }}
+          />
+          {DOCK.map(({ href, label, icon: Icon }, index) => {
+            if (href === "#premium") {
+              return (
+                <span key={href} className="dock-cell">
+                  <button type="button" className="dock-pass" onClick={openPremium} aria-label={label}>
+                    <Crown size={26} weight="fill" />
+                  </button>
                 </span>
-              ) : null}
-            </span>
-          </Link>
-        );
-      })}
+              );
+            }
+            const selected = index === current;
+            const destination = href === "/profile" ? (me ? `/u/${me.username}` : "/login") : href;
+            return (
+              <span key={href} className="dock-cell">
+                <Link
+                  href={destination}
+                  className="dock-item"
+                  data-active={selected}
+                  aria-label={t(label)}
+                  aria-current={selected ? "page" : undefined}
+                >
+                  <span className="dock-glyph">
+                    {Icon ? (
+                      <Icon size={27} weight={selected ? "fill" : "regular"} />
+                    ) : (
+                      <UserAvatar src={me?.avatar_url} name={me?.display_name ?? "GRAM"} size={28} ringColor="transparent" />
+                    )}
+                    <Badge count={badges[href] ?? 0} className="dock-badge" />
+                  </span>
+                </Link>
+              </span>
+            );
+          })}
+        </div>
+      </div>
     </nav>
   );
 }
+
+/** The phone header's way into the drawer, beside the balance. */
+export function MobileMenuButton() {
+  const openMenu = useUiStore((state) => state.openMenu);
+  const { t } = useLocale();
+  return (
+    <button type="button" className="icon-button" onClick={openMenu} aria-label={t("Menu")}>
+      <Menu size={22} />
+    </button>
+  );
+}
+
 export function MobileComposeButton() {
   const pathname = usePathname();
   const openComposer = useUiStore((state) => state.openComposer);
@@ -251,11 +364,7 @@ export function MobileComposeButton() {
   const supportsPosts = pathname === "/" || pathname.startsWith("/post/");
   if (!supportsPosts) return null;
   return (
-    <button
-      className="mobile-compose-fab"
-      onClick={openComposer}
-      aria-label="Create post"
-    >
+    <button className="mobile-compose-fab" onClick={openComposer} aria-label="Create post">
       <Plus size={25} />
     </button>
   );

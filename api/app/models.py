@@ -22,10 +22,12 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
+from app.storage_crypto import EncryptedText
 
 
 def utcnow() -> datetime:
@@ -95,6 +97,33 @@ class User(Base):
     # reading is why a removed handle used to come straight back.
     usernames_auto: Mapped[bool] = mapped_column(Boolean, default=True)
     profile_color: Mapped[str] = mapped_column(String(24), default="default")
+    # The lettering and light of the display name, wherever the name appears. Premium, like the
+    # colour: the face is one of a fixed set the client ships, the effect a fixed treatment.
+    name_font: Mapped[str] = mapped_column(String(24), default="default")
+    name_effect: Mapped[str] = mapped_column(String(24), default="none")
+    # The profile page's own decorations: a live background (snow, rain, a starry sky…) and the
+    # trail a visitor's pointer leaves on it. Premium, like the name's lettering.
+    profile_effect: Mapped[str] = mapped_column(String(24), default="none")
+    profile_trail: Mapped[str] = mapped_column(String(24), default="none")
+    # How the profile card itself is drawn, as on the reference's "profile view": the layout,
+    # the style of the coloured icon tiles, a tint of the owner's colour behind the card, the
+    # colour of the level shield and a ring around the avatar. Premium beyond the defaults.
+    profile_layout: Mapped[str] = mapped_column(String(24), default="classic")
+    profile_icons: Mapped[str] = mapped_column(String(24), default="color")
+    profile_tint: Mapped[str] = mapped_column(String(24), default="none")
+    level_color: Mapped[str] = mapped_column(String(24), default="violet")
+    avatar_ring: Mapped[str] = mapped_column(String(24), default="none")
+    # The card's frame, the texture behind it and the plate under the name (Premium).
+    card_frame: Mapped[str] = mapped_column(String(24), default="none")
+    card_pattern: Mapped[str] = mapped_column(String(24), default="none")
+    name_plate: Mapped[str] = mapped_column(String(24), default="none")
+    # Added with the GRAM app's catalog: what sits around the avatar and custom page colours.
+    profile_decoration: Mapped[str] = mapped_column(String(24), default="none")
+    theme_from: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    theme_to: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    # Special check-marks after the name, meme and themed (🗿, 💀, 🐸 …): up to three, seven with
+    # Premium. A list of slugs; the glyphs and colours live with the client.
+    name_marks: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     badges: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Which of the badges this account has earned it chooses to wear. Kept apart from `badges`
     # because that column is what staff granted: a person picks from what they have, and the
@@ -116,6 +145,9 @@ class AuthIdentity(Base):
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    totp_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
+    totp_last_counter: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    totp_recovery_hashes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -132,6 +164,8 @@ class PendingRegistration(Base):
     username: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(80))
     onboarding_complete: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The invite link this person came by, kept until the email is confirmed.
+    ref_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     code_hash: Mapped[str] = mapped_column(String(64))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
@@ -202,6 +236,9 @@ class UserSettings(Base):
     # of it costs the same work as receiving it did. Open by default — a present is normally welcome.
     accept_usernames: Mapped[bool] = mapped_column(Boolean, default=True)
     accept_gifts: Mapped[bool] = mapped_column(Boolean, default=True)
+    # The Stars balance on the profile card. Public by default, as on the reference — a balance is
+    # part of what a profile shows off — and one switch away from private.
+    show_balance: Mapped[bool] = mapped_column(Boolean, default=True)
     status_emoji: Mapped[str | None] = mapped_column(String(8), nullable=True)
     status_text: Mapped[str | None] = mapped_column(String(40), nullable=True)
     notify_likes: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -210,6 +247,20 @@ class UserSettings(Base):
     notify_gifts: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_messages: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_stars: Mapped[bool] = mapped_column(Boolean, default=True)
+    # The wall: whether the profile has one at all, and who may write on it
+    # (everyone | followers | nobody — "nobody" leaves it to the owner).
+    wall_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    wall_access: Mapped[str] = mapped_column(String(16), default="everyone")
+    # Who may comment under this account's posts (everyone | followers | nobody).
+    comment_access: Mapped[str] = mapped_column(String(16), default="everyone")
+    # Whether visitors see the birthday on the profile; the owner always does.
+    show_birthday: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Who may put me into a group chat: everyone, only people I follow, or nobody.
+    who_can_add_to_groups: Mapped[str] = mapped_column(String(16), default="everyone")
+    # Premium: read without telling the other side, until I write back.
+    ghost_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Premium: watch stories without appearing among their viewers.
+    ghost_stories: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
@@ -235,9 +286,24 @@ class UserProfileDetails(Base):
     # single column above stays the first of them, so every older reader keeps working.
     featured_community_slugs: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     role_title: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # The account's own invite link code, made on first use and kept.
+    invite_code: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    # «Организация» on the profile: where the owner works or belongs, in their own words.
+    organization: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # «Кошелёк TON»: a public address people can copy to send to. Never a key.
+    ton_wallet: Mapped[str | None] = mapped_column(String(80), nullable=True)
     # Authored by the profile owner and shown to every visitor, not a viewer-private memo.
     profile_note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # Links on the profile, in the owner's order: [{"url": ..., "title": ...}]. The icon is chosen
+    # by the reader from the address, so nothing about it is stored.
+    profile_links: Mapped[list[dict[str, str]] | None] = mapped_column(JSON, nullable=True)
+    # Extra tags the owner adds to be found by: lower-case words, shown as #chips on the profile.
+    extra_tags: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     streak_days: Mapped[int] = mapped_column(Integer, default=0)
+    # The longest run so far and every day with a visit, for the streak card's record and
+    # day-count rows. Both only ever grow.
+    streak_best: Mapped[int] = mapped_column(Integer, default=0)
+    streak_total: Mapped[int] = mapped_column(Integer, default=0)
     streak_updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -245,6 +311,89 @@ class UserProfileDetails(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class ChatPoll(Base):
+    """
+    A poll or a checklist posted into a chat. The message carries it through the thread like any
+    other; this row holds its question, its options and whether several may be picked.
+    """
+
+    __tablename__ = "chat_polls"
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(12), default="poll")
+    question: Mapped[str] = mapped_column(String(255))
+    options: Mapped[list[str]] = mapped_column(JSON, default=list)
+    multiple: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ChatPollVote(Base):
+    """
+    One answer in a poll, or one ticked item in a checklist (one person per item there: whoever
+    ticked it is the one shown beside it).
+    """
+
+    __tablename__ = "chat_poll_votes"
+    __table_args__ = (
+        UniqueConstraint("message_id", "user_id", "option", name="uq_chat_poll_vote"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    option: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProfileSticker(Base):
+    """
+    A gift stuck onto a surface of its owner's profile, wherever they put it — the reference's
+    "stickers": anywhere on the profile card, or on the Stars balance card.
+
+    Position is a fraction of the surface (0..1 on each axis) so it survives any screen width;
+    scale and rotation are the owner's own. A sticker only shows while its gift is still theirs.
+    """
+
+    __tablename__ = "profile_stickers"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    gift_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("gifts.id", ondelete="CASCADE"))
+    surface: Mapped[str] = mapped_column(String(12), default="profile")
+    x: Mapped[float] = mapped_column(Float, default=0.5)
+    y: Mapped[float] = mapped_column(Float, default=0.5)
+    scale: Mapped[float] = mapped_column(Float, default=1.0)
+    rotation: Mapped[int] = mapped_column(Integer, default=0)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ProfileView(Base):
+    """
+    Who opened whose profile, and when last — the reference's "who viewed my profile".
+
+    One row per pair, its time moved forward on every visit, so the list is people rather than
+    page loads and the table cannot grow faster than the number of acquaintances.
+    """
+
+    __tablename__ = "profile_views"
+    __table_args__ = (UniqueConstraint("owner_id", "viewer_id", name="uq_profile_view_pair"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    viewer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    viewed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    visits: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class ProfileStory(Base):
@@ -270,6 +419,9 @@ class ProfileStory(Base):
         DateTime(timezone=True), nullable=True, index=True
     )
     highlight: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Null on existing photo/video stories. Native text and composition layers
+    # are kept as validated data, so either client can render the same story.
+    editor_data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 
 class StoryView(Base):
@@ -282,6 +434,8 @@ class StoryView(Base):
 
     __tablename__ = "story_views"
     __table_args__ = (UniqueConstraint("story_id", "user_id", name="uq_story_view"),)
+    # Premium «Сторис-невидимка»: the viewer's own ring turns grey, the author's list stays silent.
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     story_id: Mapped[uuid.UUID] = mapped_column(
@@ -368,6 +522,16 @@ class FollowRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class FeedSuppression(Base):
+    __tablename__ = "feed_suppressions"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    target_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+
+
 class UserBlock(Base):
     """
     One person refusing another: no direct chat, no message, in either direction.
@@ -403,7 +567,12 @@ class Post(Base):
     community_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("communities.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    content: Mapped[str] = mapped_column(Text)
+    # Set when somebody wrote this on a profile's wall: it lives there, not in anyone's feed.
+    wall_owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    content: Mapped[str] = mapped_column(EncryptedText("post"))
+    content_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # Up to four pictures, in the order the author arranged them. `image_url` stays the first
     # of them, so every older reader of this row keeps working.
@@ -413,6 +582,9 @@ class Post(Base):
     # The author marked it themselves. The post stays in every list it belongs to; only its
     # pictures and clip arrive covered, and the reader decides whether to look.
     sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The backdrop the author chose for the text, by slug (`app.schemas.PostBackground`). A short
+    # text-only post wears it as a poster; a longer one keeps it behind its words.
+    background: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Hidden by staff. The row stays so the author can be told what happened and why, and so the
     # decision is auditable; only readers other than the author and staff stop seeing it.
     hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -429,6 +601,7 @@ class Post(Base):
     # post's own text, as in the reference — a poll is a post that asks something, not a widget
     # with a title of its own. Votes are rows, so nothing here is a running total that can lie.
     poll_options: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    poll_duration_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # An outbound link the author attached on purpose, drawn as a card under the text.
     link_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     link_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -454,6 +627,39 @@ class Post(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+@event.listens_for(Post.content, "set")
+def _remember_post_content_length(post: Post, content: str, *_: object) -> None:
+    # Keep season tasks able to compare text length without giving the database plaintext.
+    post.content_length = len(content.strip())
+
+
+class PostPublication(Base):
+    """One client request per author, retained after deletion so retries cannot recreate it."""
+
+    __tablename__ = "post_publications"
+
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    client_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64))
+    post_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("posts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+
+class PostShareReceipt(Base):
+    """Preview has no per-share nonce. A short retry window protects the same delivery."""
+
+    __tablename__ = "post_share_receipts"
+    sender_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent: Mapped[int] = mapped_column(Integer)
 
 
 class PostView(Base):
@@ -493,7 +699,8 @@ class PostComment(Base):
         ForeignKey("posts.id", ondelete="CASCADE"), index=True
     )
     author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    content: Mapped[str] = mapped_column(String(1000))
+    content: Mapped[str] = mapped_column(EncryptedText("post-comment"))
+    content_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # A reply points at the comment it answers, which is what lets a thread collapse under it.
     parent_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("post_comments.id", ondelete="CASCADE"), nullable=True, index=True
@@ -507,6 +714,11 @@ class PostComment(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     hidden_reason: Mapped[str | None] = mapped_column(String(240), nullable=True)
+
+
+@event.listens_for(PostComment.content, "set")
+def _remember_comment_content_length(comment: PostComment, content: str, *_: object) -> None:
+    comment.content_length = len(content.strip())
 
 
 class PostCommentLike(Base):
@@ -562,13 +774,14 @@ class PostDraft(Base):
     community_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("communities.id", ondelete="CASCADE"), nullable=True
     )
-    content: Mapped[str] = mapped_column(Text, default="")
+    content: Mapped[str] = mapped_column(EncryptedText("post-draft"), default="")
     image_urls: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     video_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     file_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     file_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     poll_options: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    poll_duration_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
     link_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     link_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -715,6 +928,10 @@ class Chat(Base):
     invite_code: Mapped[str | None] = mapped_column(
         String(24), nullable=True, unique=True, index=True
     )
+    channel_handle: Mapped[str | None] = mapped_column(String(32), unique=True, index=True)
+    channel_description: Mapped[str | None] = mapped_column(String(500))
+    channel_reactions: Mapped[bool] = mapped_column(Boolean, default=True)
+    discussion_channel_id: Mapped[uuid.UUID | None] = mapped_column(unique=True, index=True)
     # Auto-delete is a property of the conversation, not of one reader: both sides watch the
     # same messages disappear. Zero means off, which is what every existing chat gets.
     autodelete_seconds: Mapped[int] = mapped_column(Integer, default=0)
@@ -728,7 +945,12 @@ class ChatMember(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     chat_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    is_channel_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     last_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What the other members are told, while the reader reads unseen (Premium «Нечиталка»).
+    # None means the same as `last_read_at`; a value is the read point frozen until the reader
+    # writes in the chat.
+    shown_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Pin, archive and "delete" are per-person views of a shared chat: my pinning it must
     # not move it for the other side, and my clearing it must not erase their history.
@@ -770,6 +992,16 @@ class ChatFolderItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ChatSendReceipt(Base):
+    __tablename__ = "chat_send_receipts"
+
+    message_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    chat_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("chats.id", ondelete="CASCADE"), index=True
+    )
+    sender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+
+
 class Message(Base):
     __tablename__ = "messages"
 
@@ -778,7 +1010,13 @@ class Message(Base):
         ForeignKey("chats.id", ondelete="CASCADE"), index=True
     )
     sender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    content: Mapped[str] = mapped_column(Text)
+    # The account remains the author for moderation, edits and delivery receipts.
+    # NULL keeps existing broadcasts under their channel name.
+    published_as_self: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    forwarded_channel: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content: Mapped[str] = mapped_column(EncryptedText("chat-message"))
+    premium_gift_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    premium_gift_stars: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # An attached image sits beside the text rather than inside it, so a picture and its
     # caption stay one message.
     media_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -815,6 +1053,22 @@ class Message(Base):
     gift_claimed_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # An offer to buy one of the recipient's gifts, posted into the direct chat so the seller
+    # answers it where the conversation already is. The card reads the offer's live state.
+    gift_offer_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gift_offers.id", ondelete="SET NULL"), nullable=True
+    )
+    # A thrown die: the face the server rolled. Rolled on the server so nobody can pick a six.
+    dice_value: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # A voice message (media_kind "voice"): how long it runs and the shape of its waveform, as
+    # the recorder measured it — 0..31 per bar, comma-separated — so the bubble draws at once.
+    voice_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    voice_peaks: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    # A sticker: the gift design whose animated artwork is the whole message. A video circle
+    # (media_kind "round") reuses `voice_duration_ms` for its length.
+    sticker: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # A send effect (🔥, 🎉 …) that plays over the message when it first appears.
+    effect: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # A story shared into the chat points at the story itself, so the bubble shows what it is
     # now — expired, or deleted by its author — instead of a copy that outlives the original.
     story_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -1203,6 +1457,9 @@ class Community(Base):
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     members_count: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Paid for in stars by the owner: until this moment the channel is shown among «Продвигаемые»
+    # on the channels page and marked «Продвигается» wherever it is listed.
+    promoted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class CommunityMember(Base):
@@ -1406,6 +1663,7 @@ class Gift(Base):
     # the upgrade fee rolls all three from the real pools, which is the moment it becomes a
     # collectible. Null means still plain, and `model_name` is empty while that holds.
     upgraded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    regular_paid_stars: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Set by the owner to sell outright. A listed item can be bought with one action instead
     # of only receiving offers, which is the difference between a market and a bid box.
     sale_price_stars: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -1418,6 +1676,25 @@ class Gift(Base):
     # Pinned items open the collection, newest pin first, however old the item itself is. This
     # is about order in the list; the showcase slots are about the two places on the header.
     pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Shown on this channel's «Подарки» tab. A channel cannot own anything, so the gift belongs
+    # to the channel's owner and only wears the channel's name while that person keeps it.
+    community_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("communities.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+
+@event.listens_for(Gift.owner_id, "set")
+def _gift_leaves_its_channel(target: Gift, value: Any, oldvalue: Any, _initiator: Any) -> None:
+    """
+    A gift keeps its identity and history. Its previous owner's channel, pin, visibility
+    and offer preferences belong to that owner. Apply normal collection defaults only
+    on a real change of owner, never on creation, a refresh or a same-owner assignment.
+    """
+    if oldvalue is not None and value != oldvalue and isinstance(oldvalue, uuid.UUID):
+        target.community_id = None
+        target.pinned_at = None
+        target.hidden_in_profile = False
+        target.offers_disabled = False
 
 
 class GiftModel(Base):
@@ -1437,6 +1714,7 @@ class GiftModel(Base):
     )
     price_stars: Mapped[int] = mapped_column(Integer, default=25)
     edition_size: Mapped[int] = mapped_column(Integer, default=1000)
+    last_regular_serial: Mapped[int | None] = mapped_column(Integer, nullable=True)
     model_name: Mapped[str] = mapped_column(String(80), default="Original")
     backdrop: Mapped[str] = mapped_column(String(80), default="Midnight")
     symbol: Mapped[str] = mapped_column(String(80), default="GRAM")
@@ -1520,6 +1798,225 @@ class GiftOffer(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Stars taken from the buyer when the offer was made and not yet paid out or returned.
+    # Offers from before holding existed carry 0 and are paid on acceptance, as they were.
+    held_stars: Mapped[int] = mapped_column(Integer, default=0)
+    # Past this the offer lapses and the held stars go back to the buyer.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class GiftAuction(Base):
+    """
+    An owner's lot: one gift, the highest bid when the timer runs out takes it.
+
+    Bids are paid when they are made and returned the moment they are beaten, so the leading
+    bid is always money already held — settling never has to ask a wallet for anything.
+    """
+
+    __tablename__ = "gift_auctions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    gift_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("gifts.id", ondelete="CASCADE"), index=True
+    )
+    seller_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    start_price: Mapped[int] = mapped_column(Integer)
+    current_bid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    current_bidder_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    bids_count: Mapped[int] = mapped_column(Integer, default=0)
+    # active, sold, unsold or cancelled.
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Referral(Base):
+    """
+    One friend brought by an invite link.
+
+    The friend «освоился» once they have visited on three days and done something — written,
+    liked or posted; then both sides get Premium days, once. From then on the inviter gets a
+    share of every Stars purchase the friend makes.
+    """
+
+    __tablename__ = "referrals"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    inviter_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    invitee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    qualified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    # False when the month's reward cap was already reached: counted, but no Premium.
+    rewarded: Mapped[bool] = mapped_column(Boolean, default=False)
+    earned_stars: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ReferralContestPrize(Base):
+    """A paid «Перевези друзей» place: one row per month and place, so a month pays once."""
+
+    __tablename__ = "referral_contest_prizes"
+    __table_args__ = (UniqueConstraint("month", "place", name="uq_referral_prize_place"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    month: Mapped[str] = mapped_column(String(7))
+    place: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    stars: Mapped[int] = mapped_column(Integer, default=0)
+    premium_days: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SeasonPass(Base):
+    """A bought Winter Pass: the full track or Lite, possibly a present from someone."""
+
+    __tablename__ = "season_passes"
+    __table_args__ = (UniqueConstraint("user_id", "season", "track", name="uq_season_pass"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    season: Mapped[str] = mapped_column(String(32), index=True)
+    # full or lite.
+    track: Mapped[str] = mapped_column(String(8))
+    bonus_levels: Mapped[int] = mapped_column(Integer, default=0)
+    price_stars: Mapped[int] = mapped_column(Integer, default=0)
+    gifted_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    bought_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PaydayWallet(Base):
+    """Non-transferable coupons, separate from the Stars wallet."""
+
+    __tablename__ = "payday_wallets"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    tickets: Mapped[int] = mapped_column(Integer, default=0)
+    streak: Mapped[int] = mapped_column(Integer, default=0)
+    last_claim_day: Mapped[date | None] = mapped_column(Date, nullable=True)
+    premium_grace_used: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SeasonInventory(Base):
+    """A season row that serializes purchases before they check remaining full passes."""
+
+    __tablename__ = "season_inventory"
+
+    season: Mapped[str] = mapped_column(String(32), primary_key=True)
+
+
+class SeasonProgress(Base):
+    """A person's experience in a season — shared by the full pass and Lite, as the tasks are."""
+
+    __tablename__ = "season_progress"
+    __table_args__ = (UniqueConstraint("user_id", "season", name="uq_season_progress"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    season: Mapped[str] = mapped_column(String(32))
+    xp: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class SeasonClaim(Base):
+    """
+    Something already paid: a task in a period («task:likes-2:2026-12-01») or a level's reward
+    («reward:full:35»). The unique key is what stops anything from being paid twice.
+    """
+
+    __tablename__ = "season_claims"
+    __table_args__ = (UniqueConstraint("user_id", "season", "key", name="uq_season_claim"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    season: Mapped[str] = mapped_column(String(32))
+    key: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GiftRelease(Base):
+    """
+    A round release: GRAM sells `total_gifts` new gifts of one design over `rounds` rounds.
+
+    At the end of each round the best bids win a gift each; the rest carry over. After the last
+    round whoever did not win gets their stars back. Bids are paid when made, so a winner's
+    stars are already in hand and a loser's are only ever returned.
+    """
+
+    __tablename__ = "gift_releases"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    model_slug: Mapped[str] = mapped_column(String(80), index=True)
+    title: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(String(300), default="")
+    total_gifts: Mapped[int] = mapped_column(Integer)
+    rounds: Mapped[int] = mapped_column(Integer)
+    round_minutes: Mapped[int] = mapped_column(Integer)
+    # A bid that enters the winning places this close to the end pushes the end back this far.
+    extension_seconds: Mapped[int] = mapped_column(Integer, default=300)
+    min_bid: Mapped[int] = mapped_column(Integer)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # scheduled, active, finished or cancelled.
+    status: Mapped[str] = mapped_column(String(16), default="scheduled", index=True)
+    current_round: Mapped[int] = mapped_column(Integer, default=0)
+    # The last round whose winners were picked: claimed before picking, so it happens once.
+    awarded_round: Mapped[int] = mapped_column(Integer, default=0)
+    round_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    gifts_left: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GiftReleaseBid(Base):
+    """One person's bid in a release; raised in place, so each person holds one at a time."""
+
+    __tablename__ = "gift_release_bids"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    release_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("gift_releases.id", ondelete="CASCADE"), index=True
+    )
+    bidder_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    amount: Mapped[int] = mapped_column(Integer)
+    # active, won or refunded.
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Ties go to whoever reached the amount first, so raising moves you behind earlier equals.
+    raised_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    won_round: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    gift_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gifts.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class GiftAuctionBid(Base):
+    __tablename__ = "gift_auction_bids"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    auction_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("gift_auctions.id", ondelete="CASCADE"), index=True
+    )
+    bidder_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    amount: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Notification(Base):
@@ -1535,7 +2032,7 @@ class Notification(Base):
     kind: Mapped[NotificationKind] = mapped_column(
         Enum(NotificationKind, native_enum=False, length=20)
     )
-    text: Mapped[str] = mapped_column(String(240))
+    text: Mapped[str] = mapped_column(EncryptedText("notification"))
     entity_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(

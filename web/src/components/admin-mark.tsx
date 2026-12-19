@@ -1,7 +1,7 @@
 "use client";
 
 import * as Popover from "@radix-ui/react-popover";
-import { Wrench } from "lucide-react";
+import { Wrench } from "@/components/icons";
 
 /**
  * The staff mark: a scalloped badge like the verification one, in the platform's violet and

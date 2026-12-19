@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, CheckCircle2, ExternalLink, EyeOff, Scale, Trash2, X } from "lucide-react";
+import { Ban, CheckCircle2, ExternalLink, EyeOff, Scale, Trash2, X } from "@/components/icons";
 import Link from "next/link";
 import { useState } from "react";
 import { api, type ReportAction } from "@/lib/api";

@@ -1,12 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search } from "lucide-react";
+import { Search } from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { nameColor } from "@/lib/profile-color";
+import { useLocale } from "@/lib/i18n";
+import { nickStyle } from "@/lib/profile-color";
 import type { User } from "@/lib/types";
 import { compactNumber } from "@/lib/utils";
 import { useToast } from "./ui/toast";
@@ -23,6 +24,7 @@ import { VerifiedMark } from "./verified-mark";
  * puts here, and both of which duplicated a place that already exists in the rail.
  */
 const POSTS_PLURAL = ["post", "posts", "posts"];
+const POSTS_PLURAL_RU = ["пост", "поста", "постов"];
 
 function plural(count: number, forms: string[]) {
   const mod100 = count % 100;
@@ -35,6 +37,7 @@ function plural(count: number, forms: string[]) {
 
 export function ContextRail() {
   const router = useRouter();
+  const { t, locale } = useLocale();
   const [query, setQuery] = useState("");
   const { data: trends = [] } = useQuery({ queryKey: ["trends"], queryFn: () => api.trends(5) });
   const { data: people = [] } = useQuery({
@@ -56,12 +59,12 @@ export function ContextRail() {
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-[#8b8f98]"
-          placeholder="People, posts, @handles"
+          placeholder={t("People, posts, @handles")}
         />
       </form>
 
       <section className="surface mt-6 overflow-hidden p-0">
-        <h2 className="m-0 px-4 pb-1 pt-4 text-[19px] font-extrabold">What&apos;s happening</h2>
+        <h2 className="m-0 px-4 pb-1 pt-4 text-[19px] font-extrabold">{t("What's happening")}</h2>
         {trends.length ? (
           trends.map((trend) => (
             <Link
@@ -70,45 +73,45 @@ export function ContextRail() {
               className="block px-4 py-2.5 transition-colors hover:bg-[#17171d]"
             >
               <span className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--faint)]">
-                Trending
+                {t("Trending")}
               </span>
               <span className="mt-0.5 block truncate text-[15px] font-bold">#{trend.tag}</span>
               <span className="block text-[13px] text-[var(--muted)]">
-                {compactNumber(trend.posts_count)} {plural(trend.posts_count, POSTS_PLURAL)}
+                {compactNumber(trend.posts_count)} {plural(trend.posts_count, locale === "ru" ? POSTS_PLURAL_RU : POSTS_PLURAL)}
               </span>
             </Link>
           ))
         ) : (
-          <p className="m-0 px-4 pb-4 text-sm text-[var(--muted)]">Nothing has taken off yet.</p>
+          <p className="m-0 px-4 pb-4 text-sm text-[var(--muted)]">{t("Nothing has taken off yet.")}</p>
         )}
         <Link
           href="/discover"
           className="flex min-h-11 items-center px-4 text-sm font-semibold text-[var(--link)] transition-colors hover:bg-[#17171d]"
         >
-          Show more
+          {t("Show more")}
         </Link>
       </section>
 
       <section className="surface mt-4 overflow-hidden p-0">
-        <h2 className="m-0 px-4 pb-2 pt-4 text-[19px] font-extrabold">Who to follow</h2>
+        <h2 className="m-0 px-4 pb-2 pt-4 text-[19px] font-extrabold">{t("Who to follow")}</h2>
         {people.slice(0, 5).map((person) => (
           <SuggestedRow key={person.id} person={person} />
         ))}
         {people.length ? null : (
-          <p className="m-0 px-4 pb-4 text-sm text-[var(--muted)]">No one to suggest — for now.</p>
+          <p className="m-0 px-4 pb-4 text-sm text-[var(--muted)]">{t("No one to suggest — for now.")}</p>
         )}
         <Link
           href="/discover"
           className="flex min-h-11 items-center px-4 text-sm font-semibold text-[var(--link)] transition-colors hover:bg-[#17171d]"
         >
-          Show more
+          {t("Show more")}
         </Link>
       </section>
 
       <p className="mt-8 px-2 text-xs leading-5 text-[#858792]">
-        GRAM · local build
+        GRAM · {t("local build")}
         <br />
-        Collections · Privacy
+        {t("Collections")} · {t("Privacy")}
       </p>
     </aside>
   );
@@ -118,6 +121,7 @@ export function ContextRail() {
 function SuggestedRow({ person }: { person: User }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { locale } = useLocale();
   const follow = useMutation({
     mutationFn: () => api.follow(person.username),
     onSuccess: async () => {
@@ -145,7 +149,7 @@ function SuggestedRow({ person }: { person: User }) {
           <span className="flex items-center gap-1">
             <span
               className="truncate text-[15px] font-bold"
-              style={{ color: nameColor(person.profile_color) }}
+              style={nickStyle(person)}
             >
               {person.display_name}
             </span>
@@ -164,7 +168,7 @@ function SuggestedRow({ person }: { person: User }) {
         disabled={follow.isPending}
         className="h-8 flex-none rounded-full bg-white px-3.5 text-[13px] font-bold text-black transition active:scale-95 disabled:opacity-60"
       >
-        Follow
+        {locale === "ru" ? "Читать" : "Follow"}
       </button>
     </div>
   );

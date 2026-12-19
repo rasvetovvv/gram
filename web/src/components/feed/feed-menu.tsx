@@ -16,9 +16,10 @@ import {
   Star,
   Users,
   UsersRound
-} from "lucide-react";
+} from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useLocale } from "@/lib/i18n";
 import { api } from "@/lib/api";
 import { rememberAccount } from "@/lib/accounts";
 import type { AccountSlot } from "@/lib/types";
@@ -45,6 +46,7 @@ const ROW =
 const RULE = "my-1 h-px border-0 bg-white/[0.08]";
 
 export function FeedMenu() {
+  const { t } = useLocale();
   const router = useRouter();
   const queryClient = useQueryClient();
   const { notify } = useToast();
@@ -111,7 +113,7 @@ export function FeedMenu() {
             className={ROW}
             onSelect={() => {
               // The current account stays parked, so this adds one instead of replacing it.
-              clearSession();
+              clearSession(true);
               queryClient.clear();
               router.push("/login");
             }}
@@ -172,7 +174,7 @@ export function FeedMenu() {
               </DropdownMenu.Item>
               <DropdownMenu.Item className={ROW} onSelect={() => router.push("/communities")}>
                 <Users size={20} className="flex-none" />
-                Communities
+                {t("Communities")}
               </DropdownMenu.Item>
               <DropdownMenu.Item className={ROW} onSelect={() => openPremium()}>
                 <Crown size={20} className="flex-none text-[var(--premium)]" />

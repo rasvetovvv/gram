@@ -1,0 +1,10 @@
+{
+  "main.py": {
+    "before": "77d0faf01ee58e6af39650fb33a0794cbb337ed6afe9fbbd0c629d9bdc8b8143",
+    "after": "c190519472c32fe2ec3f5d812652ee370acd714552d4e4104594474161e86fdc"
+  },
+  "native_verification.py": {
+    "before": "ABSENT",
+    "after": "18fcbb3a61af455c4def3db2900829e28e1a9dd92de9efa5a822c8349630fe81"
+  }
+}

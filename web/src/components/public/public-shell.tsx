@@ -1,11 +1,14 @@
-import { ArrowUpRight } from "lucide-react";
+import { SITE_HOST } from "@/lib/seo";
+import { ArrowUpRight } from "@/components/icons";
 import Link from "next/link";
 
 import styles from "./public-info.module.css";
 
 const TOP_LINKS = [
   { href: "/features", label: "Features" },
+  { href: "/apps", label: "Apps" },
   { href: "/security", label: "Security" },
+  { href: "/developers", label: "Developers" },
   { href: "/help", label: "Help Center" },
   { href: "/faq", label: "FAQ" }
 ];
@@ -63,16 +66,11 @@ export function PublicInfoShell({ children }: { children: React.ReactNode }) {
 
       <footer className={styles.footer}>
         <div className={styles.footerInner}>
-          <div className={styles.footerIntro}>
-            <PublicBrand />
-            <p>
-              A social messenger for conversations, communities, creators, and digital collections.
-            </p>
-          </div>
           <div className={styles.footerColumn}>
-            <strong>About GRAM</strong>
+            <PublicBrand />
             <Link href="/about">About the service</Link>
             <Link href="/features">Features</Link>
+            <Link href="/apps">Apps</Link>
             <Link href="/security">Security</Link>
             <Link href="/glossary">Glossary</Link>
           </div>
@@ -84,23 +82,25 @@ export function PublicInfoShell({ children }: { children: React.ReactNode }) {
             <Link href="/community-guidelines">Community Guidelines</Link>
           </div>
           <div className={styles.footerColumn}>
-            <strong>For rights holders</strong>
-            <Link href="/report?type=copyright">DMCA / copyright</Link>
-            <Link href="/report?type=trademark">Trademark</Link>
-            <Link href="/report?type=privacy">Data request</Link>
-            <Link href="/creator-terms">Creator Terms</Link>
+            <strong>For developers</strong>
+            <Link href="/developers">Overview</Link>
+            <Link href="/developers/client-api">Client API</Link>
+            <Link href="/developers/realtime">Realtime</Link>
+            <Link href="/protocol">GRAM Wire</Link>
+            <Link href="/status">Service status</Link>
           </div>
           <div className={styles.footerColumn}>
-            <strong>Documents</strong>
+            <strong><Link href="/documents">Documents</Link></strong>
             {LEGAL_LINKS.map((item) => (
               <Link key={item.href} href={item.href}>
                 {item.label}
               </Link>
             ))}
+            <Link href="/report?type=copyright">Copyright and trademark requests</Link>
           </div>
         </div>
         <div className={styles.footerBottom}>
-          © 2026 GRAM · Documents apply to the service at vexory.xyz
+          © 2026 GRAM · Documents apply to the service at {SITE_HOST}
         </div>
       </footer>
     </div>

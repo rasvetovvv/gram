@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from sqlalchemy import inspect, select, text, update
+from sqlalchemy import event, inspect, select, text, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -23,7 +23,23 @@ class Base(DeclarativeBase):
 
 def build_engine(url: str = DATABASE_URL) -> AsyncEngine:
     """Create an engine suitable for PostgreSQL and test SQLite alike."""
-    return create_async_engine(url, pool_pre_ping=not url.startswith("sqlite"))
+    built = create_async_engine(url, pool_pre_ping=not url.startswith("sqlite"))
+    if url.startswith("sqlite"):
+        event.listen(built.sync_engine, "connect", _unicode_lower)
+    return built
+
+
+def _unicode_lower(dbapi_connection: object, _record: object) -> None:
+    """Make SQLite's `lower()` fold every alphabet, as Postgres does.
+
+    The built-in one folds ASCII only, so a local search for «редкий» missed «Редкий» while the
+    server found it. Overriding the function keeps every `func.lower(...)` query the same on both.
+    """
+    dbapi_connection.create_function("lower", 1, _lower)  # type: ignore[attr-defined]
+
+
+def _lower(value: object) -> object:
+    return value.lower() if isinstance(value, str) else value
 
 
 engine = build_engine()
@@ -43,7 +59,21 @@ async def create_schema(target_engine: AsyncEngine = engine) -> None:
     async with target_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
         await connection.run_sync(_add_missing_columns)
+        await connection.run_sync(_prepare_encrypted_columns)
         await connection.run_sync(_repair_orphans)
+
+
+def _prepare_encrypted_columns(connection: Connection) -> None:
+    if connection.dialect.name == "postgresql":
+        inspector = inspect(connection)
+        for table, field in (("notifications", "text"), ("post_comments", "content")):
+            if any(c["name"] == field and getattr(c["type"], "length", None)
+                   for c in inspector.get_columns(table)):
+                connection.execute(text(f"ALTER TABLE {table} ALTER COLUMN {field} TYPE TEXT"))
+    for table, field in (("messages", "media_url"), ("messages", "file_url"), ("posts", "author_id")):
+        connection.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_{field} ON {table} ({field})"))
+    connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_chats_channel_handle ON chats (channel_handle)"))
+    connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_chats_discussion_channel_id ON chats (discussion_channel_id)"))
 
 
 # Statements that fix rows nothing else will, run on every start because they are cheap and

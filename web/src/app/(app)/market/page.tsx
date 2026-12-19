@@ -1,6 +1,6 @@
 "use client";
 
-import { AtSign, Phone } from "lucide-react";
+import { AtSign, Phone } from "@/components/icons";
 import { useState } from "react";
 import { useLocale } from "@/lib/i18n";
 import { UsernameMarket } from "@/components/market/username-market";

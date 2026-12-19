@@ -1,7 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import "@fontsource-variable/inter";
+import "@fontsource-variable/rubik";
+import "@fontsource-variable/onest";
+import "@/lib/name-fonts";
 import "./globals.css";
 import { Providers } from "@/components/providers";
+import { HorizontalScrollAssist } from "@/components/ui/horizontal-scroll-assist";
 import { JsonLd } from "@/components/seo/json-ld";
 import {
   SITE_DESCRIPTION,
@@ -68,7 +71,7 @@ export const metadata: Metadata = {
  * small screens, which is the size iOS stops zooming at.
  */
 export const viewport: Viewport = {
-  themeColor: "#000000",
+  themeColor: "#0a0a0a",
   colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
@@ -90,7 +93,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         {/* Site-wide identity for crawlers and answer engines. Per-page nodes (FAQPage, HowTo,
             ContactPage, breadcrumbs) reference these by @id instead of repeating them. */}
         <JsonLd nodes={[organizationSchema(), websiteSchema(), applicationSchema()]} />
-        <Providers>{children}</Providers>
+        <Providers>
+          <HorizontalScrollAssist />
+          {children}
+        </Providers>
       </body>
     </html>
   );

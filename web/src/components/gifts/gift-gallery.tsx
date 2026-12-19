@@ -1,6 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -11,10 +12,11 @@ import {
   Crown,
   Eye,
   EyeOff,
-  Gem,
+  Flame,
   Gift,
   History,
   Link as LinkIcon,
+  MoreHorizontal,
   Pin,
   PinOff,
   Send,
@@ -23,23 +25,30 @@ import {
   Sparkles,
   Star,
   Tag,
+  Trash2,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { api } from "@/lib/api";
+import { useLocale } from "@/lib/i18n";
+import { GiftAuctionFold } from "./gift-auction-fold";
+import { GiftChannelFold } from "./gift-channel-fold";
+import { OfferLengthPicker, type OfferHours } from "./gift-offer-length";
+import { nickStyle } from "@/lib/profile-color";
 import type { Gift as GiftType } from "@/lib/types";
 import { plural, relativeTime } from "@/lib/utils";
-import { BottomSheet } from "../ui/bottom-sheet";
 import { UserAvatar } from "../user-avatar";
+import { useToast } from "../ui/toast";
 import { GiftImage, giftArtProps } from "./gift-image";
 import { GiftBackdrop } from "./gift-art";
 import { GiftArtCredit } from "./gift-art-credit";
 import { GiftMarketPanel } from "./gift-market-panel";
 import { GiftPurchaseSheet } from "./gift-purchase-sheet";
+import { GiftCraftSheet, GiftUpgradeCeremony } from "./gift-forge";
 import { GiftUpgrade } from "./gift-upgrade";
 import { OffersPanel } from "./offers-panel";
 
@@ -83,6 +92,7 @@ const labels: Record<GiftType["rarity"], string> = {
 export function GiftGallery({ recipient, inSheet = false }: { recipient?: string; inSheet?: boolean } = {}) {
   const [scope, setScope] = useState<"all" | "mine">(recipient ? "mine" : "all");
   const [buyOpen, setBuyOpen] = useState(false);
+  const [craftOpen, setCraftOpen] = useState(false);
   const { data: gifts = [], isLoading } = useQuery({
     queryKey: ["gifts"],
     queryFn: () => api.gifts(),
@@ -154,8 +164,15 @@ export function GiftGallery({ recipient, inSheet = false }: { recipient?: string
           <ShoppingBag size={18} />
           {recipient ? `Buy a gift for @${recipient}` : "Buy a gift for yourself or someone else"}
         </button>
+        {recipient ? null : (
+          <button type="button" className="forge-entry mt-2 w-full" onClick={() => setCraftOpen(true)}>
+            <Flame size={18} weight="fill" />
+            Craft a gift on the anvil: up to 4 gifts, the more the likelier
+          </button>
+        )}
       </div>
       <GiftPurchaseSheet recipient={recipient} open={buyOpen} onOpenChange={setBuyOpen} />
+      <GiftCraftSheet open={craftOpen} onOpenChange={setCraftOpen} />
       {recipient ? (
         <section className="mx-3 mb-3 sm:mx-5">
           <div className="flex items-center gap-3 rounded-[20px] bg-[#121216] p-3 shadow-[inset_0_0_0_1px_#2a2a33]">
@@ -301,7 +318,7 @@ export function GiftCard({
           ) : null}
           {gift.upgraded === false ? (
             <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[0.55rem] font-bold text-white">
-              {mine ? "Upgrade" : "Standard"}
+              {mine && gift.can_upgrade !== false ? "Upgrade" : "Standard"}
             </span>
           ) : mine ? (
             <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[0.55rem] font-bold text-white">
@@ -433,6 +450,9 @@ function GiftDialog({
   const [confirmTransfer, setConfirmTransfer] = useState(Boolean(recipient));
   const [feedback, setFeedback] = useState("");
   const mine = gift.is_owned_by_me || gift.owner_username === me;
+  const regular = gift.category === "regular";
+  const transferable = gift.upgraded === true && !regular;
+  const transferFee = gift.transfer_fee_stars ?? 25;
   const provenance = useQuery({
     queryKey: ["gift-provenance", gift.id],
     queryFn: () => api.giftProvenance(gift.id),
@@ -441,7 +461,7 @@ function GiftDialog({
   const offers = useQuery({
     queryKey: ["gift-offers", gift.id],
     queryFn: () => api.giftOffers(gift.id),
-    enabled: open && mine,
+    enabled: open && mine && !regular,
   });
   const transferForm = useForm<z.infer<typeof transferSchema>>({
     resolver: zodResolver(transferSchema),
@@ -462,18 +482,24 @@ function GiftDialog({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["gifts"] }),
         queryClient.invalidateQueries({ queryKey: ["me"] }),
+        queryClient.invalidateQueries({ queryKey: ["stars-wallet"] }),
+        queryClient.invalidateQueries({ queryKey: ["stars"] }),
+        queryClient.invalidateQueries({ queryKey: ["messages"] }),
       ]);
       close();
     },
   });
+  const [offerHours, setOfferHours] = useState<OfferHours>(24);
   const offer = useMutation({
     mutationFn: ({ stars_amount }: z.output<typeof offerSchema>) =>
-      api.makeGiftOffer(gift.id, stars_amount),
+      api.makeGiftOffer(gift.id, stars_amount, offerHours),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ["gift-offers", gift.id],
-      });
-      setFeedback("Offer sent to the owner");
+      await Promise.all(
+        [["gift-offers", gift.id], ["gift-offers-outgoing"], ["me"], ["stars-wallet"]].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      );
+      setFeedback(t("Offer sent to the owner"));
       offerForm.reset();
     },
   });
@@ -489,7 +515,7 @@ function GiftDialog({
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),
       ]);
       if (variables.action === "accept") close();
-      else setFeedback("Offer declined");
+      else setFeedback(t("Offer declined"));
     },
   });
   const showcase = useMutation({
@@ -512,6 +538,33 @@ function GiftDialog({
     name: "to_username",
   });
   const [askPrice, setAskPrice] = useState(String(Math.max(gift.value_stars ?? 100, 1)));
+  const [ceremonyOpen, setCeremonyOpen] = useState(false);
+  const [craftOpen, setCraftOpen] = useState(false);
+  const [justUpgraded, setJustUpgraded] = useState(false);
+  const [offerOpen, setOfferOpen] = useState(false);
+  const [valueInfo, setValueInfo] = useState(false);
+  const { locale, t } = useLocale();
+  const ru = locale === "ru";
+  const { notify } = useToast();
+  const [openedAt] = useState(Date.now);
+  const [disposal, setDisposal] = useState<"exchange" | "delete" | null>(null);
+  const dispose = useMutation({
+    mutationFn: async (action: "exchange" | "delete") =>
+      action === "exchange" ? api.exchangeGift(gift.id) : api.discardGift(gift.id),
+    onSuccess: async (result) => {
+      notify(
+        result
+          ? ru ? `Начислено ${result.credited_stars} ★` : `${result.credited_stars} ★ credited`
+          : ru ? "Подарок удалён" : "Gift deleted",
+        { variant: "success" },
+      );
+      close();
+      await Promise.all(
+        [["gift", gift.id], ["gifts"], ["me"], ["profile"], ["community-gifts"], ["stars-wallet"], ["stars"], ["messages"]]
+          .map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
+    },
+  });
   const upgrade = useMutation({
     mutationFn: () => api.upgradeGift(gift.id),
     onSuccess: async (updated) => {
@@ -528,11 +581,13 @@ function GiftDialog({
     onError: (error: Error) => setFeedback(error.message),
   });
   const listing = useMutation({
-    mutationFn: (price: number | null) => api.setGiftListing(gift.id, price),    onSuccess: async (updated) => {
+    mutationFn: (price: number | null) => api.setGiftListing(gift.id, price),
+    onSuccess: async (updated) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["gifts"] }),
         queryClient.invalidateQueries({ queryKey: ["gift", gift.id] }),
         queryClient.invalidateQueries({ queryKey: ["gift-market"] }),
+        queryClient.invalidateQueries({ queryKey: ["gift-resale"] }),
         queryClient.invalidateQueries({ queryKey: ["gift-catalog"] }),
         queryClient.invalidateQueries({ queryKey: ["gift-design"] }),
       ]);
@@ -600,12 +655,15 @@ function GiftDialog({
     },
   });
   const buyNow = useMutation({
-    mutationFn: () => api.buyGift(gift.id),
+    mutationFn: () => api.buyGift(gift.id, gift.sale_price_stars ?? undefined),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["gifts"] }),
         queryClient.invalidateQueries({ queryKey: ["gift", gift.id] }),
         queryClient.invalidateQueries({ queryKey: ["gift-market"] }),
+        queryClient.invalidateQueries({ queryKey: ["gift-resale"] }),
+        queryClient.invalidateQueries({ queryKey: ["gift-design"] }),
+        queryClient.invalidateQueries({ queryKey: ["gift-catalog"] }),
         queryClient.invalidateQueries({ queryKey: ["me"] }),
         queryClient.invalidateQueries({ queryKey: ["stars-wallet"] }),
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),
@@ -619,605 +677,470 @@ function GiftDialog({
     typeof window === "undefined" ? `/gift/${gift.id}` : `${window.location.origin}/gift/${gift.id}`;
   async function copyLink() {
     await navigator.clipboard.writeText(permalink);
-    setFeedback("Gift link copied");
+    setFeedback(t("Gift link copied"));
   }
   /** The header's buttons lead to the sections that need a recipient or a price. */
   function jumpTo(id: string) {
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
+  const accent = gift.accent ?? "#8b5cf6";
+  const total = gift.edition_size ?? gift.supply;
+  const owner = gift.owner;
+  const plain = gift.upgraded === false;
+  const subtitle = regular ? (ru ? "Обычный подарок" : "Regular gift")
+    : plain ? t(labels[gift.rarity]) : (gift.model ?? gift.model_name ?? "");
+  const exchangeUntil = gift.exchange_until ? new Date(gift.exchange_until) : null;
+  const exchangeAmount = gift.exchange_stars;
+  const exchangeAvailable = Boolean(exchangeAmount && exchangeUntil && exchangeUntil.getTime() > openedAt);
+  const exchangeLabel = ru ? `Обменять на ${exchangeAmount} ★` : `Exchange for ${exchangeAmount} ★`;
+  const deleteLabel = ru ? "Удалить подарок" : "Delete gift";
+  const history = provenance.data ?? [];
+
   return (
-    <BottomSheet
-      open={open}
-      onOpenChange={(next) => (next ? null : close())}
-      title={`${gift.name} #${gift.serial_number}`}
-      description="Properties, owner and history of the collectible gift."
-      className="!px-0"
-    >
-      <div className="-mx-4">
-        {/*
-          One surface, not two. The panel used to paint a gradient of its own and then draw the
-          gift's tile inside it, so a collectible read as a card sitting on a card. The backdrop
-          *is* the header now — its ramp and its tiled symbol run edge to edge — and the sticker
-          arrives bare on top of it, the way the reference composes it.
-        */}
-        <GiftBackdrop
-          design={gift.design_slug ?? gift.slug.replace(/-\d+$/, "")}
-          pattern={gift.upgraded === false ? null : (gift.symbol ?? gift.pattern ?? null)}
-          accent={gift.accent}
-          backdropEdge={gift.backdrop_edge}
-          patternColor={gift.pattern_color}
-          className="flex min-h-[300px] flex-col items-center justify-center p-8 text-center"
-        >
-          <GiftUpgrade
-            gift={gift}
-            size={190}
-            canUpgrade={mine}
-            pending={upgrade.isPending}
-            justUpgraded={upgrade.isSuccess}
-            bare
-            onUpgrade={() => upgrade.mutate()}
-          />
-          <h2 className="relative mb-0 mt-4 text-2xl font-extrabold">
+    <Dialog.Root open={open} onOpenChange={(next) => (next ? null : close())}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="gift-popup-overlay" />
+        <Dialog.Content className="gift-popup" aria-describedby={undefined}>
+          <Dialog.Title className="sr-only">
             {gift.name} #{gift.serial_number}
-          </h2>
-          <p className="relative mb-0 mt-1 text-sm text-white/80">
-            {gift.model ?? labels[gift.rarity]}
-          </p>
-          {gift.message ? (
-            <p className="relative mb-0 mt-3 max-w-[34ch] rounded-[16px] bg-black/45 px-3.5 py-2 text-sm leading-5 text-white/90">
-              «{gift.message}»
-              <span className="mt-1 block text-[12px] text-white/60">
-                {gift.sender_hidden
-                  ? "The sender hid their name"
-                  : gift.sender
-                    ? `from ${gift.sender.display_name}`
-                    : null}
-              </span>
-            </p>
-          ) : null}
-          {/* The owner's three moves, on the backdrop where the reference puts them. */}
-          {mine ? (
-            <div className="relative mt-5 grid w-full max-w-[420px] grid-cols-3 gap-2">
-              <HeroAction icon={<Send size={16} />} label="transfer" onClick={() => jumpTo("gift-transfer")} />
-              <HeroAction
-                icon={<Crown size={16} />}
-                label={gift.showcased_as === "name" ? "remove" : "wear"}
-                onClick={() =>
-                  gift.showcased_as === "name" ? unpin.mutate("name") : showcase.mutate("name")
-                }
-                pending={showcase.isPending || unpin.isPending}
-              />
-              <HeroAction icon={<Tag size={16} />} label="sell" onClick={() => jumpTo("gift-sale")} />
-            </div>
-          ) : null}
-          <div className="absolute right-4 top-4 flex items-center gap-2">
-            {/* A collectible has an address of its own, so it can be sent to somebody to look at. */}
-            <button
-              type="button"
-              onClick={() => copyLink()}
-              aria-label="Copy gift link"
-              className="icon-button bg-black/40 text-white hover:bg-black/60"
+          </Dialog.Title>
+          <Dialog.Close type="button" className="gift-popup-close" aria-label={ru ? "Закрыть подарок" : "Close gift"}>
+            <X size={21} weight="bold" />
+          </Dialog.Close>
+          <div className="gift-popup-scroll">
+            {/* The gift's own backdrop is the header: its ramp and tiled symbol edge to edge. */}
+            <GiftBackdrop
+              design={gift.design_slug ?? gift.slug.replace(/-\d+$/, "")}
+              pattern={plain ? null : (gift.symbol ?? gift.pattern ?? null)}
+              accent={gift.accent}
+              backdropEdge={gift.backdrop_edge}
+              patternColor={gift.pattern_color}
+              className="gift-popup-hero"
             >
-              <LinkIcon size={18} />
-            </button>
-            <Dialog.Close className="icon-button bg-black/40 text-white" aria-label="Close">
-              <X size={20} />
-            </Dialog.Close>
-          </div>
-        </GiftBackdrop>
-        <div className="p-4">
-          <div className="overflow-hidden rounded-[20px] bg-[#17171d] shadow-[inset_0_0_0_1px_var(--line)]">
-            <DetailRow label="Type">
-              <strong>Collectible</strong>
-            </DetailRow>
-            <DetailRow label="Owner">
-                {gift.owner_username ? (
-                  <Link
-                    href={`/u/${gift.owner_username}`}
-                    className="font-bold text-[var(--link)]"
-                  >
-                    @{gift.owner_username}
-                  </Link>
-                ) : (
-                  <span className="text-[var(--muted)]">Loading…</span>
-                )}
-              </DetailRow>
-              {/*
-                Who gave it, and not only when they left a note. A gift is a gift because
-                somebody chose it: reading the row said "collectible item" and nothing
-                about the person. Opening one I gave says so, even if I hid my name from its
-                owner — I am not hiding it from myself.
-              */}
-              {gift.sender || gift.sender_hidden || gift.sent_by_me ? (
-                <DetailRow label="Gifted by">
-                  {gift.sent_by_me ? (
-                    <span className="flex items-center gap-1.5">
-                      <strong>You</strong>
-                      {gift.sender_hidden ? (
-                        <span className="text-[12px] text-[var(--muted)]">
-                          (name hidden from the owner)
-                        </span>
-                      ) : null}
-                    </span>
-                  ) : gift.sender ? (
-                    <Link
-                      href={`/u/${gift.sender.username}`}
-                      className="font-bold text-[var(--link)]"
-                    >
-                      @{gift.sender.username}
+              <span className="gift-hero-float relative">
+                <GiftUpgrade
+                  gift={gift}
+                  size={156}
+                  canUpgrade={mine && gift.can_upgrade !== false}
+                  pending={upgrade.isPending}
+                  justUpgraded={upgrade.isSuccess || justUpgraded}
+                  bare
+                  onUpgrade={() => setCeremonyOpen(true)}
+                />
+              </span>
+              <h2 className="gift-popup-title">
+                {gift.name} #{gift.serial_number.toLocaleString("en-US")}
+              </h2>
+              {subtitle ? <p className="gift-popup-subtitle">{subtitle}</p> : null}
+              {gift.message ? (
+                <p className="gift-popup-note">
+                  «{gift.message}»
+                  <span>
+                    {gift.sender_hidden
+                      ? t("The sender hid their name")
+                      : gift.sender
+                        ? `${t("from")} ${gift.sender.display_name}`
+                        : null}
+                  </span>
+                </p>
+              ) : null}
+              {mine && !regular ? (
+                <div className="relative mt-4 grid w-full max-w-[420px] grid-cols-2 gap-2 min-[420px]:grid-cols-4">
+                  {transferable && <HeroAction icon={<Send size={16} />} label={t("transfer")} onClick={() => jumpTo("gift-transfer")} />}
+                  <HeroAction
+                    icon={<Crown size={16} />}
+                    label={gift.showcased_as === "name" ? t("remove") : t("wear")}
+                    onClick={() => (gift.showcased_as === "name" ? unpin.mutate("name") : showcase.mutate("name"))}
+                    pending={showcase.isPending || unpin.isPending}
+                  />
+                  <HeroAction icon={<Tag size={16} />} label={t("sell")} onClick={() => jumpTo("gift-sale")} />
+                  <HeroAction icon={<Flame size={16} weight="fill" />} label={t("craft")} onClick={() => setCraftOpen(true)} />
+                </div>
+              ) : null}
+              <GiftUpgradeCeremony
+                gift={gift}
+                open={ceremonyOpen}
+                onOpenChange={setCeremonyOpen}
+                onUpgraded={(updated) => {
+                  setJustUpgraded(true);
+                  setFeedback(`${t("Rolled model")} «${updated.model ?? updated.model_name}»`);
+                }}
+              />
+              <GiftCraftSheet open={craftOpen} onOpenChange={setCraftOpen} preselect={gift.id} />
+              <DropdownMenu.Root modal={false}>
+                <DropdownMenu.Trigger asChild>
+                  <button type="button" className="gift-popup-more" aria-label={t("More")}>
+                    <MoreHorizontal size={20} weight="bold" />
+                  </button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content align="end" sideOffset={8} collisionPadding={10} className="gift-popup-menu">
+                    <DropdownMenu.Item className="gift-popup-menu-item" onSelect={() => void copyLink()}>
+                      <LinkIcon size={17} />
+                      {t("Copy link")}
+                    </DropdownMenu.Item>
+                    {mine ? (
+                      <>
+                        <DropdownMenu.Item
+                          className="gift-popup-menu-item"
+                          disabled={gift.hidden_in_profile}
+                          onSelect={() => (gift.showcased_as === "featured" ? unpin.mutate("featured") : showcase.mutate("featured"))}
+                        >
+                          <Sparkles size={17} />
+                          {gift.showcased_as === "featured" ? t("Remove from header") : t("Put in header")}
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Item className="gift-popup-menu-item" onSelect={() => pin.mutate(!gift.is_pinned)}>
+                          {gift.is_pinned ? <PinOff size={17} /> : <Pin size={17} />}
+                          {gift.is_pinned ? t("Unpin from collection") : t("Pin to collection")}
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Item className="gift-popup-menu-item" onSelect={() => visibility.mutate(!gift.hidden_in_profile)}>
+                          {gift.hidden_in_profile ? <Eye size={17} /> : <EyeOff size={17} />}
+                          {gift.hidden_in_profile ? t("Show on profile") : t("Hide from profile")}
+                        </DropdownMenu.Item>
+                        {!regular && (
+                          <DropdownMenu.Item className="gift-popup-menu-item" onSelect={() => offersClosed.mutate(!gift.offers_disabled)}>
+                            {gift.offers_disabled ? <HandCoins size={17} /> : <Ban size={17} />}
+                            {gift.offers_disabled ? t("Allow price offers") : t("Don't offer me a price")}
+                          </DropdownMenu.Item>
+                        )}
+                      </>
+                    ) : null}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            </GiftBackdrop>
+
+            <div className="gift-popup-body">
+              <div className="gift-table">
+                <GiftRow label={t("Type")}>{plain ? t("Regular") : t("Collectible")}</GiftRow>
+                <GiftRow label={t("Owner")}>
+                  {owner ? (
+                    <Link href={`/u/${owner.username}`} className="gift-table-person" onClick={close}>
+                      <UserAvatar src={owner.avatar_url} name={owner.display_name} size={26} ringColor="transparent" />
+                      <span className="truncate" style={nickStyle(owner)}>{owner.display_name}</span>
+                    </Link>
+                  ) : gift.owner_username ? (
+                    <Link href={`/u/${gift.owner_username}`} className="gift-table-person" onClick={close}>
+                      @{gift.owner_username}
                     </Link>
                   ) : (
-                    <span className="text-[var(--muted)]">Name hidden</span>
+                    <span className="text-[var(--muted)]">…</span>
                   )}
-                </DetailRow>
-              ) : null}
-              <DetailRow label="Model">
-                <strong>{gift.model ?? "Original"}</strong>
-                <Rarity
-                  value={traitNumber(
-                    gift,
-                    "model_rarity_percent",
-                    gift.model_rarity_percent,
-                  )}
-                />
-              </DetailRow>
-              <DetailRow label="Symbol">
-                <strong>{gift.symbol ?? "GRAM"}</strong>
-                <Rarity
-                  value={traitNumber(
-                    gift,
-                    "symbol_rarity_percent",
-                    gift.symbol_rarity_percent,
-                  )}
-                />
-              </DetailRow>
-              <DetailRow label="Background">
-                <strong>
-                  {gift.backdrop ?? gift.background ?? "Midnight"}
-                </strong>
-                <Rarity
-                  value={traitNumber(
-                    gift,
-                    "backdrop_rarity_percent",
-                    gift.background_rarity_percent,
-                  )}
-                />
-              </DetailRow>
-              <DetailRow label="Issue">
-                <strong>
-                  #{gift.serial_number}
-                  {gift.edition_size ?? gift.supply ? ` of ${gift.edition_size ?? gift.supply}` : ""}
-                </strong>
-              </DetailRow>
-              <DetailRow label="Value">
-                <strong className="text-[var(--stars)]">
-                  ★ {gift.value_stars ?? 0}
-                </strong>
-              </DetailRow>
-            </div>
-            {gift.description ? (
-              <p className="mt-4 text-sm leading-6 text-[var(--muted)]">
-                {gift.description}
-              </p>
-            ) : null}
-            <section className="mt-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="m-0 text-base font-bold">Ownership history</h3>
-                {gift.provenance_hash ? (
-                  <span
-                    className="max-w-32 truncate text-[0.65rem] text-[var(--faint)]"
-                    title={gift.provenance_hash}
-                  >
-                    {gift.provenance_hash}
-                  </span>
-                ) : null}
-              </div>
-              <div className="space-y-2">
-                {provenance.isLoading ? (
-                  <div className="skeleton h-16 rounded-[18px]" />
-                ) : (
-                  provenance.data?.map((event, index) => (
-                    <div
-                      key={event.id ?? `${event.event}-${index}`}
-                      className="flex items-center gap-3 rounded-[18px] bg-[#17171d] p-3"
-                    >
-                      <span className="grid size-9 flex-none place-items-center rounded-full bg-[#27272a] text-[var(--primary-strong)]">
-                        <History size={16} />
+                </GiftRow>
+                {gift.sender || gift.sender_hidden || gift.sent_by_me ? (
+                  <GiftRow label={t("Gifted by")}>
+                    {gift.sent_by_me ? (
+                      <span>
+                        {t("You")}
+                        {gift.sender_hidden ? <span className="ml-1.5 text-[12px] text-[var(--muted)]">({t("name hidden from the owner")})</span> : null}
                       </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="m-0 text-sm font-semibold">
-                          {event.event === "transferred"
-                            ? "Transfer to owner"
-                            : event.event === "purchased"
-                              ? "Purchase"
-                              : event.event === "featured"
-                                ? "Pinned to profile"
-                                : "Item issued"}
-                        </p>
-                        <p className="mb-0 mt-1 truncate text-xs text-[var(--muted)]">
-                          {event.to_user
-                            ? `@${event.to_user.username}`
-                            : "GRAM collection"}{" "}
-                          · {relativeTime(event.occurred_at)}
-                        </p>
-                      </div>
-                    </div>
-                  ))
-                )}
-                {!provenance.isLoading && !provenance.data?.length ? (
-                  <p className="text-sm text-[var(--muted)]">
-                    The history begins when the item is issued.
-                  </p>
-                ) : null}
-              </div>
-            </section>
-            {mine ? (
-              <section className="mt-5 rounded-[22px] bg-[#17171d] p-4">
-                <h3 className="m-0 text-base font-bold">
-                  Display on profile
-                </h3>
-                <p className="mb-0 mt-1 text-sm text-[var(--muted)]">
-                  You can choose a dedicated spot in the header and a compact mark next to
-                  your name.
-                </p>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  {gift.showcased_as === "featured" ? (
-                    <button
-                      className="quiet-button !px-3"
-                      onClick={() => unpin.mutate("featured")}
-                      disabled={unpin.isPending}
-                    >
-                      <X size={17} />Remove from header
-                    </button>
-                  ) : (
-                    <button
-                      className="quiet-button !px-3"
-                      onClick={() => showcase.mutate("featured")}
-                      disabled={showcase.isPending || gift.hidden_in_profile}
-                    >
-                      <Sparkles size={17} />To header
-                    </button>
-                  )}
-                  {gift.showcased_as === "name" ? (
-                    <button
-                      className="quiet-button !px-3"
-                      onClick={() => unpin.mutate("name")}
-                      disabled={unpin.isPending}
-                    >
-                      <X size={17} />Remove from name
-                    </button>
-                  ) : (
-                    <button
-                      className="gold-button !px-3"
-                      onClick={() => showcase.mutate("name")}
-                      disabled={showcase.isPending || gift.hidden_in_profile}
-                    >
-                      <Gem size={17} />To name
-                    </button>
-                  )}
-                </div>
-                {/*
-                  Pinning is about order in the collection, not about the two places on the
-                  header: a pinned item leads the grid however old it is.
-                */}
-                <button
-                  className="quiet-button mt-2 w-full"
-                  onClick={() => pin.mutate(!gift.is_pinned)}
-                  disabled={pin.isPending}
-                >
-                  {gift.is_pinned ? <PinOff size={17} /> : <Pin size={17} />}
-                  {gift.is_pinned ? "Unpin from collection" : "Pin to collection"}
-                </button>
-                {/*
-                  Hiding is curation, not disposal: the item stays owned, keeps its provenance
-                  and can still be sold — it just leaves the public grid, so pinning it is off.
-                */}
-                <button
-                  className="quiet-button mt-2 w-full"
-                  onClick={() => visibility.mutate(!gift.hidden_in_profile)}
-                  disabled={visibility.isPending}
-                >
-                  {gift.hidden_in_profile ? <Eye size={17} /> : <EyeOff size={17} />}
-                  {gift.hidden_in_profile ? "Show on profile" : "Hide from profile"}
-                </button>
-                {/*
-                  Declining offers one at a time tells a buyer to try again. Saying once that
-                  the item is not for sale is the honest version, and the server refuses them.
-                */}
-                <button
-                  className="quiet-button mt-2 w-full"
-                  onClick={() => offersClosed.mutate(!gift.offers_disabled)}
-                  disabled={offersClosed.isPending}
-                >
-                  {gift.offers_disabled ? <HandCoins size={17} /> : <Ban size={17} />}
-                  {gift.offers_disabled
-                    ? "Allow price offers"
-                    : "Don't offer me a price"}
-                </button>
-                {gift.offers_disabled ? (
-                  <p className="mb-0 mt-2 text-xs text-[var(--muted)]">
-                    New offers on this gift are declined automatically. This doesn&apos;t stop you
-                    from listing it on the market at your own price.
-                  </p>
-                ) : null}
-                {gift.hidden_in_profile ? (
-                  <p className="mb-0 mt-2 text-xs text-[var(--muted)]">
-                    Visible only to you. This doesn&apos;t affect ownership history or selling.
-                  </p>
-                ) : null}
-              </section>
-            ) : null}
-            {mine ? (
-              <section id="gift-sale" className="mt-4 rounded-[22px] bg-[#17171d] p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="m-0 flex items-center gap-1.5 text-base font-bold">
-                    <Tag size={17} className="text-[var(--stars)]" />
-                    Sell on the market
-                  </h3>
-                  {gift.is_listed ? (
-                    <span className="flex items-center gap-1 rounded-full bg-[var(--stars)] px-2.5 py-1 text-xs font-extrabold text-black">
-                      <Star size={11} fill="currentColor" />
-                      {gift.sale_price_stars}
-                    </span>
-                  ) : null}
-                </div>
-                <p className="mb-0 mt-1 text-sm text-[var(--muted)]">
-                  The price is visible to everyone: anyone can buy the item in one tap, with no waiting for a reply.
-                </p>
-                {gift.is_listed ? (
-                  <button
-                    className="quiet-button mt-3 w-full"
-                    onClick={() => listing.mutate(null)}
-                    disabled={listing.isPending}
-                  >
-                    {listing.isPending ? "Removing…" : "Remove from sale"}
-                  </button>
-                ) : (
-                  <div className="mt-3 flex gap-2">
-                    <label className="field flex min-w-0 flex-1 items-center gap-2 px-3">
-                      <Star size={17} className="text-[var(--stars)]" fill="currentColor" />
-                      <input
-                        type="number"
-                        min={1}
-                        value={askPrice}
-                        onChange={(event) => setAskPrice(event.target.value)}
-                        aria-label="Price in stars"
-                        className="min-w-0 flex-1 bg-transparent outline-none"
-                      />
-                    </label>
-                    <button
-                      className="gold-button"
-                      onClick={() => listing.mutate(Math.max(1, Number(askPrice) || 0))}
-                      disabled={listing.isPending || !Number(askPrice)}
-                    >
-                      {listing.isPending ? "…" : "List"}
-                    </button>
-                  </div>
-                )}
-                {listing.error ? (
-                  <p className="mb-0 mt-2 text-xs text-[var(--danger)]">{listing.error.message}</p>
-                ) : null}
-              </section>
-            ) : gift.is_listed ? (
-              <section className="mt-5 rounded-[22px] bg-[#17171d] p-4">
-                <h3 className="m-0 flex items-center gap-1.5 text-base font-bold">
-                  <ShoppingBag size={17} className="text-[var(--stars)]" />
-                  On sale now
-                </h3>
-                <p className="mb-0 mt-1 text-sm text-[var(--muted)]">
-                  The owner named a price — the item transfers to you right after payment.
-                </p>
-                <button
-                  className="gold-button mt-3 w-full"
-                  onClick={() => buyNow.mutate()}
-                  disabled={buyNow.isPending}
-                >
-                  <Star size={17} fill="currentColor" />
-                  {buyNow.isPending ? "Buying…" : `Buy for ${gift.sale_price_stars} ★`}
-                </button>
-                {buyNow.error ? (
-                  <p className="mb-0 mt-2 text-xs text-[var(--danger)]">{buyNow.error.message}</p>
-                ) : null}
-              </section>
-            ) : null}
-            {mine ? (
-              <section className="mt-4 rounded-[22px] bg-[#17171d] p-4">
-                {/* Offers only mattered once the owner could act on them from here. */}
-                {offers.data?.some((item) => item.status === "pending") ? (
-                  <div className="mb-4">
-                    <h3 className="m-0 text-base font-bold">Offers</h3>
-                    <ul className="m-0 mt-2.5 grid list-none gap-2 p-0">
-                      {offers.data
-                        .filter((item) => item.status === "pending")
-                        .map((item) => (
-                          <li
-                            key={item.id}
-                            className="flex items-center gap-2.5 rounded-[16px] bg-[#0f0f13] p-2.5"
-                          >
-                            <UserAvatar
-                              src={item.buyer.avatar_url}
-                              name={item.buyer.display_name}
-                              size={36}
-                              ringColor="transparent"
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-sm font-bold">
-                                {item.buyer.display_name}
-                              </span>
-                              <span className="text-xs text-[var(--muted)]">
-                                @{item.buyer.username} · {relativeTime(item.created_at)}
-                              </span>
-                            </span>
-                            <strong className="flex-none text-sm text-[var(--stars)]">
-                              {item.amount_stars} ★
-                            </strong>
-                            <button
-                              type="button"
-                              className="grid size-9 flex-none place-items-center rounded-full border-0 bg-[var(--online)] text-black disabled:opacity-50"
-                              aria-label={`Accept ${item.amount_stars} ★ from @${item.buyer.username}`}
-                              disabled={resolveOffer.isPending}
-                              onClick={() => resolveOffer.mutate({ id: item.id, action: "accept" })}
-                            >
-                              <Check size={17} />
-                            </button>
-                            <button
-                              type="button"
-                              className="grid size-9 flex-none place-items-center rounded-full border-0 bg-[#2b2024] text-[var(--danger)] disabled:opacity-50"
-                              aria-label={`Decline offer from @${item.buyer.username}`}
-                              disabled={resolveOffer.isPending}
-                              onClick={() => resolveOffer.mutate({ id: item.id, action: "decline" })}
-                            >
-                              <X size={17} />
-                            </button>
-                          </li>
-                        ))}
-                    </ul>
-                    {resolveOffer.error ? (
-                      <p className="mb-0 mt-2 text-xs text-[var(--danger)]">
-                        {resolveOffer.error.message}
-                      </p>
-                    ) : null}
-                    <div className="mt-4 h-px bg-[var(--line)]" />
-                  </div>
-                ) : null}
-                <div id="gift-transfer" className="flex items-center justify-between">
-                  <h3 className="m-0 text-base font-bold">Transfer gift</h3>
-                  {offers.data?.length ? (
-                    <span className="text-xs text-[var(--muted)]">
-                      {offers.data.length} offers
-                    </span>
-                  ) : null}
-                </div>
-                {confirmTransfer ? (
-                  <div className="mt-3 rounded-[18px] bg-[#2b2024] p-4">
-                    <p className="m-0 text-sm leading-5">
-                      Transfer{" "}
-                      <strong>
-                        {gift.name} #{gift.serial_number}
-                      </strong>{" "}
-                      to <strong>@{target}</strong>? A completed
-                      transfer can&apos;t be undone.
-                    </p>
-                    <div className="mt-3 flex gap-2">
-                      <button
-                        className="quiet-button flex-1"
-                        onClick={() => setConfirmTransfer(false)}
-                      >
-                        Back
-                      </button>
-                      <button
-                        className="signal-button flex-1"
-                        onClick={transferForm.handleSubmit((values) =>
-                          transfer.mutate(values),
-                        )}
-                        disabled={transfer.isPending}
-                      >
-                        {transfer.isPending ? "Transferring…" : "Confirm"}
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <form
-                    className="mt-3"
-                    onSubmit={transferForm.handleSubmit(() =>
-                      setConfirmTransfer(true),
+                    ) : gift.sender ? (
+                      <Link href={`/u/${gift.sender.username}`} className="gift-table-person" onClick={close}>
+                        <UserAvatar src={gift.sender.avatar_url} name={gift.sender.display_name} size={26} ringColor="transparent" />
+                        <span className="truncate" style={nickStyle(gift.sender)}>{gift.sender.display_name}</span>
+                      </Link>
+                    ) : (
+                      <span className="text-[var(--muted)]">{t("Name hidden")}</span>
                     )}
-                  >
-                    <div className="flex gap-2">
-                      <label className="field flex min-w-0 flex-1 items-center px-3">
-                        <span className="text-[var(--link)]">@</span>
-                        <input
-                          className="min-w-0 flex-1 bg-transparent outline-none"
-                          placeholder="username"
-                          {...transferForm.register("to_username")}
-                        />
-                      </label>
-                      <button
-                        className="signal-button !size-12 !p-0"
-                        aria-label="Continue transfer"
-                      >
-                        <Send size={18} />
+                  </GiftRow>
+                ) : null}
+                {plain ? null : (
+                  <>
+                    <GiftRow label={t("Model")}>
+                      {gift.model ?? gift.model_name ?? t("Original")}
+                      <RarityChip value={traitNumber(gift, "model_rarity_percent", gift.model_rarity_percent)} tone={accent} />
+                    </GiftRow>
+                    <GiftRow label={t("Symbol")}>
+                      {gift.symbol ?? gift.pattern ?? "GRAM"}
+                      <RarityChip value={traitNumber(gift, "symbol_rarity_percent", gift.symbol_rarity_percent)} tone={accent} />
+                    </GiftRow>
+                    <GiftRow label={t("Backdrop")}>
+                      {gift.backdrop ?? gift.background ?? "Midnight"}
+                      <RarityChip value={traitNumber(gift, "backdrop_rarity_percent", gift.background_rarity_percent)} tone={accent} />
+                    </GiftRow>
+                  </>
+                )}
+                <GiftRow label={t("Availability")}>
+                  {regular ? (ru ? "Без ограничений" : "Unlimited") : total
+                    ? `${gift.serial_number.toLocaleString("ru-RU")}/${total.toLocaleString("ru-RU")} ${t("issued")}`
+                    : `#${gift.serial_number}`}
+                </GiftRow>
+                <GiftRow label={t("Value")}>
+                  <Star size={16} weight="fill" className="text-[var(--stars)]" />
+                  {(gift.value_stars ?? 0).toLocaleString("ru-RU")}
+                  <button type="button" className="gift-table-chip-button" onClick={() => setValueInfo((shown) => !shown)}>
+                    {t("details")}
+                  </button>
+                </GiftRow>
+              </div>
+              {valueInfo ? (
+                <p className="gift-popup-hint">
+                  {t("Value is the asking price while the gift is on the market, and the catalogue price otherwise.")}
+                </p>
+              ) : null}
+              {gift.description ? <p className="gift-popup-hint">{gift.description}</p> : null}
+
+              {!mine && gift.is_listed ? (
+                <button type="button" className="gift-buy" onClick={() => buyNow.mutate()} disabled={buyNow.isPending}>
+                  <Star size={17} weight="fill" />
+                  {buyNow.isPending ? t("Buying…") : `${t("Buy for")} ${gift.sale_price_stars} ★`}
+                </button>
+              ) : null}
+              {buyNow.error ? <p className="gift-popup-error">{buyNow.error.message}</p> : null}
+              {!regular && <GiftAuctionFold gift={gift} mine={mine} />}
+              <GiftChannelFold gift={gift} mine={mine} />
+
+              {mine && gift.can_discard && (
+                <section className="gift-fold">
+                  <h3 className="gift-fold-title">{ru ? "Управление подарком" : "Manage gift"}</h3>
+                  {exchangeUntil && (
+                    <p className="gift-popup-hint">
+                      {exchangeAvailable
+                        ? (ru ? "Доступно до " : "Available until ") + exchangeUntil.toLocaleString(locale, {
+                          dateStyle: "medium", timeStyle: "short",
+                        })
+                        : ru ? "Срок обмена истёк." : "The exchange period has ended."}
+                    </p>
+                  )}
+                  {disposal ? (
+                    <div className="mt-3">
+                      <p className="gift-popup-hint">
+                        {disposal === "exchange"
+                          ? (ru ? "Подарок исчезнет из коллекции, звёзды поступят на баланс." : "The gift will leave your collection and Stars will be credited.")
+                          : (ru ? "Подарок исчезнет из коллекции без возврата звёзд." : "The gift will leave your collection with no Stars credited.")}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button type="button" className="quiet-button" disabled={dispose.isPending} onClick={() => {
+                          dispose.reset();
+                          setDisposal(null);
+                        }}>{t("Back")}</button>
+                        <button type="button" className="signal-button" disabled={dispose.isPending} onClick={() => dispose.mutate(disposal)}>
+                          {disposal === "exchange" ? exchangeLabel : deleteLabel}
+                        </button>
+                      </div>
+                      {dispose.error && <p className="gift-popup-error" role="alert">{t(dispose.error.message)}</p>}
+                    </div>
+                  ) : (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {exchangeAvailable && (
+                        <button type="button" className="gold-button" onClick={() => setDisposal("exchange")}>
+                          <Star size={16} weight="fill" /> {exchangeLabel}
+                        </button>
+                      )}
+                      <button type="button" className="quiet-button" onClick={() => setDisposal("delete")}>
+                        <Trash2 size={16} /> {deleteLabel}
                       </button>
                     </div>
-                    <p className="mb-0 mt-2 min-h-5 text-xs text-[var(--danger)]">
-                      {transferForm.formState.errors.to_username?.message ??
-                        transfer.error?.message}
-                    </p>
-                  </form>
-                )}
-              </section>
-            ) : (
-              <section className="mt-5 rounded-[22px] bg-[#17171d] p-4">
-                <h3 className="m-0 text-base font-bold">Make an offer</h3>
-                <p className="mb-0 mt-1 text-sm text-[var(--muted)]">
-                  Stars are reserved only after the owner accepts the
-                  offer.
-                </p>
-                <form
-                  className="mt-3 flex gap-2"
-                  onSubmit={offerForm.handleSubmit((values) =>
-                    offer.mutate(values),
                   )}
-                >
-                  <label className="field flex min-w-0 flex-1 items-center gap-2 px-3">
-                    <Star
-                      size={17}
-                      className="text-[var(--stars)]"
-                      fill="currentColor"
-                    />
-                    <input
-                      type="number"
-                      className="min-w-0 flex-1 bg-transparent outline-none"
-                      {...offerForm.register("stars_amount")}
-                    />
-                  </label>
-                  <button className="gold-button" disabled={offer.isPending}>
-                    {offer.isPending ? "Sending…" : "Offer"}
+                </section>
+              )}
+
+              {mine && !regular ? (
+                <>
+                  <section id="gift-sale" className="gift-fold">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="gift-fold-title">
+                        <Tag size={17} className="text-[var(--stars)]" />
+                        {t("Sell on the market")}
+                      </h3>
+                      {gift.is_listed ? <span className="gift-price-pill">★ {gift.sale_price_stars}</span> : null}
+                    </div>
+                    {gift.is_listed ? (
+                      <button className="gift-outline-button mt-3" onClick={() => listing.mutate(null)} disabled={listing.isPending}>
+                        {listing.isPending ? t("Removing…") : t("Remove from sale")}
+                      </button>
+                    ) : (
+                      <div className="mt-3 flex gap-2">
+                        <label className="field flex min-w-0 flex-1 items-center gap-2 px-3">
+                          <Star size={17} className="text-[var(--stars)]" weight="fill" />
+                          <input
+                            type="number"
+                            min={1}
+                            value={askPrice}
+                            onChange={(event) => setAskPrice(event.target.value)}
+                            aria-label={t("Price in stars")}
+                            className="min-w-0 flex-1 bg-transparent outline-none"
+                          />
+                        </label>
+                        <button className="gold-button" onClick={() => listing.mutate(Math.max(1, Number(askPrice) || 0))} disabled={listing.isPending || !Number(askPrice)}>
+                          {listing.isPending ? "…" : t("List")}
+                        </button>
+                      </div>
+                    )}
+                    {listing.error ? <p className="gift-popup-error">{listing.error.message}</p> : null}
+                  </section>
+
+                  {offers.data?.some((item) => item.status === "pending") ? (
+                    <section className="gift-fold">
+                      <h3 className="gift-fold-title">{t("Offers")}</h3>
+                      <ul className="m-0 mt-2.5 grid list-none gap-2 p-0">
+                        {offers.data
+                          .filter((item) => item.status === "pending")
+                          .map((item) => (
+                            <li key={item.id} className="flex items-center gap-2.5 rounded-[16px] bg-[#0f0f13] p-2.5">
+                              <UserAvatar src={item.buyer.avatar_url} name={item.buyer.display_name} size={36} ringColor="transparent" />
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm font-bold">{item.buyer.display_name}</span>
+                                <span className="text-xs text-[var(--muted)]">@{item.buyer.username} · {relativeTime(item.created_at)}</span>
+                              </span>
+                              <strong className="flex-none text-sm text-[var(--stars)]">{item.amount_stars} ★</strong>
+                              <button
+                                type="button"
+                                className="grid size-9 flex-none place-items-center rounded-full border-0 bg-[var(--online)] text-black disabled:opacity-50"
+                                aria-label={`${t("Accept")} ${item.amount_stars} ★`}
+                                disabled={resolveOffer.isPending}
+                                onClick={() => resolveOffer.mutate({ id: item.id, action: "accept" })}
+                              >
+                                <Check size={17} />
+                              </button>
+                              <button
+                                type="button"
+                                className="grid size-9 flex-none place-items-center rounded-full border-0 bg-[#2b2024] text-[var(--danger)] disabled:opacity-50"
+                                aria-label={t("Decline")}
+                                disabled={resolveOffer.isPending}
+                                onClick={() => resolveOffer.mutate({ id: item.id, action: "decline" })}
+                              >
+                                <X size={17} />
+                              </button>
+                            </li>
+                          ))}
+                      </ul>
+                      {resolveOffer.error ? <p className="gift-popup-error">{resolveOffer.error.message}</p> : null}
+                    </section>
+                  ) : null}
+
+                  {transferable && <section id="gift-transfer" className="gift-fold">
+                    <h3 className="gift-fold-title">
+                      <Send size={16} />
+                      {t("Transfer gift")}
+                    </h3>
+                    {confirmTransfer ? (
+                      <div className="mt-3 rounded-[18px] bg-[#2b2024] p-4">
+                        <p className="m-0 text-sm leading-5">
+                          {t("Transfer")} <strong>{gift.name} #{gift.serial_number}</strong> → <strong>@{target}</strong>? {t("A completed transfer can't be undone.")}
+                        </p>
+                        <div className="mt-3 flex gap-2">
+                          <button className="quiet-button flex-1" onClick={() => setConfirmTransfer(false)}>
+                            {t("Back")}
+                          </button>
+                          <button className="signal-button flex-1" onClick={transferForm.handleSubmit((values) => transfer.mutate(values))} disabled={transfer.isPending}>
+                            {transfer.isPending ? t("Transferring…") : ru ? `Передать за ${transferFee} ★` : `Transfer for ${transferFee} ★`}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <form className="mt-3" onSubmit={transferForm.handleSubmit(() => setConfirmTransfer(true))}>
+                        <div className="flex gap-2">
+                          <label className="field flex min-w-0 flex-1 items-center px-3">
+                            <span className="text-[var(--link)]">@</span>
+                            <input className="min-w-0 flex-1 bg-transparent outline-none" placeholder="username" {...transferForm.register("to_username")} />
+                          </label>
+                          <button className="signal-button !size-12 !p-0" aria-label={t("Continue transfer")}>
+                            <Send size={18} />
+                          </button>
+                        </div>
+                        <p className="gift-popup-error">{transferForm.formState.errors.to_username?.message ?? transfer.error?.message}</p>
+                      </form>
+                    )}
+                    {confirmTransfer && transfer.error && <p className="gift-popup-error" role="alert">{t(transfer.error.message)}</p>}
+                  </section>}
+                </>
+              ) : null}
+
+              <details className="gift-fold gift-history">
+                <summary className="gift-fold-title">
+                  <History size={16} />
+                  {t("Ownership history")}
+                  {history.length ? <span className="ml-auto text-[12px] font-semibold text-[var(--muted)]">{history.length}</span> : null}
+                </summary>
+                <div className="mt-3 grid gap-2">
+                  {provenance.isLoading ? (
+                    <div className="skeleton h-14 rounded-[16px]" />
+                  ) : history.length ? (
+                    history.map((event, index) => (
+                      <div key={event.id ?? `${event.event}-${index}`} className="flex items-center gap-3 rounded-[16px] bg-[#0f0f13] p-3">
+                        <span className="grid size-8 flex-none place-items-center rounded-full bg-[#27272a] text-[var(--primary-strong)]">
+                          <History size={15} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="m-0 text-sm font-semibold">
+                            {event.event === "transferred"
+                              ? t("Transfer to owner")
+                              : event.event === "purchased"
+                                ? t("Purchase")
+                                : event.event === "featured"
+                                  ? t("Pinned to profile")
+                                  : t("Item issued")}
+                          </p>
+                          <p className="mb-0 mt-0.5 truncate text-xs text-[var(--muted)]">
+                            {event.to_user ? `@${event.to_user.username}` : t("GRAM collection")} · {relativeTime(event.occurred_at)}
+                          </p>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="m-0 text-sm text-[var(--muted)]">{t("The history begins when the item is issued.")}</p>
+                  )}
+                </div>
+              </details>
+
+              {!mine && !regular ? (
+                offerOpen ? (
+                  <form className="gift-fold" onSubmit={offerForm.handleSubmit((values) => offer.mutate(values))}>
+                    <h3 className="gift-fold-title">{t("Offer a price")}</h3>
+                    <div className="mt-3 flex gap-2">
+                      <label className="field flex min-w-0 flex-1 items-center gap-2 px-3">
+                        <Star size={17} className="text-[var(--stars)]" weight="fill" />
+                        <input type="number" className="min-w-0 flex-1 bg-transparent outline-none" {...offerForm.register("stars_amount")} />
+                      </label>
+                      <button className="gold-button" disabled={offer.isPending}>
+                        {offer.isPending ? t("Sending…") : t("Offer")}
+                      </button>
+                    </div>
+                    <OfferLengthPicker value={offerHours} onChange={setOfferHours} />
+                    <p className="gift-popup-error">{offerForm.formState.errors.stars_amount?.message ?? offer.error?.message}</p>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="gift-outline-button"
+                    disabled={gift.offers_disabled}
+                    onClick={() => setOfferOpen(true)}
+                  >
+                    {gift.offers_disabled ? t("The owner doesn't take offers") : t("Offer a price")}
                   </button>
-                </form>
-                <p className="mb-0 mt-2 min-h-5 text-xs text-[var(--danger)]">
-                  {offerForm.formState.errors.stars_amount?.message ??
-                    offer.error?.message}
-                </p>
-              </section>
-            )}
-            <p
-              className="mb-0 mt-4 min-h-5 text-center text-sm text-[var(--online)]"
-              aria-live="polite"
-            >
-              {feedback}
-            </p>
-            <button className="quiet-button mt-2 w-full" onClick={close}>
-              <Check size={17} />
-              Done
-            </button>
+                )
+              ) : null}
+
+              <p className="gift-popup-feedback" aria-live="polite">
+                {feedback}
+              </p>
+              <button type="button" className="gift-ok" onClick={close}>
+                OK
+              </button>
+            </div>
           </div>
-        </div>
-    </BottomSheet>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
-function DetailRow({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
+/** One line of the gift's table: a fixed label column and the value beside it. */
+function GiftRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid min-h-12 grid-cols-[90px_1fr] items-center gap-3 border-b border-[var(--line)] px-3 last:border-0 sm:grid-cols-[120px_1fr]">
-      <span className="text-sm text-[var(--muted)]">{label}</span>
-      <span className="flex min-w-0 items-center gap-2 text-sm">
-        {children}
-      </span>
+    <div className="gift-table-row">
+      <span className="gift-table-label">{label}</span>
+      <span className="gift-table-value">{children}</span>
     </div>
   );
 }
 
-function Rarity({ value }: { value?: number }) {
+/** A trait's rarity, tinted with the gift's own backdrop colour. */
+function RarityChip({ value, tone }: { value?: number; tone: string }) {
   return value == null ? null : (
-    <span className="rounded-full bg-[#1d3441] px-2 py-0.5 text-[0.65rem] font-bold text-[var(--link)]">
+    <span className="gift-rarity-chip" style={{ "--chip": tone } as React.CSSProperties}>
       {value}%
     </span>
   );
@@ -1245,7 +1168,7 @@ function HeroAction({
       type="button"
       onClick={onClick}
       disabled={pending}
-      className="grid min-h-[52px] place-items-center gap-0.5 rounded-[16px] border-0 bg-black/30 px-2 text-[13px] font-semibold text-white/90 backdrop-blur-sm transition hover:bg-black/45 active:scale-[0.97] disabled:opacity-60"
+      className="grid min-h-[52px] place-items-center gap-0.5 rounded-[16px] border-0 bg-black/30 px-2 text-[13px] font-semibold capitalize text-white/90 backdrop-blur-sm transition hover:bg-black/45 active:scale-[0.97] disabled:opacity-60"
     >
       <span className="grid place-items-center">{icon}</span>
       {label}

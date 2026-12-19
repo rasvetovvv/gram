@@ -1,11 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Crown, Eye, Lock, Smile } from "lucide-react";
+import { Crown, Eye, Globe, Lock, Smile } from "@/components/icons";
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import type { AccountSettings, MessagePrivacy } from "@/lib/types";
+import type { AccountSettings, Audience, MessagePrivacy } from "@/lib/types";
+import { LOCALES, useLocale } from "@/lib/i18n";
+import { UserAvatar } from "../user-avatar";
 import { useToast } from "../ui/toast";
 
 /**
@@ -47,19 +49,20 @@ function Toggle({
   disabled?: boolean;
   onChange: (next: boolean) => void;
 }) {
+  const { t } = useLocale();
   return (
     <div className="flex items-start gap-3 rounded-[16px] bg-[var(--surface-raised)] p-3">
       <span className="min-w-0 flex-1">
-        <span className="block text-[0.95rem] font-bold">{label}</span>
+        <span className="block text-[0.95rem] font-bold">{t(label)}</span>
         {hint ? (
-          <span className="mt-0.5 block text-[0.8rem] leading-5 text-[var(--muted)]">{hint}</span>
+          <span className="mt-0.5 block text-[0.8rem] leading-5 text-[var(--muted)]">{t(hint)}</span>
         ) : null}
       </span>
       <button
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-label={label}
+        aria-label={t(label)}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className="relative mt-0.5 h-6 w-11 flex-none rounded-full transition disabled:opacity-50"
@@ -102,10 +105,11 @@ function Choice<T extends string>({
   disabled?: boolean;
   onChange: (next: T) => void;
 }) {
+  const { t } = useLocale();
   return (
     <div className="grid gap-1.5 rounded-[16px] bg-[var(--surface-raised)] p-3">
-      <span className="text-[0.95rem] font-bold">{label}</span>
-      <div role="radiogroup" aria-label={label} className="grid gap-1">
+      <span className="text-[0.95rem] font-bold">{t(label)}</span>
+      <div role="radiogroup" aria-label={t(label)} className="grid gap-1">
         {options.map((option) => (
           <button
             key={option.value}
@@ -118,9 +122,9 @@ function Choice<T extends string>({
             style={value === option.value ? { background: "rgba(255,255,255,.06)" } : undefined}
           >
             <span className="min-w-0 flex-1">
-              <span className="block text-[0.9rem] font-semibold">{option.title}</span>
+              <span className="block text-[0.9rem] font-semibold">{t(option.title)}</span>
               <span className="block text-[0.78rem] leading-4 text-[var(--muted)]">
-                {option.hint}
+                {t(option.hint)}
               </span>
             </span>
             <span
@@ -145,10 +149,16 @@ function Choice<T extends string>({
 
 export function PrivacySettings() {
   const { settings, loading, update } = useSettings();
+  const { t } = useLocale();
+  const audience = (subject: string): { value: Audience; title: string; hint: string }[] => [
+    { value: "everyone", title: t("Everyone"), hint: t(`Anyone can ${subject}.`) },
+    { value: "followers", title: t("Only my followers"), hint: t(`Only people who follow you can ${subject}.`) },
+    { value: "nobody", title: t("Nobody"), hint: t(`Nobody else can ${subject}.`) }
+  ];
   return (
     <div className="mt-4 grid gap-3">
       <p className="mb-0 text-[0.86rem] leading-5 text-[var(--muted)]">
-        Who can see when you&apos;re online, and who can view your posts.
+        {t("Who can see when you're online, and who can view your posts.")}
       </p>
       {loading || !settings ? (
         <Loading />
@@ -187,6 +197,21 @@ export function PrivacySettings() {
               }
             ]}
           />
+          <Choice<"everyone" | "following" | "nobody">
+            label="Who can add me to group chats"
+            value={settings.who_can_add_to_groups ?? "everyone"}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ who_can_add_to_groups: next })}
+            options={[
+              { value: "everyone", title: "Everyone", hint: "Anyone can add you to a group chat." },
+              {
+                value: "following",
+                title: "Only people I follow",
+                hint: "Others are told you don't accept invitations."
+              },
+              { value: "nobody", title: "Nobody", hint: "Nobody can add you to a group chat." }
+            ]}
+          />
           <Toggle
             label="Accept usernames"
             hint="Off — nobody can transfer a username to you. It doesn't stop people from buying a username you've listed."
@@ -201,9 +226,62 @@ export function PrivacySettings() {
             disabled={update.isPending}
             onChange={(next) => update.mutate({ accept_gifts: next })}
           />
+          <Toggle
+            label="Show balance on profile"
+            hint="Off — visitors no longer see your Stars balance card. You always see your own."
+            checked={settings.show_balance ?? true}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ show_balance: next })}
+          />
+          <Toggle
+            label={t("Show my birthday")}
+            hint={t("Off — visitors don't see your birthday on the profile. You always see it.")}
+            checked={settings.show_birthday ?? true}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ show_birthday: next })}
+          />
+          <Toggle
+            label={t("Read without «read» (Premium)")}
+            hint={t("The other side doesn't see that you've read their messages until you reply.")}
+            checked={settings.ghost_read ?? false}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ ghost_read: next })}
+          />
+          <Toggle
+            label={t("Watch stories unseen (Premium)")}
+            hint={t("The author won't see you among the viewers of their stories.")}
+            checked={settings.ghost_stories ?? false}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ ghost_stories: next })}
+          />
+          <Toggle
+            label={t("Wall on my profile")}
+            hint={t("A tab where people leave notes on your profile. Off — the tab disappears for everyone but you.")}
+            checked={settings.wall_enabled ?? true}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ wall_enabled: next })}
+          />
+          {settings.wall_enabled ?? true ? (
+            <Choice<Audience>
+              label={t("Who can write on my wall")}
+              value={settings.wall_access ?? "everyone"}
+              disabled={update.isPending}
+              onChange={(next) => update.mutate({ wall_access: next })}
+              options={audience("write on your wall")}
+            />
+          ) : null}
+          <Choice<Audience>
+            label={t("Who can comment on my posts")}
+            value={settings.comment_access ?? "everyone"}
+            disabled={update.isPending}
+            onChange={(next) => update.mutate({ comment_access: next })}
+            options={audience("comment on your posts")}
+          />
+          <LanguageChoice />
+          <BlockedList />
           <p className="m-0 flex items-start gap-2 rounded-[14px] bg-white/[0.04] p-3 text-[0.8rem] leading-5 text-[var(--muted)]">
             <Lock size={14} className="mt-0.5 flex-none" />
-            Notes about other people are visible only to you — this doesn&apos;t depend on settings.
+            {t("Notes about other people are visible only to you — this doesn't depend on settings.")}
           </p>
         </>
       )}
@@ -211,8 +289,98 @@ export function PrivacySettings() {
   );
 }
 
+/** «Язык»: the interface language, kept on this device. */
+function LanguageChoice() {
+  const { locale, setLocale, t } = useLocale();
+  return (
+    <div className="grid gap-1.5 rounded-[16px] bg-[var(--surface-raised)] p-3">
+      <span className="flex items-center gap-2 text-[0.95rem] font-bold">
+        <Globe size={16} className="text-[var(--muted)]" />
+        {t("Language")}
+      </span>
+      <div role="radiogroup" aria-label={t("Language")} className="grid grid-cols-2 gap-1.5">
+        {LOCALES.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={locale === option.value}
+            onClick={() => setLocale(option.value)}
+            className={`rounded-[12px] px-3 py-2 text-[0.9rem] font-semibold transition-colors ${
+              locale === option.value
+                ? "bg-[var(--primary)] text-white"
+                : "bg-white/[0.05] text-[var(--ink)] hover:bg-white/[0.09]"
+            }`}
+          >
+            {option.native}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** «Чёрный список»: whom I blocked, each with a way back. */
+function BlockedList() {
+  const { t } = useLocale();
+  const queryClient = useQueryClient();
+  const blocked = useQuery({ queryKey: ["my-blocked"], queryFn: api.myBlocked });
+  const unblock = useMutation({
+    mutationFn: (username: string) => api.unblockUser(username),
+    onSuccess: async (_, username) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["my-blocked"] }),
+        queryClient.invalidateQueries({ queryKey: ["profile", username] }),
+      ]);
+    }
+  });
+  const people = blocked.data ?? [];
+  return (
+    <div className="grid gap-1.5 rounded-[16px] bg-[var(--surface-raised)] p-3">
+      <span className="flex items-baseline justify-between gap-2">
+        <span className="text-[0.95rem] font-bold">{t("Block list")}</span>
+        {people.length ? (
+          <span className="text-[0.8rem] text-[var(--muted)]">{people.length}</span>
+        ) : null}
+      </span>
+      {blocked.isLoading ? (
+        <span className="block h-10 animate-pulse rounded-[12px] bg-white/[0.05]" />
+      ) : blocked.isError ? (
+        <span className="text-[0.8rem] text-[var(--danger)]">{t("Couldn't load the list.")}</span>
+      ) : people.length === 0 ? (
+        <span className="text-[0.8rem] leading-5 text-[var(--muted)]">
+          {t("You haven't blocked anyone. Blocked people can't message you, follow you or see your posts.")}
+        </span>
+      ) : (
+        <ul className="m-0 grid list-none gap-1 p-0">
+          {people.map((person) => (
+            <li key={person.id} className="flex items-center gap-3 rounded-[12px] px-1 py-1.5">
+              <Link href={`/u/${person.username}`} className="flex min-w-0 flex-1 items-center gap-3">
+                <UserAvatar src={person.avatar_url} name={person.display_name} size={36} />
+                <span className="min-w-0">
+                  <span className="block truncate text-[0.9rem] font-semibold">{person.display_name}</span>
+                  <span className="block truncate text-[0.78rem] text-[var(--muted)]">@{person.username}</span>
+                </span>
+              </Link>
+              <button
+                type="button"
+                className="flex-none rounded-full bg-white/[0.07] px-3 py-1.5 text-[0.8rem] font-semibold hover:bg-white/[0.12] disabled:opacity-50"
+                disabled={unblock.isPending && unblock.variables === person.username}
+                onClick={() => unblock.mutate(person.username)}
+              >
+                {t("Unblock")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function NotificationSettings() {
   const { settings, loading, update } = useSettings();
+  const { t } = useLocale();
   const rows: { key: keyof AccountSettings; label: string; hint: string }[] = [
     { key: "notify_likes", label: "Likes", hint: "When someone likes your post." },
     { key: "notify_comments", label: "Replies and communities", hint: "Comments and community activity." },
@@ -224,7 +392,7 @@ export function NotificationSettings() {
   return (
     <div className="mt-4 grid gap-3">
       <p className="mb-0 text-[0.86rem] leading-5 text-[var(--muted)]">
-        What to show in the notifications list and popups.
+        {t("What to show in the notifications list and popups.")}
       </p>
       {loading || !settings ? (
         <Loading rows={4} />

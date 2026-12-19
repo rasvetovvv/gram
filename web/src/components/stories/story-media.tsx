@@ -1,6 +1,6 @@
 "use client";
 
-import { ImageOff } from "lucide-react";
+import { ImageOff } from "@/components/icons";
 import { useState } from "react";
 
 /** A clip is told from its container, the same way the profile's own story sheet tells it. */
@@ -22,7 +22,8 @@ export function StoryMedia({
   thumbnail = false,
   muted = true,
   onEnded,
-  onDuration
+  onDuration,
+  kind
 }: {
   url: string;
   alt: string;
@@ -31,6 +32,7 @@ export function StoryMedia({
   onEnded?: () => void;
   /** A clip's own length, once the browser knows it: the reel's bar runs for exactly that. */
   onDuration?: (seconds: number) => void;
+  kind?: "IMAGE" | "VIDEO";
 }) {
   const [failed, setFailed] = useState(false);
 
@@ -45,7 +47,7 @@ export function StoryMedia({
     );
   }
 
-  if (isVideoStory(url)) {
+  if (kind === "VIDEO" || isVideoStory(url)) {
     return (
       <video
         src={url}

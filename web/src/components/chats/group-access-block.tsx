@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Copy, Link2, Lock, RefreshCw, Users } from "lucide-react";
+import { Copy, Link2, Lock, RefreshCw, Users } from "@/components/icons";
 import { api } from "@/lib/api";
 import type { Chat } from "@/lib/types";
 import { useToast } from "../ui/toast";
@@ -22,6 +22,7 @@ function inviteLink(code: string) {
 export function GroupAccessBlock({ chat }: { chat: Chat }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const isPublic = chat.is_public && !chat.is_secret;
 
   const refresh = () =>
     Promise.all([
@@ -68,20 +69,20 @@ export function GroupAccessBlock({ chat }: { chat: Chat }) {
       </h3>
       <div className="rounded-[16px] bg-white/[0.06] p-3">
         <span className="flex items-center gap-2 text-[15px] font-semibold">
-          {chat.is_public ? (
+          {isPublic ? (
             <Users size={17} className="text-[var(--online)]" />
           ) : (
             <Lock size={17} className="text-[var(--muted)]" />
           )}
-          {chat.is_public ? "Public group" : "Private group"}
+          {isPublic ? "Public group" : "Private group"}
         </span>
         <span className="mt-0.5 block text-[12px] leading-4 text-[var(--muted)]">
-          {chat.is_public
+          {isPublic
             ? "Anyone with the link can join."
             : "Only the owner can add members."}
         </span>
 
-        {chat.is_public && chat.invite_code ? (
+        {isPublic && chat.invite_code ? (
           <div className="mt-3 flex items-center gap-2 rounded-[12px] bg-black/35 px-3 py-2">
             <Link2 size={15} className="flex-none text-[var(--muted)]" />
             <span className="min-w-0 flex-1 truncate text-[13px]">
@@ -98,17 +99,17 @@ export function GroupAccessBlock({ chat }: { chat: Chat }) {
           </div>
         ) : null}
 
-        {chat.is_owner ? (
+        {chat.is_owner && !chat.is_secret ? (
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
               className="quiet-button !min-h-10 flex-1 !px-3 text-[13px]"
               disabled={access.isPending}
-              onClick={() => access.mutate(!chat.is_public)}
+              onClick={() => access.mutate(!isPublic)}
             >
-              {chat.is_public ? "Close group" : "Open via link"}
+              {isPublic ? "Close group" : "Open via link"}
             </button>
-            {chat.is_public ? (
+            {isPublic ? (
               <button
                 type="button"
                 className="quiet-button !min-h-10 flex-1 !px-3 text-[13px]"

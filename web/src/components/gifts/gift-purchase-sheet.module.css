@@ -1,0 +1,136 @@
+.panel {
+  width: 100%;
+  max-width: 464px;
+  max-height: 89dvh;
+  margin-inline: auto;
+  border: 1px solid var(--line);
+  border-radius: 22px 22px 0 0;
+  background: var(--canvas);
+}
+
+.panel [data-sheet-body] {
+  padding: 8px 16px max(16px, env(safe-area-inset-bottom));
+  scrollbar-gutter: stable;
+}
+
+.panel [data-sheet-handle] button {
+  padding: 8px 0 0;
+}
+
+.panel [data-sheet-handle] button span {
+  width: 40px;
+  height: 4px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.close,
+.balance {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #29292b;
+  border-radius: 999px;
+  color: #fafafa;
+  cursor: pointer;
+}
+
+.close {
+  width: 40px;
+  height: 40px;
+  background: #080809;
+}
+
+.balance {
+  min-height: 36px;
+  gap: 5px;
+  background: #19191c;
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.balance svg { color: #ff9b24; }
+
+.balanceMenu {
+  z-index: 150;
+  min-width: 160px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #202024;
+  color: var(--ink);
+  box-shadow: 0 6px 20px #0006;
+}
+
+.balanceMenu [role="menuitem"] {
+  display: block;
+  cursor: pointer;
+  padding: 9px 12px;
+  border-radius: 8px;
+  outline: none;
+  font-size: 14px;
+}
+
+.balanceMenu [data-highlighted] { background: #36363c; }
+
+.heading {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  margin: 12px 0 4px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.heading > span { grid-row: span 2; }
+
+.avatarFallback {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-raised);
+}
+
+.heading h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 28px;
+  letter-spacing: -.02em;
+}
+
+.heading p {
+  max-width: 100%;
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  color: #d2d2d5;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+@media (min-width: 640px) {
+  .panel {
+    top: 50%;
+    bottom: auto;
+    max-height: calc(100dvh - 60px);
+    border-radius: 22px;
+    translate: 0 -50%;
+  }
+
+  .panel[data-state="open"] { animation: sheetFade .18s ease-out; }
+  .panel [data-sheet-handle] { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel[data-state="open"] { animation: none; }
+}

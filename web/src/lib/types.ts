@@ -89,7 +89,55 @@ export type User = {
   featured_community_slugs?: string[];
   role_title?: string | null;
   profile_color?: string;
+  /** Display-name lettering and effect (Premium); see `lib/profile-color`. */
+  name_font?: string;
+  name_effect?: string;
+  /** The profile page's live background (snow, rain, a starry sky…), Premium. */
+  profile_effect?: string;
+  /** The trail a visitor's pointer leaves on the profile page, Premium. */
+  profile_trail?: string;
+  /** People who opened this profile in the last 30 days; only its owner is told. */
+  profile_views?: number | null;
+  /** Gifts stuck where the owner put them: on the profile card and on the balance card. */
+  stickers?: ProfileSticker[];
+  balance_stickers?: ProfileSticker[];
+  /** Set while this account wears the crown it won in last week's race. */
+  crown_until?: string | null;
+  /** The account's place in the order of sign-ups. */
+  registration_number?: number | null;
+  /** The wall: shown or not, how many posts, and whether I may write on it. */
+  wall_enabled?: boolean;
+  wall_count?: number;
+  can_post_on_wall?: boolean;
+  /** How the profile card is drawn (lib/profile-looks.ts). */
+  profile_layout?: string;
+  profile_icons?: string;
+  profile_tint?: string;
+  level_color?: string;
+  avatar_ring?: string;
+  card_frame?: string;
+  card_pattern?: string;
+  name_plate?: string;
+  unlocked_pass_styles?: string[];
+  /** Special check-marks after the name, in the owner's order. */
+  name_marks?: string[];
   streak_days?: number;
+  /** «Организация» and «Кошелёк TON» rows. */
+  organization?: string | null;
+  ton_wallet?: string | null;
+  /** Links on the profile in the owner's order; the icon comes from the address. */
+  profile_links?: { url: string; title: string }[];
+  /** Extra words to be found by, shown as #chips. */
+  extra_tags?: string[];
+  /** The longest run, every day with a visit, and whether today's visit already counts. */
+  streak_best?: number;
+  streak_total?: number;
+  streak_today?: boolean;
+  /** Spending rating (see RatingBadge). Points and the next threshold reach the owner only. */
+  rating_level?: number;
+  rating_progress?: number;
+  rating_points?: number | null;
+  rating_next_level_at?: number | null;
   is_official?: boolean;
   /** Moderation, visible wherever the account appears. The history stays; it is labelled. */
   is_banned?: boolean;
@@ -163,6 +211,7 @@ export type PremiumEntitlement = {
 };
 /** An unfinished post, kept on the server so it survives the device that typed it. */
 export type PostDraft = {
+  poll_duration_days?: number | null;
   id: string;
   content: string;
   image_urls?: string[];
@@ -181,6 +230,7 @@ export type PostDraft = {
 
 /** What the composer sends when it saves one. */
 export type PostDraftInput = {
+  poll_duration_days?: number | null;
   content: string;
   image_urls?: string[];
   video_url?: string | null;
@@ -199,6 +249,8 @@ export type PollOption = { index: number; text: string; votes: number };
 
 /** A poll as a reader sees it; `my_choice` is what decides buttons versus results. */
 export type PostPoll = {
+  expires_at?: string | null;
+  is_expired?: boolean;
   options: PollOption[];
   total_votes: number;
   my_choice?: number | null;
@@ -231,6 +283,8 @@ export type Post = {
   file_size?: number | null;
   /** The author marked the media 18+: it arrives covered and the reader chooses to look. */
   sensitive?: boolean;
+  /** The backdrop the author chose for the text (`lib/post-backgrounds`). */
+  background?: string | null;
   /** An outbound link the author attached; opening it asks for confirmation first. */
   link_url?: string | null;
   link_title?: string | null;
@@ -275,11 +329,11 @@ export type Post = {
   scheduled?: boolean;
 };
 
-export type ChatKind = "direct" | "group" | "secret" | "saved";
+export type ChatKind = "direct" | "group" | "secret" | "saved" | "channel";
 
 export type Chat = {
   id: string;
-  participant: User;
+  participant: User | null;
   peer?: User | null;
   title?: string | null;
   is_group?: boolean;
@@ -316,6 +370,11 @@ export type Chat = {
   /** Whether this reader may bring somebody in — a private group answers "only the owner". */
   can_invite?: boolean;
   is_owner?: boolean;
+  can_publish?: boolean;
+  channel_handle?: string | null;
+  channel_description?: string | null;
+  channel_reactions?: boolean;
+  has_discussion?: boolean;
 };
 
 /** What a group's invite link shows before anybody walks in. */
@@ -326,12 +385,20 @@ export type GroupInvitePreview = {
   members_count: number;
   owner?: User | null;
   is_member?: boolean;
+  is_channel?: boolean;
+  description?: string | null;
 };
 
 export type ChatMemberEntry = {
   user: User;
   joined_at: string;
   is_owner: boolean;
+  is_channel_admin?: boolean;
+};
+
+export type ChatMembershipSnapshot = {
+  members: ChatMemberEntry[];
+  revision: string;
 };
 
 export type ChatLink = {
@@ -387,16 +454,22 @@ export type MessageReaction = {
 };
 
 export type Message = {
+  sender_kind?: "channel" | "user";
+  forwarded_from_channel?: boolean;
   id: string;
   chat_id: string;
   sender_id: string;
   /** The author, so a group preview can name who spoke. */
   sender: User;
   content: string;
+  premium_gift?: { days: number; price_stars: number } | null;
   /** An attached picture or clip; `content` reads as its caption. */
   media_url?: string | null;
   /** Which of the two it is. Absent reads as a picture, which is what older rows hold. */
-  media_kind?: "image" | "video" | null;
+  media_kind?: "image" | "video" | "voice" | "round" | null;
+  /** A voice message: how long it runs and its waveform (0..31 per bar). */
+  voice_duration_ms?: number | null;
+  voice_peaks?: number[];
   /** An attached document, described before anyone downloads it. */
   file_url?: string | null;
   file_name?: string | null;
@@ -418,6 +491,16 @@ export type Message = {
   /** A gift dropped into a group waits for the first member who presses the button. */
   gift_claimable?: boolean;
   gift_claimed_by?: User | null;
+  /** An offer to buy the gift above; the card answers it in place. */
+  gift_offer?: MessageGiftOffer | null;
+  /** A thrown die: the face (1..6) the server rolled. */
+  dice_value?: number | null;
+  /** A sticker: the gift design drawn big and animated, with no bubble. */
+  sticker?: string | null;
+  /** A poll or a checklist, with the counts and my own answer. */
+  poll?: ChatPoll | null;
+  /** A send effect that bursts over the bubble when the message first appears. */
+  effect?: string | null;
   reply_to?: MessageQuote | null;
   /** Set on a forwarded copy: whose words these originally were. */
   forwarded_from?: User | null;
@@ -432,6 +515,7 @@ export type Message = {
   client_key?: string;
   /** True while the server has not yet acknowledged this row: the tick waits, actions wait. */
   pending?: boolean;
+  send_failed?: boolean;
 };
 
 export type UsernameAsset = {
@@ -552,6 +636,11 @@ export type Gift = {
   upgraded_at?: string | null;
   upgraded?: boolean;
   upgrade_price_stars?: number;
+  can_upgrade?: boolean;
+  transfer_fee_stars?: number;
+  can_discard?: boolean;
+  exchange_stars?: number | null;
+  exchange_until?: string | null;
   /** The rolled model's own name, denormalised so a compact embed can build an artwork URL. */
   model_name?: string;
   pattern_color?: string;
@@ -559,6 +648,11 @@ export type Gift = {
   sale_price_stars?: number | null;
   listed_at?: string | null;
   is_listed?: boolean;
+  /** The owner's running auction for this gift, if any. */
+  auction_id?: string | null;
+  /** The channel whose «Подарки» tab shows this gift. */
+  community_slug?: string | null;
+  community_title?: string | null;
   /** Owners curate their profile; a hidden item stays theirs but leaves the public grid. */
   hidden_in_profile?: boolean;
   /** Pinned items lead the collection, newest pin first. */
@@ -578,9 +672,11 @@ export type GiftModel = {
   accent: string;
   rarity: "rare" | "epic" | "legendary";
   price_stars: number;
+  can_upgrade?: boolean;
   edition_size: number;
   minted: number;
-  remaining: number;
+  remaining: number | null;
+  max_purchase_quantity: number;
   limited: boolean;
   on_market: boolean;
   sold_out: boolean;
@@ -596,7 +692,14 @@ export type GiftModel = {
   resale_floor_stars?: number | null;
 };
 
-export type GiftVariant = { name: string; rarity_percent: number };
+export type GiftVariant = {
+  name: string;
+  rarity_percent: number;
+  /** A backdrop's own colours, for the upgrade preview. */
+  center?: string | null;
+  edge?: string | null;
+  pattern_color?: string | null;
+};
 
 /** One purchase can mint a run of serials, so the result is always a list. */
 export type GiftPurchaseResult = { gifts: Gift[]; spent_stars: number };
@@ -623,6 +726,174 @@ export type GiftMarketItem = {
   owner: User;
   listed_at: string | null;
   is_mine: boolean;
+  upgraded: boolean;
+};
+
+/** An owner's lot: the highest bid when the timer ends takes the gift. */
+export type GiftAuction = {
+  id: string;
+  lot: GiftMarketItem;
+  seller: User;
+  start_price: number;
+  current_bid: number | null;
+  next_min_bid: number;
+  bids_count: number;
+  status: "active" | "sold" | "unsold" | "cancelled";
+  started_at: string;
+  ends_at: string;
+  winner: User | null;
+  is_mine: boolean;
+  leading: boolean;
+  bids: { id: string; bidder: User; amount: number; created_at: string }[];
+};
+
+/** A round release: new gifts of one design sold over rounds to the best bids. */
+export type GiftRelease = {
+  id: string;
+  design: GiftModel;
+  title: string;
+  description: string;
+  total_gifts: number;
+  rounds: number;
+  per_round: number;
+  round_minutes: number;
+  extension_seconds: number;
+  min_bid: number;
+  starts_at: string;
+  status: "scheduled" | "active" | "finished" | "cancelled";
+  current_round: number;
+  round_ends_at: string | null;
+  gifts_left: number;
+  cutoff: number | null;
+  my_bid: number | null;
+  my_rank: number | null;
+  my_won: number;
+  bids_count: number;
+  bids: {
+    id: string;
+    bidder: User;
+    amount: number;
+    status: "active" | "won" | "refunded";
+    won_round: number | null;
+    raised_at: string;
+  }[];
+};
+
+export type GiftReleaseCreateInput = {
+  model_slug: string;
+  title?: string;
+  description?: string;
+  total_gifts: number;
+  rounds: number;
+  round_minutes: number;
+  extension_seconds: number;
+  min_bid: number;
+  starts_at: string;
+};
+
+/** One level's reward on a Winter Pass track. */
+export type PassCosmetic = {
+  kind: "frame" | "badge" | "name_style";
+  slot: "card_frame" | "avatar_ring" | "badge" | "name_font" | "name_effect" | "name_plate";
+  slug: string;
+  title: string;
+  title_en: string;
+  claimed: boolean;
+};
+
+export type PassReward = {
+  level: number;
+  kind: "stars" | "premium" | "gift";
+  amount: number;
+  gift: GiftModel | null;
+  claimed: boolean;
+  cosmetics?: PassCosmetic[];
+  tickets?: number;
+};
+
+export type PassPayday = {
+  tickets: number;
+  streak: number;
+  today_claimed: boolean;
+  next_claim_at: string;
+  daily_tickets: number;
+  milestones: { days: number; tickets: number }[];
+  premium_cost: number;
+  premium_days: number;
+  premium_grace_used: boolean;
+};
+
+export type PassTreasure = {
+  day: number;
+  available_on: string;
+  question: string;
+  question_en: string;
+  xp: number;
+  solved: boolean;
+  is_today: boolean;
+};
+
+/** The Winter Pass page: the season, my passes, my tasks and both tracks. */
+export type PassState = {
+  season: string;
+  number: number;
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  open: boolean;
+  max_passes: number;
+  sold: number;
+  prices: { full: number; full_plus: number; lite: number };
+  levels: number;
+  xp_per_level: number;
+  bonus_levels: number;
+  has_full: boolean;
+  has_lite: boolean;
+  full_bonus: number;
+  xp: number;
+  level_full: number;
+  level_lite: number;
+  full_activation?: PassCosmetic[];
+  lite_activation?: PassCosmetic[];
+  payday?: PassPayday;
+  treasures?: PassTreasure[];
+  tasks: {
+    key: string;
+    period: "day" | "week" | "season";
+    title: string;
+    hint: string;
+    target: number;
+    progress: number;
+    xp: number;
+    done: boolean;
+  }[];
+  full_track: PassReward[];
+  lite_track: PassReward[];
+};
+
+/** «Пригласить друзей»: my link, my friends, and this month's contest. */
+export type InviteOverview = {
+  code: string;
+  came: number;
+  qualified: number;
+  earned_stars: number;
+  reward_days: number;
+  share_percent: number;
+  monthly_cap: number;
+  rewards_this_month: number;
+  friends: { user: User; joined_at: string; qualified: boolean; earned_stars: number }[];
+  contest_ends_at: string;
+  contest_min_friends: number;
+  prizes: { places: string; stars: number; premium_days: number }[];
+  leaders: { place: number; user: User; qualified: number; pending: number }[];
+  my_place: number | null;
+};
+
+export type GiftResaleTrait = "model" | "backdrop" | "symbol";
+export type GiftResalePage = {
+  items: GiftMarketItem[];
+  total: number;
+  facets: Record<GiftResaleTrait, { name: string; count: number }[]>;
 };
 
 export type GiftDesign = GiftModel & {
@@ -648,11 +919,25 @@ export type GiftSummary = Pick<
   | "backdrop_edge"
   | "upgraded"
   | "message"
+  | "sender_hidden"
+  | "model_name"
 >;
+
+/** An offer to buy a gift, as the chat card that carries it shows it. */
+export type MessageGiftOffer = {
+  id: string;
+  amount_stars: number;
+  status: "pending" | "accepted" | "declined" | "rejected" | "cancelled" | "expired";
+  resolved_at: string | null;
+  expires_at?: string | null;
+};
 
 /** The account's own switches: who may see it, and what may interrupt it. */
 /** Who may open a direct chat with me. Enforced by the server, not merely hidden in the UI. */
 export type MessagePrivacy = "everyone" | "following" | "nobody";
+
+/** Who a profile opens something to: anybody, its followers, or nobody else. */
+export type Audience = "everyone" | "followers" | "nobody";
 
 export type FollowRequestEntry = { id: string; user: User; created_at: string };
 
@@ -664,6 +949,19 @@ export type AccountSettings = {
   accept_usernames: boolean;
   /** Whether anybody may send this account a gift. */
   accept_gifts: boolean;
+  /** Whether visitors see the Stars balance on the profile; the owner always does. */
+  show_balance: boolean;
+  /** The wall on the profile, who may write on it and who may comment under posts. */
+  wall_enabled?: boolean;
+  wall_access?: Audience;
+  comment_access?: Audience;
+  show_birthday?: boolean;
+  /** Premium «Нечиталка»: read without telling the other side until replying. */
+  ghost_read?: boolean;
+  /** Premium: watch stories without appearing among their viewers. */
+  ghost_stories?: boolean;
+  /** Who may put me into a group chat. */
+  who_can_add_to_groups?: "everyone" | "following" | "nobody";
   status_emoji: string | null;
   status_text: string | null;
   notify_likes: boolean;
@@ -710,6 +1008,8 @@ export type AuthStart = AuthSession | EmailAuthChallenge;
 export type RegisterInput = {
   email: string;
   password: string;
+  /** A friend's invite code, from `?ref=` on the link they shared. */
+  ref?: string;
   username?: string;
   display_name?: string;
 };
@@ -717,6 +1017,7 @@ export type RegisterInput = {
 export type LoginInput = {
   identifier: string;
   password: string;
+  two_factor_code?: string;
 };
 
 export type ProfileUpdateInput = {
@@ -738,9 +1039,26 @@ export type ProfileUpdateInput = {
   profile_song_url?: string | null;
   featured_community_slug?: string | null;
   /** Up to three of the owner's own communities, in the order they chose. */
+  profile_links?: { url: string; title: string }[];
+  extra_tags?: string[];
+  organization?: string | null;
+  ton_wallet?: string | null;
   featured_community_slugs?: string[];
   role_title?: string | null;
   profile_color?: string | null;
+  name_font?: string | null;
+  name_effect?: string | null;
+  profile_effect?: string | null;
+  profile_trail?: string | null;
+  profile_layout?: string | null;
+  profile_icons?: string | null;
+  profile_tint?: string | null;
+  level_color?: string | null;
+  avatar_ring?: string | null;
+  card_frame?: string | null;
+  card_pattern?: string | null;
+  name_plate?: string | null;
+  name_marks?: string[];
   streak_days?: number;
 };
 
@@ -767,6 +1085,24 @@ export type SearchResults = {
   tags: Trend[];
 };
 
+export type StoryLayer = {
+  id: string;
+  x: number;
+  y: number;
+  scale?: number;
+  rotation?: number;
+  zIndex?: number;
+} & ({ type: "text"; text: string; color?: string; align?: "left" | "center" | "right" }
+  | { type: "sticker"; stickerType?: "emoji"; value: string });
+
+export type StoryEditor = {
+  type: "TEXT" | "IMAGE" | "VIDEO";
+  text?: string;
+  backgroundColor?: string;
+  visibility?: "PUBLIC" | "FOLLOWERS";
+  layers?: StoryLayer[];
+};
+
 export type ProfileStory = {
   id: string;
   author: User;
@@ -779,11 +1115,13 @@ export type ProfileStory = {
   views_count?: number;
   seen?: boolean;
   is_mine?: boolean;
+  editor?: StoryEditor | null;
 };
 
 export type ProfileStoryCreate = {
   title?: string;
-  media_url: string;
+  media_url?: string;
+  editor?: StoryEditor | null;
   highlight?: boolean;
   expires_at?: string | null;
   /** Publish into a channel the author owns instead of onto their own profile. */
@@ -813,6 +1151,7 @@ export type MessageStory = {
   expires_at?: string | null;
   /** False once the window closed — the card stays and says the story is gone. */
   active: boolean;
+  editor?: StoryEditor | null;
 };
 
 export type ProfileReply = {
@@ -883,9 +1222,12 @@ export type GiftOffer = {
   buyer: User;
   seller: User;
   amount_stars: number;
-  status: "pending" | "accepted" | "declined" | "cancelled";
+  status: "pending" | "accepted" | "declined" | "rejected" | "cancelled" | "expired";
   created_at: string;
   resolved_at?: string | null;
+  /** When it lapses and the held stars go back. */
+  expires_at?: string | null;
+  held_stars?: number;
 };
 
 export type UsernameHistoryEvent = {
@@ -907,6 +1249,46 @@ export type StarPackage = {
   /** Site stars per Telegram Star, so a bigger pack can visibly be the better deal. */
   per_xtr: number;
   bonus_percent: number;
+  /** The same pack in fiat, which a crypto payment is quoted from. */
+  price_fiat: number;
+  fiat_currency: string;
+};
+
+/** Whether the crypto rail is on, and the terms it runs on. */
+export type CryptoStatus = { enabled: boolean; price_currency: string; min_payout_stars: number };
+
+/** One coin a pack can be paid in; `available` is per amount, with the reason when not. */
+export type CryptoCoin = {
+  currency: string;
+  asset: string;
+  network: string;
+  available: boolean;
+  estimated_amount?: number | null;
+  min_amount?: number | null;
+  unavailable_reason?: string | null;
+};
+
+/** A crypto top-up as its buyer watches it settle. */
+export type CryptoInvoice = {
+  id: string;
+  package_slug: string;
+  stars: number;
+  price_amount: number;
+  price_currency: string;
+  pay_currency: string;
+  asset_label: string;
+  network_label: string;
+  pay_amount: number;
+  pay_address: string;
+  payin_extra_id?: string | null;
+  status: "pending" | "paid" | "expired" | "cancelled" | "underpaid" | "failed";
+  provider_status: string;
+  actually_paid: number;
+  provider_note?: string | null;
+  created_at: string;
+  expires_at?: string | null;
+  credited_at?: string | null;
+  cancellable: boolean;
 };
 
 /** An order for stars, paid inside our Telegram bot. */
@@ -938,6 +1320,57 @@ export type StarRefund = {
   requested_at: string;
   decided_at?: string | null;
 };
+
+/** One line of the wealth ranking: Stars plus the collection at market value. */
+export type ForbesEntry = {
+  rank: number;
+  user: User;
+  stars: number;
+  gifts_value: number;
+  gifts_count: number;
+  total: number;
+  title: string;
+  top_gifts: GiftSummary[];
+};
+
+export type ForbesOut = { total_top: number; entries: ForbesEntry[] };
+
+export type ChatPollOption = { text: string; votes: number; mine: boolean; done_by: User | null };
+
+export type ChatPoll = {
+  kind: "poll" | "checklist";
+  question: string;
+  multiple: boolean;
+  options: ChatPollOption[];
+  voters: number;
+};
+
+/** One runner in the week's race for the crown: Stars put into gifts this week. */
+export type CrownRaceEntry = { rank: number; user: User; stars: number; purchases: number };
+
+export type CrownRace = {
+  week_start: string;
+  week_end: string;
+  entries: CrownRaceEntry[];
+  me: CrownRaceEntry | null;
+  hidden: boolean;
+  champion: { user: User; stars: number; until: string } | null;
+};
+
+/** What came out of the furnace, and which three gifts went in. */
+export type GiftCraftResult = {
+  success: boolean;
+  chance: number;
+  gift: Gift | null;
+  burned: string[];
+  spent_stars: number;
+};
+
+/** A gift stuck onto a profile surface: position as fractions, size and turn as chosen. */
+export type ProfileSticker = { gift: GiftSummary; x: number; y: number; scale: number; rotation: number };
+
+/** A visitor of my profile; `user` is null when they keep their presence hidden. */
+export type ProfileViewer = { user: User | null; viewed_at: string; visits: number };
 
 export type StarWallet = {
   balance: number;

@@ -20,16 +20,18 @@ import {
   UserPlus,
   UsersRound,
   X
-} from "lucide-react";
+} from "@/components/icons";
 import Link from "next/link";
 import { QRCodeCanvas } from "qrcode.react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { nameColor } from "@/lib/profile-color";
+import { useLocale } from "@/lib/i18n";
+import { nickStyle } from "@/lib/profile-color";
 import type { User } from "@/lib/types";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { UserAvatar } from "@/components/user-avatar";
 import { VerifiedMark } from "@/components/verified-mark";
+import { ProfileQrScanner } from "./profile-qr-scanner";
 
 type ProfileQrDialogProps = {
   open: boolean;
@@ -62,10 +64,11 @@ type ProfileStoriesProps = {
 };
 
 const QR_COLORS = [
-  { value: "#0b0b0d", label: "Graphite" },
-  { value: "#46378f", label: "Violet" },
-  { value: "#075e78", label: "Cyan" }
+  { value: "#0b0b0d", light: "#f6f7fa", label: "Graphite" },
+  { value: "#46378f", light: "#d8caff", label: "Violet" },
+  { value: "#075e78", light: "#a3ebff", label: "Cyan" }
 ] as const;
+const QR_EXPORT_SIZE = 1024;
 
 function profileHref(username: string) {
   return `/u/${encodeURIComponent(username.replace(/^@/, ""))}`;
@@ -103,7 +106,7 @@ export function ProfileQrDialog({ open, onOpenChange, profile }: ProfileQrDialog
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm" />
-        <Dialog.Content className="fixed inset-x-2 bottom-2 z-[90] mx-auto flex max-h-[calc(100dvh-1rem)] max-w-[540px] flex-col overflow-hidden rounded-[28px] bg-[#17171d] shadow-[0_28px_80px_rgba(0,0,0,.62)] sm:bottom-auto sm:inset-x-auto sm:left-1/2 sm:top-1/2 sm:w-[calc(100%-2rem)] sm:-translate-x-1/2 sm:-translate-y-1/2">
+        <Dialog.Content className="fixed inset-x-2 bottom-2 z-[90] mx-auto flex max-h-[calc(100dvh-1rem)] max-w-[460px] flex-col overflow-hidden rounded-[24px] bg-[var(--sheet)] shadow-[0_24px_70px_rgba(0,0,0,.56)] sm:bottom-auto sm:inset-x-auto sm:left-1/2 sm:top-1/2 sm:w-[calc(100%-2rem)] sm:-translate-x-1/2 sm:-translate-y-1/2">
           <QrDialogContent key={`${profile.username}-${open ? "open" : "closed"}`} profile={profile} />
         </Dialog.Content>
       </Dialog.Portal>
@@ -112,9 +115,12 @@ export function ProfileQrDialog({ open, onOpenChange, profile }: ProfileQrDialog
 }
 
 function QrDialogContent({ profile }: { profile: ProfileQrDialogProps["profile"] }) {
+  const { t } = useLocale();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const profileUrl = absoluteProfileUrl(profile.username);
-  const [foreground, setForeground] = useState<(typeof QR_COLORS)[number]["value"]>(QR_COLORS[0].value);
+  const [colorIndex, setColorIndex] = useState(0);
+  const [dark, setDark] = useState(false);
+  const [chooseColor, setChooseColor] = useState(false);
   const [status, setStatus] = useState("");
 
   function downloadQr() {
@@ -125,10 +131,17 @@ function QrDialogContent({ profile }: { profile: ProfileQrDialogProps["profile"]
     }
 
     try {
+      const exportCanvas = document.createElement("canvas");
+      exportCanvas.width = QR_EXPORT_SIZE;
+      exportCanvas.height = QR_EXPORT_SIZE;
+      const context = exportCanvas.getContext("2d");
+      if (!context) throw new Error("QR canvas unavailable");
+      context.imageSmoothingEnabled = false;
+      context.drawImage(canvas, 0, 0, QR_EXPORT_SIZE, QR_EXPORT_SIZE);
       const link = document.createElement("a");
       const filename = profile.username.replace(/^@/, "").replace(/[^a-z0-9_-]+/gi, "-") || "profile";
       link.download = `gram-${filename}-qr.png`;
-      link.href = canvas.toDataURL("image/png");
+      link.href = exportCanvas.toDataURL("image/png");
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -159,115 +172,59 @@ function QrDialogContent({ profile }: { profile: ProfileQrDialogProps["profile"]
 
   return (
     <>
-      <header className="flex flex-none items-start justify-between gap-4 border-b border-[var(--line)] px-5 py-4 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
-          <UserAvatar src={profile.avatar_url} name={profile.display_name} size={46} ringColor="#17171d" />
-          <div className="min-w-0">
-            <Dialog.Title className="truncate text-lg font-extrabold tracking-[-0.025em]">Profile QR</Dialog.Title>
-            <Dialog.Description className="mt-0.5 truncate text-sm text-[var(--muted)]">
-              @{profile.username.replace(/^@/, "")}
-            </Dialog.Description>
-          </div>
-        </div>
-        <Dialog.Close className="icon-button -mr-2 -mt-1" aria-label="Close QR code">
-          <X size={20} />
-        </Dialog.Close>
+      <header className="flex flex-none items-center justify-between gap-3 px-4 pb-2 pt-3">
+        <Dialog.Title className="m-0 text-[17px] font-semibold">{t("Profile QR")}</Dialog.Title>
+        <Dialog.Description className="sr-only">{t("Display or scan a GRAM profile code.")}</Dialog.Description>
+        <Dialog.Close className="icon-button !size-9" aria-label={t("Close")}><X size={20} /></Dialog.Close>
       </header>
-
-      <Tabs.Root defaultValue="my-qr" className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-6 sm:pb-6">
-        <Tabs.List className="segmented-control" aria-label="QR code mode">
-          <Tabs.Trigger value="my-qr" className="flex items-center justify-center gap-2">
-            <QrCode size={17} />
-            My QR
-          </Tabs.Trigger>
-          <Tabs.Trigger value="scan" className="flex items-center justify-center gap-2">
-            <ScanLine size={17} />
-            Scan
-          </Tabs.Trigger>
+      <Tabs.Root defaultValue="my-qr" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <Tabs.List className="segmented-control" aria-label={t("QR code mode")}>
+          <Tabs.Trigger value="my-qr" className="flex items-center justify-center gap-2"><QrCode size={16} />{t("Profile code")}</Tabs.Trigger>
+          <Tabs.Trigger value="scan" className="flex items-center justify-center gap-2"><ScanLine size={16} />{t("Scan")}</Tabs.Trigger>
         </Tabs.List>
-
-        <Tabs.Content value="my-qr" className="panel-enter mt-5 outline-none">
-          <div className="mx-auto flex max-w-[390px] flex-col items-center text-center">
-            <div className="w-full rounded-[24px] bg-white p-4 shadow-[0_18px_46px_rgba(0,0,0,.34)] sm:p-5">
-              <QRCodeCanvas
-                ref={canvasRef}
-                value={profileUrl}
-                size={1024}
-                level="H"
-                marginSize={3}
-                bgColor="#ffffff"
-                fgColor={foreground}
-                title={`QR code for @${profile.username.replace(/^@/, "")}'s profile`}
-                className="mx-auto"
-                style={{ width: 248, height: 248, maxWidth: "100%" }}
-              />
-            </div>
-            <h2 className="mb-0 mt-4 max-w-full truncate text-lg font-extrabold">{profile.display_name}</h2>
-            <p className="mb-0 mt-1 max-w-full truncate text-sm text-[var(--muted)]">
-              Point a camera to open @{profile.username.replace(/^@/, "")}
-            </p>
-
-            <fieldset className="mt-5 w-full">
-              <legend className="flex items-center gap-2 text-sm font-bold">
-                <Palette size={16} className="text-[var(--primary-strong)]" />
-                QR style
-              </legend>
-              <div className="mt-2 grid grid-cols-3 gap-2">
-                {QR_COLORS.map((color) => (
-                  <button
-                    key={color.value}
-                    type="button"
-                    onClick={() => {
-                      setForeground(color.value);
-                      setStatus(`Style "${color.label}" selected.`);
-                    }}
-                    aria-pressed={foreground === color.value}
-                    className="flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-[14px] bg-[#27272a] px-2 text-xs font-bold text-[var(--muted)] shadow-[inset_0_0_0_1px_var(--line)] transition-colors hover:text-white aria-pressed:bg-[#302b40] aria-pressed:text-white aria-pressed:shadow-[inset_0_0_0_1px_#554b74]"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="size-3.5 flex-none rounded-full ring-2 ring-white/20"
-                      style={{ backgroundColor: color.value }}
-                    />
-                    <span className="truncate">{color.label}</span>
-                  </button>
-                ))}
-              </div>
+        <Tabs.Content value="my-qr" className="mt-4 outline-none">
+          <div className="flex flex-col items-center rounded-[22px] border border-[var(--sheet-line)] bg-[var(--surface-raised)] px-3 py-5 text-center sm:px-5">
+            <UserAvatar src={profile.avatar_url} name={profile.display_name} size={66} />
+            <h2 className="mb-0 mt-2 max-w-full truncate text-lg font-bold">{profile.display_name}</h2>
+            <p className="m-0 max-w-full truncate text-sm text-[var(--muted)]">@{profile.username.replace(/^@/, "")}</p>
+            <QRCodeCanvas
+              ref={canvasRef}
+              value={profileUrl}
+              size={QR_EXPORT_SIZE}
+              level="H"
+              marginSize={4}
+              bgColor={dark ? "#121216" : "#ffffff"}
+              fgColor={dark ? QR_COLORS[colorIndex].light : QR_COLORS[colorIndex].value}
+              title={t("Profile QR")}
+              className="mt-4 block rounded-xl"
+              style={{ width: "100%", maxWidth: 260, height: "auto", aspectRatio: "1" }}
+            />
+            <p className="mb-0 mt-3 text-xs leading-relaxed text-[var(--muted)]">{t("Point a camera at the code to open this profile in GRAM.")}</p>
+          </div>
+          <div className="mt-3 grid grid-cols-4 gap-1.5">
+            <button type="button" className="profile-qr-action" aria-pressed={dark} onClick={() => setDark(!dark)}>
+              <Palette size={17} />{t("Style")}
+            </button>
+            <button type="button" className="profile-qr-action" aria-expanded={chooseColor} onClick={() => setChooseColor(!chooseColor)}>
+              <span className="size-4 rounded-full border border-current" style={{ backgroundColor: QR_COLORS[colorIndex].light }} />{t("Color")}
+            </button>
+            <button type="button" className="profile-qr-action" onClick={downloadQr}><Download size={17} />{t("Save")}</button>
+            <button type="button" className="profile-qr-action" onClick={() => void shareProfile()}><Share2 size={17} />{t("Share")}</button>
+          </div>
+          {chooseColor ? (
+            <fieldset className="mt-3 flex flex-wrap gap-2 border-0 p-0">
+              <legend className="sr-only">{t("Color")}</legend>
+              {QR_COLORS.map((color, index) => (
+                <button key={color.value} type="button" className="quiet-button !min-h-9 !px-2.5 text-xs"
+                  aria-pressed={colorIndex === index} onClick={() => setColorIndex(index)}>
+                  <span className="size-3 rounded-full" style={{ backgroundColor: color.light }} />{t(color.label)}
+                </button>
+              ))}
             </fieldset>
-
-            <div className="mt-4 grid w-full grid-cols-2 gap-2">
-              <button type="button" className="quiet-button !px-3" onClick={downloadQr}>
-                <Download size={17} />
-                Download PNG
-              </button>
-              <button type="button" className="signal-button !px-3" onClick={() => void shareProfile()}>
-                <Share2 size={17} />
-                Share
-              </button>
-            </div>
-          </div>
+          ) : null}
+          {status ? <p className="mb-0 mt-2 text-center text-xs text-[var(--muted)]" role="status">{t(status)}</p> : null}
         </Tabs.Content>
-
-        <Tabs.Content value="scan" className="panel-enter mt-5 outline-none">
-          <div className="mx-auto max-w-[390px] rounded-[24px] bg-[#121216] px-5 py-8 text-center shadow-[inset_0_0_0_1px_var(--line)]">
-            <div className="relative mx-auto grid aspect-square w-40 place-items-center rounded-[26px] bg-[#1d1b25] text-[var(--primary-strong)] shadow-[inset_0_0_0_1px_#373245]">
-              <ScanLine size={54} strokeWidth={1.5} />
-              <span className="absolute inset-3 rounded-[18px] border border-dashed border-[#655a85]" aria-hidden="true" />
-            </div>
-            <h2 className="mb-0 mt-5 text-lg font-extrabold">Scanner isn&apos;t available yet</h2>
-            <p className="mx-auto mb-0 mt-2 max-w-[34ch] text-sm leading-6 text-[var(--muted)]">
-              The camera isn&apos;t wired up yet. Open the QR code with your phone&apos;s regular camera — GRAM doesn&apos;t ask for permission without a working scanner.
-            </p>
-          </div>
-        </Tabs.Content>
-
-        <p
-          className={`mx-auto mb-0 mt-3 min-h-5 max-w-[390px] text-center text-xs ${status.includes("Couldn't") ? "text-[var(--danger)]" : "text-[var(--online)]"}`}
-          role="status"
-          aria-live="polite"
-        >
-          {status}
-        </p>
+        <Tabs.Content value="scan" className="mt-4 outline-none"><ProfileQrScanner /></Tabs.Content>
       </Tabs.Root>
     </>
   );
@@ -487,7 +444,7 @@ function ConnectionsList({
               <UserAvatar src={user.avatar_url} name={user.display_name} online={user.is_online} size={44} ringColor="#121216" />
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <strong className="truncate text-sm" style={{ color: nameColor(user.profile_color) }}>{user.display_name}</strong>
+                  <strong className="truncate text-sm" style={nickStyle(user)}>{user.display_name}</strong>
                   {user.verified || user.is_verified ? <VerifiedMark label="Verified GRAM profile" /> : null}
                 </span>
                 <span className="mt-0.5 block truncate text-xs text-[var(--muted)]">@{username}</span>

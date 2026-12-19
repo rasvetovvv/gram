@@ -1,16 +1,19 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { motion, useReducedMotion } from "framer-motion";
 import {
   AudioLines,
   BadgeCheck,
+  Clock,
   CreditCard,
   Crown,
   Download,
+  EyeOff,
   Flame,
   Gauge,
   Gem,
+  Gift,
   ImageIcon,
   Languages,
   Palette,
@@ -21,15 +24,11 @@ import {
   Star,
   Upload,
   Video,
-  X,
-} from "lucide-react";
+  X
+} from "@/components/icons";
 import { api } from "@/lib/api";
-import type {
-  PremiumBenefit,
-  PremiumLimit,
-  PremiumPaymentMethod,
-} from "@/lib/types";
-import { BottomSheet } from "../ui/bottom-sheet";
+import { useLocale } from "@/lib/i18n";
+import type { PremiumBenefit, PremiumLimit, PremiumPaymentMethod } from "@/lib/types";
 import { TopUpButton } from "../stars/top-up-button";
 import { useToast } from "../ui/toast";
 
@@ -47,30 +46,30 @@ const ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
   upload: Upload,
   download: Download,
   flame: Flame,
+  clock: Clock,
+  gift: Gift,
+  "eye-off": EyeOff
 };
 
 const METHOD_ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
   stars: Star,
   card: CreditCard,
-  crypto: Gem,
+  crypto: Gem
 };
 
-/** Premium is a sheet on phones and a centred modal on desktop, like the reference. */
-export function PremiumSheet({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
+/**
+ * GRAM Premium as the reference lays out its own: one wide window with the product and the way to
+ * pay on the left, and on the right «Что входит · 30 дней» as a grid of cards, the free / Premium
+ * limits and the payment methods. On a phone the two halves stack.
+ *
+ * Every card and every number comes from `/api/premium/plan`, whose table is the one the
+ * endpoints enforce — nothing here promises what the server does not do.
+ */
+export function PremiumSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
-  const reduceMotion = useReducedMotion();
-  const plan = useQuery({
-    queryKey: ["premium-plan"],
-    queryFn: api.premiumPlan,
-    enabled: open,
-  });
+  const { t, locale } = useLocale();
+  const plan = useQuery({ queryKey: ["premium-plan"], queryFn: api.premiumPlan, enabled: open });
   const data = plan.data;
   const active = Boolean(data?.entitlement?.active);
   const balance = data?.stars_balance ?? 0;
@@ -84,361 +83,183 @@ export function PremiumSheet({
         queryClient.invalidateQueries({ queryKey: ["premium"] }),
         queryClient.invalidateQueries({ queryKey: ["me"] }),
         queryClient.invalidateQueries({ queryKey: ["stars", "wallet"] }),
-        queryClient.invalidateQueries({ queryKey: ["stars", "transactions"] }),
+        queryClient.invalidateQueries({ queryKey: ["stars", "transactions"] })
       ]);
-      notify(active ? "GRAM Premium extended" : "GRAM Premium purchased", {
-        variant: "success",
-        detail: active
-          ? `${data?.period_days ?? 30} days added to your current term`
-          : "Profile styling and limits are already active",
-      });
+      notify(active ? t("GRAM Premium extended") : t("GRAM Premium purchased"), { variant: "success" });
     },
-    onError: (error: Error) =>
-      notify(active ? "Couldn't extend Premium" : "Couldn't purchase Premium", {
-        variant: "error",
-        detail: error.message,
-      }),
+    onError: (error: Error) => notify(t("Couldn't purchase Premium"), { variant: "error", detail: error.message })
   });
 
-  const fiat = data
-    ? `${data.price_fiat} ${data.fiat_currency === "UAH" ? "₴" : data.fiat_currency}`
-    : "";
+  const fiat = data ? `${data.price_fiat} ${data.fiat_currency === "UAH" ? "грн" : data.fiat_currency}` : "";
+  const dateFormat = new Intl.DateTimeFormat(locale === "ru" ? "ru-RU" : "en-US", { day: "numeric", month: "long", year: "numeric" });
 
   return (
-    <BottomSheet
-      open={open}
-      onOpenChange={onOpenChange}
-      title="GRAM Premium"
-      description="GRAM Premium subscription: profile styling, expanded limits, and early access."
-      headerRight={
-        <>
-          {data ? (
-            <span className="rounded-full bg-[#27272a] px-2.5 py-1 text-[0.7rem] font-extrabold">
-              {data.period_days} days
-            </span>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => onOpenChange(false)}
-            className="icon-button !size-9 bg-[#27272a]"
-            aria-label="Close"
-          >
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="prem-overlay" />
+        <Dialog.Content className="prem-modal" aria-describedby={undefined}>
+          <Dialog.Close className="prem-close" aria-label={t("Close")}>
             <X size={18} />
-          </button>
-        </>
-      }
-      footer={
-        data ? (
-          <div className="px-1">
-            <button
-              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full border-0 bg-[#27272a] px-5 text-[0.95rem] font-extrabold text-[var(--muted)]"
-              disabled
-              title="Card and cryptocurrency payments are coming later"
-            >
-              Pay by card · {fiat}
-              <span className="rounded-full bg-[#2e2e37] px-2 py-0.5 text-[0.58rem] uppercase tracking-[.1em] text-[var(--faint)]">
-                soon
-              </span>
-            </button>
-            <button
-              className="mt-2.5 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full border-0 px-5 text-[1rem] font-extrabold disabled:opacity-60"
-              style={{
-                background: active
-                  ? "linear-gradient(135deg,#193a4d,#352350)"
-                  : "#3a2f0f",
-                color: "var(--stars)",
-              }}
-              onClick={() => purchase.mutate()}
-              disabled={purchase.isPending || !affordable}
-            >
-              <Sparkles size={18} />
-              {purchase.isPending
-                  ? "Processing…"
-                  : active
-                    ? `Extend by ${data.period_days} days · ${priceStars}`
-                    : `Pay with Stars · ${priceStars}`}
-              <Star size={16} fill="currentColor" />
-            </button>
-            {/* Not enough Stars — payment opens on top rather than navigating away. */}
-            {!affordable ? (
-              <TopUpButton
-                label={`Top up · need ${Math.max(priceStars - balance, 0)} ★`}
-                className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-full border-0 bg-[#27272a] px-4 text-[0.95rem] font-bold text-[var(--ink)]"
-              />
-            ) : null}
-            <button
-              className="mt-1.5 flex min-h-11 w-full items-center justify-center gap-2 border-0 bg-transparent text-sm font-bold text-[var(--muted)]"
-              onClick={() => plan.refetch()}
-              disabled={plan.isFetching}
-            >
-              <RefreshCw
-                size={15}
-                className={plan.isFetching ? "animate-spin" : undefined}
-              />
-              Refresh subscription status
-            </button>
-            <p
-              className="mb-0 mt-1.5 min-h-5 text-center text-xs"
-              aria-live="polite"
-            >
-              {purchase.error ? (
-                <span className="text-[var(--danger)]">
-                  {purchase.error.message}
-                </span>
-              ) : !affordable ? (
-                <span className="text-[var(--muted)]">
-                  You have {balance} ★ — you still need {priceStars - balance} ★
-                </span>
-              ) : null}
-            </p>
-          </div>
-        ) : null
-      }
-    >
-      <div className="pt-2">
-        <motion.div
-          initial={reduceMotion ? undefined : { opacity: 0, y: 8 }}
-          animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}
-          transition={{ duration: 0.2, ease: "easeOut" }}
-        >
-          <div className="text-center">
-            <span className="mx-auto grid size-[76px] place-items-center rounded-[26px] bg-[#17171d] text-white shadow-[inset_0_0_0_1px_#27272a]">
-              <Star size={34} fill="currentColor" />
+          </Dialog.Close>
+
+          <aside className="prem-side">
+            <span className="prem-glow" aria-hidden />
+            <span className="prem-icon" aria-hidden>
+              <Star size={38} fill="currentColor" />
             </span>
-            <h2 className="m-0 mt-3.5 text-[1.6rem] font-extrabold tracking-[-0.03em]">
-              GRAM Premium
-            </h2>
-            <p className="mx-auto mb-0 mt-2 max-w-[34ch] text-[0.92rem] leading-6 text-[var(--muted)]">
-              A beautiful profile, expanded limits, and early access to new
-              features.
-            </p>
+            <Dialog.Title className="prem-title">GRAM Premium</Dialog.Title>
+            <p className="prem-lead">{t("A beautiful profile, expanded limits, and early access to new features.")}</p>
             {data ? (
-              <span className="mt-3.5 inline-flex items-baseline gap-1.5 rounded-full bg-[#17171d] px-4 py-2 shadow-[inset_0_0_0_1px_#27272a]">
-                <strong className="text-[1.05rem]">{fiat}</strong>
-                <span className="text-xs text-[var(--muted)]">/ month</span>
-              </span>
+              <p className="prem-price">
+                <strong>{fiat}</strong> <span>/ {t("month")}</span>
+              </p>
             ) : null}
             {active && data?.entitlement ? (
-              <div className="mt-3 rounded-[16px] bg-[#12231a] px-3.5 py-3 text-center shadow-[inset_0_0_0_1px_rgba(65,190,120,.18)]">
-                <p className="m-0 text-sm font-semibold text-[var(--online)]">
-                  Active until{" "}
-                  {new Intl.DateTimeFormat("en-US", {
-                    day: "numeric",
-                    month: "long",
-                    year: "numeric",
-                  }).format(new Date(data.entitlement.expires_at))}
-                </p>
-                {data.entitlement.gifted_by ? (
-                  <p className="mb-0 mt-1 text-xs text-[var(--muted)]">
-                    A gift from @{data.entitlement.gifted_by.username}
-                  </p>
-                ) : null}
-                <p className="mb-0 mt-1 text-xs text-[var(--muted)]">
-                  There&apos;s no auto-renewal — each payment explicitly adds {data.period_days} days.
-                </p>
+              <div className="prem-active">
+                <strong>
+                  {t("Active until")} {dateFormat.format(new Date(data.entitlement.expires_at))}
+                </strong>
+                {data.entitlement.gifted_by ? <span>{t("A gift from")} @{data.entitlement.gifted_by.username}</span> : null}
+                <span>
+                  {t("No auto-renewal — each payment adds")} {data.period_days} {t("days")}.
+                </span>
               </div>
             ) : null}
-          </div>
 
-          {plan.isLoading ? (
-            <div className="mt-6 space-y-3">
-              <div className="skeleton h-40 rounded-[20px]" />
-              <div className="skeleton h-32 rounded-[20px]" />
-            </div>
-          ) : plan.isError ? (
-            <div className="empty-state">
-              <RefreshCw className="mx-auto mb-3 text-[var(--danger)]" />
-              <p className="font-bold text-white">
-                Couldn&apos;t load the subscription
-              </p>
-              <p className="text-sm">{plan.error.message}</p>
-              <button
-                className="quiet-button mt-3"
-                onClick={() => plan.refetch()}
-              >
-                <RefreshCw size={16} />
-                Retry
+            <div className="prem-actions">
+              {data ? (
+                <>
+                  <button
+                    type="button"
+                    className="prem-pay"
+                    onClick={() => purchase.mutate()}
+                    disabled={purchase.isPending || !affordable}
+                  >
+                    {purchase.isPending ? t("Processing…") : `${active ? t("Extend with stars") : t("Pay with stars")} · ${priceStars}`}
+                    <Star size={16} fill="#fbbf24" className="text-[#fbbf24]" />
+                  </button>
+                  {!affordable ? (
+                    <TopUpButton label={`${t("Top up stars")} · ${t("still needed")} ${Math.max(priceStars - balance, 0)} ★`} className="prem-secondary" />
+                  ) : null}
+                </>
+              ) : null}
+              <button type="button" className="prem-refresh" onClick={() => plan.refetch()} disabled={plan.isFetching}>
+                <RefreshCw size={15} className={plan.isFetching ? "animate-spin" : undefined} />
+                {t("Refresh subscription status")}
               </button>
+              {purchase.error ? <p className="prem-error">{purchase.error.message}</p> : null}
             </div>
-          ) : data ? (
-            <>
-              <SheetCard title="What's included">
-                {data.benefits.map((benefit) => (
-                  <BenefitRow key={benefit.slug} benefit={benefit} />
+          </aside>
+
+          <div className="prem-main">
+            {plan.isLoading ? (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {Array.from({ length: 6 }, (_, index) => (
+                  <div key={index} className="skeleton h-36 rounded-[16px]" />
                 ))}
-              </SheetCard>
-              <SheetCard title="Free / Premium limits">
-                {data.limits.map((limit) => (
-                  <LimitRow key={limit.slug} limit={limit} />
-                ))}
-              </SheetCard>
-              <SheetCard
-                title="Payment"
-                aside={
-                  <span className="flex items-center gap-1.5 rounded-full bg-[#17171d] px-2.5 py-1 text-[0.68rem] font-bold text-[var(--muted)]">
-                    <ShieldCheck size={13} className="text-[var(--online)]" />
-                    secure payment
+              </div>
+            ) : plan.isError ? (
+              <div className="explore-empty">
+                <strong>{t("Couldn't load the subscription")}</strong>
+                <span>{plan.error.message}</span>
+                <button className="chn-follow mt-2" onClick={() => plan.refetch()}>
+                  {t("Retry")}
+                </button>
+              </div>
+            ) : data ? (
+              <>
+                <p className="prem-label">
+                  {t("What's included")} · {data.period_days} {t("days")}
+                </p>
+                <div className="prem-grid">
+                  {data.benefits.map((benefit) => (
+                    <BenefitCard key={benefit.slug} benefit={benefit} />
+                  ))}
+                </div>
+
+                <p className="prem-label">{t("Free / Premium limits")}</p>
+                <div className="prem-limits">
+                  {data.limits.map((limit) => (
+                    <LimitRow key={limit.slug} limit={limit} />
+                  ))}
+                </div>
+
+                <p className="prem-label">
+                  {t("Payment")}
+                  <span className="prem-secure">
+                    <ShieldCheck size={13} /> {t("secure payment")}
                   </span>
-                }
-              >
-                {data.payment_methods.map((method) => (
-                  <MethodRow
-                    key={method.slug}
-                    method={method}
-                    balance={balance}
-                  />
-                ))}
-              </SheetCard>
-            </>
-          ) : null}
-        </motion.div>
-      </div>
-    </BottomSheet>
+                </p>
+                <div className="prem-methods">
+                  {data.payment_methods.map((method) => (
+                    <MethodRow key={method.slug} method={method} balance={balance} />
+                  ))}
+                </div>
+              </>
+            ) : null}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
-function SheetCard({
-  title,
-  aside,
-  children,
-}: {
-  title: string;
-  aside?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="mt-5 overflow-hidden rounded-[20px] bg-[#121216] shadow-[inset_0_0_0_1px_var(--line)]">
-      <header className="flex items-center justify-between gap-3 px-4 py-3">
-        <h3 className="m-0 text-[0.68rem] font-extrabold uppercase tracking-[.14em] text-[var(--faint)]">
-          {title}
-        </h3>
-        {aside}
-      </header>
-      <div className="border-t border-[var(--line)]">{children}</div>
-    </section>
-  );
-}
-
-function BenefitRow({ benefit }: { benefit: PremiumBenefit }) {
+function BenefitCard({ benefit }: { benefit: PremiumBenefit }) {
+  const { t } = useLocale();
   const Icon = ICONS[benefit.icon] ?? Sparkles;
   return (
-    <div className="flex items-start gap-3 border-b border-[var(--line)] px-4 py-3.5 last:border-0">
-      <span className="grid size-9 flex-none place-items-center rounded-full bg-[#17171d] text-[var(--primary-strong)]">
+    <div className="prem-card" data-soon={benefit.soon ? "true" : "false"}>
+      <span className="prem-card-icon">
         <Icon size={17} />
       </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <strong className="text-[0.92rem]">{benefit.title}</strong>
-          {benefit.soon ? (
-            <span className="rounded-full bg-[#27272a] px-2 py-0.5 text-[0.58rem] font-extrabold uppercase tracking-[.1em] text-[var(--faint)]">
-              soon
-            </span>
-          ) : (
-            <span className="rounded-full bg-[#12231a] px-2 py-0.5 text-[0.58rem] font-extrabold uppercase tracking-[.1em] text-[var(--online)]">
-              live
-            </span>
-          )}
-        </div>
-        <p className="mb-0 mt-1 text-[0.84rem] leading-5 text-[var(--muted)]">
-          {benefit.description}
-        </p>
-      </div>
+      <strong>{benefit.title}</strong>
+      <p>{benefit.description}</p>
+      {benefit.soon ? <span className="prem-soon">{t("soon")}</span> : null}
     </div>
   );
 }
 
 function LimitRow({ limit }: { limit: PremiumLimit }) {
-  const freeWidth = Math.max(
-    8,
-    Math.round((limit.free / Math.max(limit.premium, 1)) * 100),
-  );
+  const show = (value: number) => (value < 0 ? "∞" : value.toLocaleString("ru-RU"));
   return (
-    <div className="border-b border-[var(--line)] px-4 py-3.5 last:border-0">
-      <strong className="block text-[0.92rem]">{limit.title}</strong>
-      <div className="mt-2.5 grid gap-2">
-        <div className="flex items-center gap-3">
-          <span className="w-[62px] flex-none text-[0.62rem] font-extrabold uppercase tracking-[.1em] text-[var(--faint)]">
-            free
-          </span>
-          <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#27272a]">
-            <span
-              className="block h-full rounded-full bg-[#4a4a55]"
-              style={{ width: `${freeWidth}%` }}
-            />
-          </span>
-          <strong className="w-[52px] flex-none text-right text-[0.82rem] text-[var(--muted)]">
-            {limit.free}
-          </strong>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="w-[62px] flex-none text-[0.62rem] font-extrabold uppercase tracking-[.1em] text-[var(--primary-strong)]">
-            premium
-          </span>
-          <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#27272a]">
-            <span className="block h-full w-full rounded-full bg-[linear-gradient(90deg,#4ac7ff,#a184ff)]" />
-          </span>
-          <strong className="w-[52px] flex-none text-right text-[0.82rem]">
-            {limit.premium}
-          </strong>
-        </div>
-      </div>
+    <div className="prem-limit">
+      <span className="prem-limit-title">{limit.title}</span>
+      <span className="prem-limit-cell">
+        <small>FREE</small>
+        <b>{show(limit.free)}</b>
+      </span>
+      <span className="prem-limit-cell" data-premium="true">
+        <small>PREMIUM</small>
+        <b>{show(limit.premium)}</b>
+      </span>
     </div>
   );
 }
 
-function MethodRow({
-  method,
-  balance,
-}: {
-  method: PremiumPaymentMethod;
-  balance: number;
-}) {
+function MethodRow({ method, balance }: { method: PremiumPaymentMethod; balance: number }) {
+  const { t } = useLocale();
   const Icon = METHOD_ICONS[method.kind] ?? CreditCard;
   return (
-    <div className="border-b border-[var(--line)] px-4 py-3.5 last:border-0">
-      <div className="flex items-start gap-3">
-        <span
-          className="grid size-10 flex-none place-items-center rounded-full bg-[#17171d]"
-          style={{ color: method.available ? "var(--stars)" : "var(--faint)" }}
-        >
-          <Icon size={18} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <strong
-              className={`text-[0.92rem] ${method.available ? "" : "text-[var(--muted)]"}`}
-            >
-              {method.title}
-            </strong>
-            {method.available ? (
-              <span className="rounded-full bg-[#12231a] px-2 py-0.5 text-[0.58rem] font-extrabold uppercase tracking-[.1em] text-[var(--online)]">
-                available
-              </span>
-            ) : (
-              <span className="rounded-full bg-[#27272a] px-2 py-0.5 text-[0.58rem] font-extrabold uppercase tracking-[.1em] text-[var(--faint)]">
-                soon
-              </span>
-            )}
-          </div>
-          <p className="mb-0 mt-1 text-[0.82rem] leading-5 text-[var(--muted)]">
-            {method.available && method.kind === "stars"
-              ? `${method.subtitle} Balance: ${balance} ★`
-              : method.subtitle}
-          </p>
-          {method.badges.length ? (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {method.badges.map((badge) => (
-                <span
-                  key={badge}
-                  className="rounded-full bg-[#17171d] px-2 py-1 text-[0.62rem] font-bold text-[var(--faint)]"
-                >
-                  {badge}
-                </span>
-              ))}
-            </div>
-          ) : null}
-        </div>
-      </div>
+    <div className="prem-method" data-available={method.available ? "true" : "false"}>
+      <span className="prem-card-icon" data-tone={method.kind}>
+        <Icon size={18} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <strong>
+          {method.title}
+          <span className="prem-chip" data-available={method.available ? "true" : "false"}>
+            {method.available ? t("available") : t("soon")}
+          </span>
+        </strong>
+        <small>{method.available && method.kind === "stars" ? `${method.subtitle} ${t("Balance")}: ${balance} ★` : method.subtitle}</small>
+        {method.badges.length ? (
+          <span className="prem-badges">
+            {method.badges.map((badge) => (
+              <span key={badge}>{badge}</span>
+            ))}
+          </span>
+        ) : null}
+      </span>
     </div>
   );
 }

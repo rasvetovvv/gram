@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ArrowRight, ShieldCheck } from "lucide-react";
+import { ArrowRight, ShieldCheck } from "@/components/icons";
 import Link from "next/link";
 
 import { SECURITY_FACTS, SECURITY_FAQ } from "@/components/public/security-data";
@@ -14,9 +14,7 @@ import {
 } from "@/lib/seo";
 
 const DESCRIPTION =
-  "How GRAM security works: password login with a one-time email code, httpOnly sessions and a list of active " +
-  "devices, privacy settings and status hiding, what happens to your messages, protection for Stars payments, " +
-  "the limits of support, and data deletion.";
+  "Two-factor authentication, active devices, chat encryption, privacy settings and Stars payment safety on GRAM.";
 
 export const metadata: Metadata = {
   title: "Security and privacy",
@@ -32,12 +30,6 @@ export const metadata: Metadata = {
 
 const FAQ_ID = `${absolute("/security")}#faq`;
 
-/**
- * "Is GRAM safe" is the question a cautious person asks before signing up and the one an answer
- * engine will answer regardless of whether we publish anything. So this page states the guarantees and
- * the limits in the same breath — including no end-to-end encryption and no automatic password reset,
- * because an assistant repeating an overclaim is a worse outcome than an honest caveat.
- */
 export default function SecurityPage() {
   const page = webPageSchema({
     path: "/security",
@@ -71,9 +63,8 @@ export default function SecurityPage() {
       <aside className={styles.notice} aria-label="The essentials">
         <strong>The essentials</strong>
         <p>
-          Login is protected by a password and a one-time code from an email, the session is stored in an httpOnly cookie, and
-          you can end any active session yourself. At the same time, regular chats are not
-          end-to-end encrypted: the server stores messages in order to deliver and sync them.
+          Turn on two-factor authentication and manage active sessions in Settings. Secret chat text
+          is end-to-end encrypted. The server processes regular chats to deliver and sync them.
         </p>
       </aside>
 

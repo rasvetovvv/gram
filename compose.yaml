@@ -57,6 +57,7 @@ services:
       ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
       REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-30}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
       ENABLE_INTERNAL_LEDGER_TOPUPS: ${ENABLE_INTERNAL_LEDGER_TOPUPS:-false}
       AUTO_SEED: ${AUTO_SEED:-false}
       DEMO_EMAIL: ${DEMO_EMAIL:-leon@gram.local}
@@ -70,19 +71,22 @@ services:
       SITE_PUBLIC_URL: ${SITE_PUBLIC_URL:-https://vexory.xyz}
       EMAIL_AUTH_ENABLED: ${EMAIL_AUTH_ENABLED:-true}
       EMAIL_OTP_BYPASS: ${EMAIL_OTP_BYPASS:-false}
-      EMAIL_OTP_SECRET: ${EMAIL_OTP_SECRET:?EMAIL_OTP_SECRET must be set}
+      EMAIL_OTP_SECRET: ${EMAIL_OTP_SECRET:-}
       EMAIL_OTP_TTL_MINUTES: ${EMAIL_OTP_TTL_MINUTES:-10}
       EMAIL_OTP_MAX_ATTEMPTS: ${EMAIL_OTP_MAX_ATTEMPTS:-5}
       EMAIL_OTP_RESEND_SECONDS: ${EMAIL_OTP_RESEND_SECONDS:-60}
       EMAIL_OTP_MAX_SENDS: ${EMAIL_OTP_MAX_SENDS:-5}
-      SMTP_HOST: ${SMTP_HOST:?SMTP_HOST must be set}
+      SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:?SMTP_USER must be set}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:?SMTP_PASSWORD must be set}
-      SMTP_FROM: ${SMTP_FROM:?SMTP_FROM must be set}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       SMTP_SSL: ${SMTP_SSL:-0}
       SMTP_TLS: ${SMTP_TLS:-1}
       MEDIA_ROOT: /app/media
+      REQUIRE_STORAGE_ENCRYPTION: ${REQUIRE_STORAGE_ENCRYPTION:-false}
+      STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY:-}
+      STORAGE_ENCRYPTION_KEY_FILE: ${STORAGE_ENCRYPTION_KEY_FILE:-}
     volumes:
       - gram_media:/app/media
       - ./secrets/wire_ticket_secret:/run/secrets/wire_ticket_secret:ro
@@ -107,6 +111,8 @@ services:
       context: ./web
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://vexory.xyz}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://vexory.xyz}
+        NEXT_PUBLIC_EMAIL_AUTH_ENABLED: ${EMAIL_AUTH_ENABLED:-true}
         NEXT_PUBLIC_GRAM_WIRE_ENABLED: ${NEXT_PUBLIC_GRAM_WIRE_ENABLED:-false}
         NEXT_PUBLIC_GRAM_WIRE_PRIMARY: ${NEXT_PUBLIC_GRAM_WIRE_PRIMARY:-false}
         NEXT_PUBLIC_GRAM_WIRE_CANARY_ONLY: ${NEXT_PUBLIC_GRAM_WIRE_CANARY_ONLY:-true}
@@ -184,7 +190,7 @@ services:
       context: ./bot
     init: true
     environment:
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN must be set}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       GRAM_API_URL: http://api:8000
       GRAM_SITE_URL: ${GRAM_SITE_URL:-https://vexory.xyz}
       BOT_API_SECRET: ${BOT_API_SECRET:?BOT_API_SECRET must be set}
@@ -205,4 +211,4 @@ networks:
   gram-private:
   caddy-public:
     external: true
-    name: hosting_default
+    name: ${GRAM_EDGE_NETWORK:-hosting_default}

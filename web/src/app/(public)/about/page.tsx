@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ArrowRight, CircleHelp, LifeBuoy, ShieldCheck } from "lucide-react";
+import { ArrowRight, CircleHelp, LifeBuoy, ShieldCheck } from "@/components/icons";
 import Link from "next/link";
 
 import { JsonLd } from "@/components/seo/json-ld";
@@ -7,8 +7,11 @@ import styles from "@/components/public/public-info.module.css";
 import { LEGAL_DOCS } from "@/components/public/legal-document";
 import {
   SITE_DESCRIPTION,
+  SITE_EMAIL_AUTH_ENABLED,
   SITE_FEATURES,
   SITE_NAME,
+  SITE_HOST,
+  absolute,
   SITE_TAGLINE,
   breadcrumbSchema,
   webPageSchema
@@ -36,7 +39,7 @@ const SECTIONS: { id: string; title: string; paragraphs: string[]; bullets?: str
     id: "what-is-gram",
     title: "What is GRAM",
     paragraphs: [
-      "GRAM is a social messenger on vexory.xyz. A single space brings together private and group chats, a post feed, communities and channels, stories, collectible gifts, a username market, and an internal Stars balance.",
+      `GRAM is a social messenger on ${SITE_HOST}. A single space brings together private and group chats, a post feed, communities and channels, stories, collectible gifts, a username market, and an internal Stars balance.`,
       "The service runs in the browser on both phone and computer — no separate app to install. The interface is in English with a dark theme."
     ]
   },
@@ -75,7 +78,10 @@ const SECTIONS: { id: string; title: string; paragraphs: string[]; bullets?: str
     id: "privacy",
     title: "Privacy and security",
     paragraphs: [
-      "Registration requires a verified email, and every password login is additionally confirmed with a one-time code from an email. Support never asks for your password, code, seed phrase, or private key.",
+      (SITE_EMAIL_AUTH_ENABLED
+        ? "Registration and password sign-in require a one-time email code. "
+        : "GRAM uses password sign-in. Email verification is currently unavailable. ") +
+      "Support never asks for your password, code, seed phrase, or private key.",
       "In settings you can hide your “online” status, close your account, restrict who can message you, block a user, and end any active session. Regular chats should not be considered end-to-end encrypted unless a specific screen says otherwise."
     ]
   },
@@ -89,7 +95,7 @@ const SECTIONS: { id: string; title: string; paragraphs: string[]; bullets?: str
   }
 ];
 
-const FEATURE_LIST_ID = "https://vexory.xyz/about#features";
+const FEATURE_LIST_ID = absolute("/about#features");
 
 export default function AboutPage() {
   const breadcrumbs = breadcrumbSchema([
@@ -104,10 +110,10 @@ export default function AboutPage() {
     type: "AboutPage",
     extra: {
       significantLink: [
-        "https://vexory.xyz/help",
-        "https://vexory.xyz/faq",
-        "https://vexory.xyz/terms",
-        "https://vexory.xyz/privacy"
+        absolute("/help"),
+        absolute("/faq"),
+        absolute("/terms"),
+        absolute("/privacy")
       ],
       mainEntity: { "@id": FEATURE_LIST_ID }
     }

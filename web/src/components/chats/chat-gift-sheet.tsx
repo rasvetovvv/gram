@@ -1,16 +1,18 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Gift as GiftIcon, Star, Users, X } from "lucide-react";
+import { Check, Gift as GiftIcon, Star, Users, X } from "@/components/icons";
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/api";
+import { useLocale } from "@/lib/i18n";
 import type { Chat, GiftModel } from "@/lib/types";
 import { BottomSheet } from "../ui/bottom-sheet";
 import { useToast } from "../ui/toast";
 import { UserAvatar } from "../user-avatar";
 import { GiftCatalogBrowser } from "../gifts/gift-catalog-browser";
 import { GiftDesignPanel } from "../gifts/gift-design-panel";
+import { OwnedGiftPicker } from "../gifts/owned-gift-picker";
 
 /**
  * Gifting from inside a conversation.
@@ -31,9 +33,11 @@ export function ChatGiftSheet({
 }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { locale } = useLocale();
   const [target, setTarget] = useState<string | null>(null);
   const [claimable, setClaimable] = useState(false);
   const [slug, setSlug] = useState<string | null>(null);
+  const [fromCollection, setFromCollection] = useState(false);
   const isGroup = Boolean(chat.is_group);
 
   const me = useQuery({ queryKey: ["me"], queryFn: api.currentUser, enabled: open });
@@ -44,15 +48,16 @@ export function ChatGiftSheet({
   });
 
   const send = useMutation({
-    mutationFn: (input: { slug: string; message: string; hideMyName: boolean }) =>
+    mutationFn: (input: { slug: string; message: string; hideMyName: boolean; quantity: number }) =>
       api.sendChatGift(chat.id, {
         slug: input.slug,
         to_username: claimable ? null : (target ?? chat.participant?.username ?? null),
         claimable,
         message: input.message,
-        hide_my_name: input.hideMyName
+        hide_my_name: input.hideMyName,
+        quantity: input.quantity
       }),
-    onSuccess: async (message) => {
+    onSuccess: async (message, { quantity }) => {
       setSlug(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["messages", chat.id] }),
@@ -62,9 +67,12 @@ export function ChatGiftSheet({
         queryClient.invalidateQueries({ queryKey: ["gift-design"] }),
         queryClient.invalidateQueries({ queryKey: ["gifts"] }),
         queryClient.invalidateQueries({ queryKey: ["me"] }),
-        queryClient.invalidateQueries({ queryKey: ["stars-wallet"] })
+        queryClient.invalidateQueries({ queryKey: ["stars-wallet"] }),
+        queryClient.invalidateQueries({ queryKey: ["stars"] })
       ]);
-      notify(message.gift_claimable ? "Gift is waiting in the chat" : `"${message.gift?.name ?? ""}" sent`, {
+      const name = message.gift?.name ?? "";
+      const sent = locale === "ru" ? `Отправлено: «${name}» ×${quantity}` : `"${name}" ×${quantity} sent`;
+      notify(message.gift_claimable ? "Gift is waiting in the chat" : sent, {
         variant: "success",
         detail: message.gift_claimable ? "First to tap gets it" : "The recipient will open it themselves"
       });
@@ -78,13 +86,15 @@ export function ChatGiftSheet({
   const members = (info.data?.members ?? []).filter((entry) => entry.user.id !== me.data?.id);
   const chosen = members.find((entry) => entry.user.username === target);
   // In a group nothing is picked by default: guessing a recipient would spend Stars for them.
-  const ready = !isGroup || claimable || Boolean(target);
+  const namedRecipient = isGroup ? (chosen?.user.username ?? null) : (chat.participant?.username ?? null);
+  const ready = Boolean(namedRecipient || (claimable && !fromCollection));
 
   function close() {
     onOpenChange(false);
     setSlug(null);
     setTarget(null);
     setClaimable(false);
+    setFromCollection(false);
     send.reset();
   }
 
@@ -118,11 +128,13 @@ export function ChatGiftSheet({
           recipientAvatar={chosen?.user.avatar_url ?? chat.participant?.avatar_url}
           balance={balance}
           allowMessage
+          allowQuantity={!claimable}
+          recipientReady={ready}
           actionLabel={claimable ? "Leave in the chat" : "Send"}
           submitting={send.isPending}
           errorMessage={send.error?.message}
           onBack={() => setSlug(null)}
-          onSubmit={({ message, hideMyName }) => send.mutate({ slug, message, hideMyName })}
+          onSubmit={({ message, hideMyName, quantity }) => send.mutate({ slug, message, hideMyName, quantity })}
         />
       ) : (
         <>
@@ -172,7 +184,7 @@ export function ChatGiftSheet({
               <legend className="mb-2 text-[13px] font-semibold uppercase tracking-[.06em] text-[var(--faint)]">
                 To whom
               </legend>
-              <button
+              {!fromCollection ? <button
                 type="button"
                 onClick={() => {
                   setClaimable(true);
@@ -196,7 +208,7 @@ export function ChatGiftSheet({
                   </span>
                 </span>
                 {claimable ? <Check size={18} className="flex-none text-[var(--primary-strong)]" /> : null}
-              </button>
+              </button> : null}
               <div className="mt-2 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {members.map((entry) => {
                   const picked = target === entry.user.username;
@@ -230,13 +242,23 @@ export function ChatGiftSheet({
 
           {!ready ? (
             <p className="mt-4 rounded-[16px] bg-[#1a1a1f] p-3 text-sm text-[var(--muted)]">
-              Choose a member or open the gift for everyone
+              {fromCollection ? (locale === "ru" ? "Выберите получателя" : "Choose a recipient") : "Choose a member or open the gift for everyone"}
             </p>
           ) : null}
 
-          <div style={ready ? undefined : { opacity: 0.5, pointerEvents: "none" }}>
-            <GiftCatalogBrowser balance={balance} onPick={pick} />
-          </div>
+          <button type="button" className="mt-3 rounded-xl bg-white/10 px-4 py-2 text-sm font-semibold" onClick={() => {
+            setFromCollection(!fromCollection);
+            setClaimable(false);
+          }}>
+            {fromCollection ? (locale === "ru" ? "Новый подарок" : "Browse new gifts") : (locale === "ru" ? "Из моей коллекции" : "From my collection")}
+          </button>
+          {fromCollection ? (
+            <OwnedGiftPicker recipient={namedRecipient} transfer={(giftId, username) => api.transferChatGift(chat.id, giftId, username)} onComplete={close} />
+          ) : (
+            <div style={ready ? undefined : { opacity: 0.5, pointerEvents: "none" }}>
+              <GiftCatalogBrowser balance={balance} onPick={pick} />
+            </div>
+          )}
         </>
       )}
     </BottomSheet>

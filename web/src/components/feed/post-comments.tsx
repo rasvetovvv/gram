@@ -3,17 +3,18 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Copy, Heart, MessageCircle, MoreHorizontal, Pencil, Send, Trash2, X } from "lucide-react";
+import { Copy, Heart, MessageCircle, MoreHorizontal, Pencil, Send, Trash2, X } from "@/components/icons";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CommentSort } from "@/lib/api";
 import type { Comment, Post } from "@/lib/types";
-import { nameColor } from "@/lib/profile-color";
+import { nickStyle } from "@/lib/profile-color";
 import { plural, relativeTime } from "@/lib/utils";
 import { GiftDetailTrigger, type RichGift } from "../gifts/gift-gallery";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
 import { AdminMark } from "../admin-mark";
 import { PremiumMark } from "../premium-mark";
+import { NameMarks } from "../name-marks";
 import { useToast } from "../ui/toast";
 import { UserAvatar } from "../user-avatar";
 import { useSocialEvents, type SocialEvent } from "../use-social-socket";
@@ -433,7 +434,7 @@ function CommentRow({
           <Link
             href={`/u/${comment.author.username}`}
             className="inline-flex min-w-0 items-center text-sm font-bold hover:underline"
-            style={{ color: nameColor(comment.author.profile_color) }}
+            style={nickStyle(comment.author)}
           >
             <span className="truncate">{comment.author.display_name}</span>
           </Link>
@@ -441,6 +442,7 @@ function CommentRow({
           {comment.author.is_premium ? (
             <PremiumMark size={12} profileColor={comment.author.profile_color} />
           ) : null}
+          <NameMarks marks={comment.author.name_marks} size={13} />
           {comment.author.name_gift ? (
             <GiftDetailTrigger
               gift={comment.author.name_gift as RichGift}

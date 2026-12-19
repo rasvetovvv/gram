@@ -25,6 +25,7 @@ export const FEATURE_GROUPS: FeatureGroup[] = [
       "Attachments: images, video, documents, and voice messages with a caption, all in a single send.",
       "Reply, edit, delete for yourself or for everyone, forward, and start a discussion thread — all from the message menu.",
       "Reactions and live conversation updates with no page reload.",
+      "Secret chat text is end-to-end encrypted. You can also set an auto-delete timer for a conversation.",
       "Folders, pinning, an archive, and muting notifications for an individual chat.",
       "Chat appearance is customizable, and a message can be reported straight from its own menu."
     ],
@@ -100,12 +101,13 @@ export const FEATURE_GROUPS: FeatureGroup[] = [
     id: "account",
     title: "Account, sign-in, and privacy",
     lead:
-      "Registration requires a verified email, and every password sign-in is confirmed with a one-time code from an email. Privacy is configured separately from security.",
+      "Manage your privacy, appearance and sign-in protection in Settings. You can enable an authenticator app and generate one-time recovery codes.",
     bullets: [
-      "Multi-account keeps several profiles in one browser; switching requires your password again.",
+      "Switch between accounts with active sessions or sign in again when a session has expired.",
       "The active sessions list shows the browser, operating system, IP, and time of last activity.",
       "You can hide your “online” status, make your account private, and restrict who may message you first.",
-      "QR-code sign-in is available as a separate flow on the login page."
+      "QR-code sign-in is available as a separate flow on the login page.",
+      "Customize colors, wallpaper and fonts, then save the theme or share it."
     ],
     link: { href: "/security", label: "Security and privacy" }
   },

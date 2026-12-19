@@ -1,0 +1,162 @@
+--- old/main.py
++++ new/main.py
+@@ -5540,6 +5540,7 @@
+     if existing:
+         await session.execute(select(User).where(User.id.in_([me.id, target.id])).with_for_update())
+         await session.delete(existing)
++        await _remove_best_friend_pair(session, me.id, target.id)
+         me.following_count = max(0, me.following_count - 1)
+         target.followers_count = max(0, target.followers_count - 1)
+         await session.commit()
+@@ -5751,6 +5752,22 @@
+         )
+ 
+ 
++async def _remove_best_friend_pair(
++    session: AsyncSession, first: uuid.UUID, second: uuid.UUID
++) -> None:
++    """The private star in either direction requires the two people to be mutuals."""
++    from app.native_extras import BestFriend
++
++    await session.execute(
++        delete(BestFriend).where(
++            or_(
++                and_(BestFriend.owner_id == first, BestFriend.friend_id == second),
++                and_(BestFriend.owner_id == second, BestFriend.friend_id == first),
++            )
++        )
++    )
++
++
+ async def _drop_following(session: AsyncSession, follower: User, followed: User) -> None:
+     """Undo one direction of following, keeping both counters honest."""
+     link = await session.scalar(
+@@ -5759,6 +5776,7 @@
+     if link is None:
+         return
+     await session.delete(link)
++    await _remove_best_friend_pair(session, follower.id, followed.id)
+     follower.following_count = max(0, follower.following_count - 1)
+     followed.followers_count = max(0, followed.followers_count - 1)
+ 
+@@ -5819,6 +5837,25 @@
+         await session.delete(existing)
+         await session.commit()
+     return DetailResponse(detail=f"@{target.username} разблокирован")
++
++
++async def _profile_people(
++    session: AsyncSession, people: Sequence[User]
++) -> list[UserCompact]:
++    """Batch the same identity and presence rules used for incoming requests."""
++    ids = [person.id for person in people]
++    hidden = await presence_hidden_ids(session, ids)
++    premium = await premium_user_ids(session, ids)
++    emblems = await name_gift_map(session, ids)
++    return [
++        compact_user(
++            person,
++            hide_presence=person.id in hidden,
++            is_premium=person.id in premium,
++            name_gift=emblems.get(person.id),
++        )
++        for person in people
++    ]
+ 
+ 
+ @app.get("/api/users/{username}/followers", response_model=list[UserCompact], tags=["social graph"])
+@@ -5834,7 +5871,7 @@
+             .where(Follow.following_id == target.id)
+         )
+     ).all()
+-    return [compact_user(user) for user in users]
++    return await _profile_people(session, users)
+ 
+ 
+ @app.get("/api/users/{username}/friends", response_model=FriendsOut, tags=["social graph"])
+@@ -5843,42 +5880,48 @@
+     session: SessionDep,
+     me: CurrentUser,
+     limit: Annotated[int, Query(ge=1, le=200)] = 12,
++    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
++    q: Annotated[str, Query(max_length=100)] = "",
+ ) -> FriendsOut:
+-    """
+-    «Друзья» on a profile: people this account follows who follow it back.
+-
+-    Public like the follower lists it is made from. «Онлайн» counts only people who show their
+-    presence — someone who hid it is never revealed by a friend's page.
+-    """
++    """Mutual follows. Hidden presence affects the count, order, preview and every row."""
+     del me
+     target = await resolve_user(session, username)
+     if target is None:
+         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+     back = aliased(Follow)
+-    friends = (
+-        await session.scalars(
+-            select(User)
+-            .join(Follow, and_(Follow.following_id == User.id, Follow.follower_id == target.id))
+-            .join(back, and_(back.follower_id == User.id, back.following_id == target.id))
+-            .order_by(User.is_online.desc(), User.followers_count.desc(), User.username)
+-        )
+-    ).all()
+-    hidden = set(
+-        (
+-            await session.scalars(
+-                select(UserSettings.user_id).where(
+-                    UserSettings.user_id.in_([user.id for user in friends]),
+-                    UserSettings.show_online.is_(False),
+-                )
++    online = and_(User.is_online.is_(True), UserSettings.show_online.is_not(False))
++    base = (
++        select(User)
++        .join(Follow, and_(Follow.following_id == User.id, Follow.follower_id == target.id))
++        .join(back, and_(back.follower_id == User.id, back.following_id == target.id))
++        .outerjoin(UserSettings, UserSettings.user_id == User.id)
++    )
++    term = q.strip().lstrip("@").lower()
++    if term:
++        base = base.where(
++            or_(
++                func.lower(User.username).contains(term, autoescape=True),
++                func.lower(User.display_name).contains(term, autoescape=True),
+             )
+-        ).all()
+-    ) if friends else set()
+-    online = [user for user in friends if user.is_online and user.id not in hidden]
++        )
++    total, visible = (
++        await session.execute(
++            base.with_only_columns(func.count(User.id), func.count(case((online, 1))))
++        )
++    ).one()
++    ordered = base.order_by(case((online, 0), else_=1), User.followers_count.desc(), User.username)
++    page = (await session.scalars(ordered.offset(offset).limit(limit))).all()
++    preview = (
++        (await session.scalars(ordered.where(online).limit(3))).all()
++        if visible and (offset or limit < 3)
++        else page[:min(3, visible)]
++    )
++    combined = await _profile_people(session, [*page, *preview])
+     return FriendsOut(
+-        total=len(friends),
+-        online=len(online),
+-        items=[compact_user(user) for user in friends[:limit]],
+-        online_preview=[compact_user(user) for user in online[:3]],
++        total=total,
++        online=visible,
++        items=combined[:len(page)],
++        online_preview=[person for person in combined[len(page):] if person.is_online],
+     )
+ 
+ 
+@@ -5895,7 +5938,7 @@
+             .where(Follow.follower_id == target.id)
+         )
+     ).all()
+-    return [compact_user(user) for user in users]
++    return await _profile_people(session, users)
+ 
+ 
+ MAX_DRAFTS = 20

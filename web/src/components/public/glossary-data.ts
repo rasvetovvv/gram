@@ -9,6 +9,8 @@
  * `alternateName` carries the words a person actually types (stories, copyright, DMCA), which is what
  * turns a definition into a search match.
  */
+import { SITE_HOST } from "@/lib/seo";
+
 export type GlossaryTerm = {
   slug: string;
   term: string;
@@ -23,8 +25,8 @@ export const GLOSSARY_TERMS: GlossaryTerm[] = [
     slug: "gram",
     term: "GRAM",
     definition:
-      "A social messenger at vexory.xyz: private and group chats, a feed of posts, communities and channels, stories, collectible gifts, a username market, and an internal Stars balance in a single web app.",
-    alternateName: ["GRAM", "GRAM messenger", "vexory.xyz"],
+      `A social messenger at ${SITE_HOST}: private and group chats, a feed of posts, communities and channels, stories, collectible gifts, a username market, and an internal Stars balance in a single web app.`,
+    alternateName: ["GRAM", "GRAM messenger", SITE_HOST],
     readMore: { href: "/about", label: "About the service" }
   },
   {
