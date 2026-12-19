@@ -1,0 +1,9 @@
+src/lib/api.ts
+src/lib/organizations.ts
+src/components/profile/profile-view.tsx
+src/components/settings/account-settings-view.tsx
+src/components/organizations/organization-badge.tsx
+src/components/organizations/organizations-view.tsx
+src/components/organizations/organizations.module.css
+src/app/(app)/organizations/page.tsx
+src/app/(app)/organizations/[id]/page.tsx

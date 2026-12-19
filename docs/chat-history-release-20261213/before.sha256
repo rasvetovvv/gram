@@ -1,0 +1,4 @@
+9a279b6a72ab1efc23fc6652696afdf0011b3c9c361675b7ff24b5d550b7aeff  src/components/chats/chat-info-panel.tsx
+e530882351b58436f55627a4ecc91fd4badda40b6555d43a0d921b15554b14f6  src/components/chats/chat-view.tsx
+ea14e6122f3576b0204ac77b7c1a39351e84ede7011ce7261bb454da2112fb8d  src/components/chats/message-thread.tsx
+5df1ba0cc7e37deac436328ef4b76010b635824517c24593d46cfecffd4e20d2  src/components/chats/message-bubble.tsx

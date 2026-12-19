@@ -1,0 +1,12 @@
+{
+  "api/app/main.py": "ae4387db018eacca5af4fcc9e5e57391babac803859e827e090da6fa856889e5",
+  "api/app/models.py": "ca0b662f86fc81930fc86ad7fad3dbad3f78f090071001a293e494c5f8c4ebdc",
+  "api/app/native_post_share.py": "5e54d885dde8a01c6eac1eda984a271b8e1ca7106c039a3961177f91f0159fa1",
+  "api/app/native_posts.py": "bd27fe4f552ea293cd28bc34abb88272a8277a85cd49490579a29f0daf2c8fe5",
+  "api/app/source-hashes.json": "bb544f1b179b7a8e406aa9717cb90d50d1d5fc42e0d42936f9c373ad5862fee0",
+  "gateway/internal/androidcompat/post_system.go": "4937ba20b6a856dcd7e60039955fca1e84c02f250500fd393ec71d822bfd6fcd",
+  "gateway/internal/androidcompat/post_system_test.go": "386b4d4bfd9c8bfeb254a14fb6352a8e67eacf23d72ed4749dcd36c64a41ade2",
+  "web/src/components/feed/post-card.tsx": "539ff3155d7c9ae89723bd7468570625878660406286d2e7c71cf6d445e5fbcf",
+  "web/src/components/feed/post-share.tsx": "94007c8c76c6845ae513c81658e080c3ed98d0f08fb61f4c072073f5e084de54",
+  "web.base": "4c6f0690271fb83fd9ac211befff985b89132eb1c96aafeac14701cfa61671c8"
+}

@@ -1,0 +1,22 @@
+--- old/models.py
++++ new/models.py
+@@ -1686,13 +1686,15 @@
+ @event.listens_for(Gift.owner_id, "set")
+ def _gift_leaves_its_channel(target: Gift, value: Any, oldvalue: Any, _initiator: Any) -> None:
+     """
+-    A gift that changes hands stops being shown on the old owner's channel.
+-
+-    Sales, offers, auctions, transfers and claims all move a gift by setting its owner, so this
+-    one hook covers every road out instead of each of them remembering to.
++    A gift keeps its identity and history. Its previous owner's channel, pin, visibility
++    and offer preferences belong to that owner. Apply normal collection defaults only
++    on a real change of owner, never on creation, a refresh or a same-owner assignment.
+     """
+     if oldvalue is not None and value != oldvalue and isinstance(oldvalue, uuid.UUID):
+         target.community_id = None
++        target.pinned_at = None
++        target.hidden_in_profile = False
++        target.offers_disabled = False
+ 
+ 
+ class GiftModel(Base):

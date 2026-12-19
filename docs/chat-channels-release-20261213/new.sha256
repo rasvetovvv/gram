@@ -1,0 +1,4 @@
+web/src/components/chats/chat-channel-info.tsx
+web/src/components/chats/new-chat-channel-dialog.tsx
+web/src/components/ui/chat-setup-dialog.tsx
+web/src/app/(app)/ch/[handle]/page.tsx
