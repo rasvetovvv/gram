@@ -42,12 +42,12 @@ func (c *websocketChannel) Read(ctx context.Context) ([]byte, error) {
 }
 
 func (c *websocketChannel) Write(ctx context.Context, plaintext []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	frame, err := c.session.Seal(plaintext)
 	if err != nil {
 		return err
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < writeTimeout {
 		_ = c.conn.SetWriteDeadline(deadline)
 	} else {

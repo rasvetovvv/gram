@@ -1,5 +1,16 @@
 import type { NextConfig } from "next";
 
+const isProduction = process.env.NODE_ENV === "production";
+const contentSecurityPolicy = [
+  "base-uri 'none'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+  // Statically rendered Next pages include inline bootstrap code. Production blocks remote scripts
+  // and eval while continuing to hydrate those pages.
+  `script-src 'self' 'unsafe-inline'${isProduction ? "" : " 'unsafe-eval'"}`
+].join("; ");
+
 /**
  * Uploads are stored by the API and served from its own `/media` mount, so their urls come back
  * root-relative (`/media/avatars/…`). They are proxied by the route handler at
@@ -9,6 +20,19 @@ import type { NextConfig } from "next";
  */
 const nextConfig: NextConfig = {
   output: "standalone",
+  poweredByHeader: false,
+  async headers() {
+    return [{
+      source: "/:path*",
+      headers: [
+        { key: "Content-Security-Policy", value: contentSecurityPolicy },
+        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "X-Frame-Options", value: "DENY" },
+        ...(isProduction ? [{ key: "Strict-Transport-Security", value: "max-age=31536000" }] : [])
+      ]
+    }];
+  },
   allowedDevOrigins: ["127.0.0.1"],
   images: {
     remotePatterns: [

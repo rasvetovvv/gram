@@ -33,14 +33,13 @@ export const HELP_ARTICLES: HelpArticle[] = [
     slug: "create-account",
     category: "account",
     title: "How to create an account",
-    summary: "Sign up with your email and confirm with a one-time code.",
+    summary: "Create a GRAM account and choose your username.",
     steps: [
       "Open the \"Sign up\" page and enter a valid email address.",
       "Choose a password of at least 10 characters and submit the form.",
-      "Enter the one-time code from the GRAM email. Never forward this code to anyone.",
-      "Once confirmed, choose a username and name, then finish setting up your profile."
+      "If the sign-up screen asks for an email code, enter it on that screen.",
+      "Choose a username and name, then finish setting up your profile."
     ],
-    notes: ["If the email doesn't arrive, check your \"Spam\" folder and wait for the timer to finish before requesting another one."],
     keywords: ["sign up", "email", "code", "otp", "account"]
   },
   {
@@ -49,7 +48,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     title: "How to recover your password",
     summary: "What to do when you still have an active session, and when you've lost access entirely.",
     steps: [
-      "If GRAM is open on another device, go to your profile → edit → \"Security\" and change your password.",
+      "If GRAM is open on another device, open Settings and change your password under Security.",
       "Review the list of active sessions and end any unfamiliar devices.",
       "If there are no active sessions, open the support form, select \"Account access\" and provide your email and username.",
       "Wait while your connection to the account is verified. Don't send your old password, one-time codes or documents unless staff specifically request them."
@@ -63,12 +62,25 @@ export const HELP_ARTICLES: HelpArticle[] = [
     title: "How to review and end active sessions",
     summary: "Devices, suspicious logins and keeping your account secure.",
     steps: [
-      "Open your profile → edit → the \"Security\" tab.",
+      "Open Settings and select Devices.",
       "Review the browser, system, IP and last-active time of each session.",
       "End a single unfamiliar session, or all other sessions at once.",
-      "Change your password if you don't recognize a login, and don't confirm unexpected email codes."
+      "Change your password if you don't recognize a login."
     ],
     keywords: ["sessions", "devices", "hacked", "security", "sign out"]
+  },
+  {
+    slug: "two-factor-authentication",
+    category: "account",
+    title: "How to turn on two-factor authentication",
+    summary: "Protect password sign-in with codes from an authenticator app.",
+    steps: [
+      "Open Settings and select Two-factor protection.",
+      "Enter your current password and scan the setup QR code using your authenticator.",
+      "Type a current code from the app to confirm setup.",
+      "Save your recovery codes somewhere safe. Each can be used once if you lose access to the app."
+    ],
+    keywords: ["2FA", "TOTP", "authenticator", "recovery codes", "security"]
   },
   {
     slug: "multiple-accounts",
@@ -77,8 +89,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     summary: "Several secure sessions in a single browser.",
     steps: [
       "Open the account switcher in your profile or on the login screen.",
-      "Add a second account and sign in as usual with an email code.",
-      "Pick a saved profile in the switcher; GRAM activates the matching server-side session.",
+      "Add a second account and sign in as usual.",
+      "Pick a saved profile in the switcher and follow the sign-in prompt.",
       "To remove an account from this device only, delete it from the switcher without deleting the profile itself."
     ],
     notes: ["Only the displayed account list is kept in localStorage — passwords and tokens are never stored there."],
@@ -303,12 +315,12 @@ export const FAQ_ITEMS = [
     answer: "The core account, feed, chat and community features are available without any required subscription. Individual Premium features, Stars, gifts or paid communities show their price before you confirm."
   },
   {
-    question: "Why is every login confirmed with an email code?",
-    answer: "Your password proves you know a secret, while the one-time code proves you have access to the linked mailbox. This reduces the risk of a login after a single password leak. The code must never be shared with anyone."
+    question: "How do I protect my sign-in?",
+    answer: "Open Settings and enable two-factor authentication. Use an authenticator app to generate the code at sign-in and keep the single-use recovery codes for when you lose access to the app."
   },
   {
     question: "Do chats have end-to-end encryption?",
-    answer: "Don't assume ordinary chats are end-to-end encrypted unless a specific screen explicitly says otherwise. Messages are stored by the server for delivery and syncing."
+    answer: "Secret chat text is end-to-end encrypted. GRAM uses HTTPS for regular chats and processes them on the server so they can sync between devices."
   },
   {
     question: "Can I hide my last-seen time?",

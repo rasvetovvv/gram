@@ -61,7 +61,7 @@ export function NewChannelDialog({
         <Dialog.Overlay className="nc-overlay" />
         <Dialog.Content className="nc-panel" aria-describedby={undefined}>
           <div className="nc-head">
-            <Dialog.Title className="nc-title">{t("New channel")}</Dialog.Title>
+            <Dialog.Title className="nc-title">{t("New community")}</Dialog.Title>
             <Dialog.Close className="nc-close" aria-label={t("Close")}>
               <X size={18} />
             </Dialog.Close>
@@ -153,7 +153,7 @@ function NewChannelForm({ onDone }: { onDone: () => void }) {
           <button
             type="button"
             className="nc-avatar"
-            aria-label={t("Channel picture")}
+            aria-label={t("Community picture")}
             onClick={() => picker.current?.click()}
           >
             {picture ? (
@@ -177,15 +177,15 @@ function NewChannelForm({ onDone }: { onDone: () => void }) {
               if (file) setPicture({ file, url: URL.createObjectURL(file) });
             }}
           />
-          <strong className="nc-preview-name">{title.trim() || t("Channel name")}</strong>
+          <strong className="nc-preview-name">{title.trim() || t("Community name")}</strong>
           <span className="nc-preview-meta">
-            @{slug || t("link")} • {t("channel")}
+            @{slug || t("link")} • {t("community")}
           </span>
         </div>
 
         <div className="nc-group">
           <label className="nc-row">
-            <span className="nc-label">{t("Channel title")}</span>
+            <span className="nc-label">{t("Community title")}</span>
             <input
               autoFocus
               value={title}
@@ -234,7 +234,7 @@ function NewChannelForm({ onDone }: { onDone: () => void }) {
               rows={3}
               value={description}
               maxLength={500}
-              placeholder={t("What is your channel about?")}
+              placeholder={t("What is your community about?")}
               onChange={(event) => setDescription(event.target.value)}
             />
           </label>
@@ -243,7 +243,7 @@ function NewChannelForm({ onDone }: { onDone: () => void }) {
           <p className="nc-note nc-note--error" role="alert">{taken || malformed}</p>
         ) : (
           <p className="nc-note">
-            {t("Link: 3–32 characters — Latin letters, digits and _. People find the channel by it in search.")}
+            {t("Use 3–32 Latin letters, digits or underscores. Start with a letter.")}
           </p>
         )}
 
@@ -262,17 +262,17 @@ function NewChannelForm({ onDone }: { onDone: () => void }) {
             </button>
           ))}
         </div>
-        <p className="nc-note">{t("The topic puts the channel into the catalog's collections.")}</p>
+        <p className="nc-note">{t("The topic helps people find your community.")}</p>
       </div>
 
       <div className="nc-foot">
         {create.isError ? (
           <p className="nc-note nc-note--error" role="alert">
-            {create.error instanceof Error ? create.error.message : t("Couldn't create the channel")}
+            {create.error instanceof Error ? create.error.message : t("Couldn't create the community")}
           </p>
         ) : null}
         <button type="submit" className="nc-submit" disabled={!ready}>
-          {create.isPending ? t("Creating…") : t("Create channel")}
+          {create.isPending ? t("Creating…") : t("Create community")}
         </button>
       </div>
     </form>

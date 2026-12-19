@@ -2,7 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Check, Clock, Gift, Sparkles, Star, X } from "@/components/icons";
+import { Check, Clock, Gift, Star, X } from "@/components/icons";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import type { GiftSummary, Message } from "@/lib/types";
@@ -10,14 +10,6 @@ import { GiftDetailTrigger, type RichGift } from "../gifts/gift-gallery";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { useToast } from "../ui/toast";
-
-/** Rarity is the one thing a collector reads first, so it gets its own colour. */
-const RARITY: Record<string, { label: string; color: string }> = {
-  rare: { label: "Rare", color: "#38bdf8" },
-  epic: { label: "Epic", color: "#a78bfa" },
-  legendary: { label: "Legendary", color: "#fbbf24" },
-  mythic: { label: "Mythic", color: "#fb7185" }
-};
 
 /**
  * The backdrop a gift sits on in the thread.
@@ -35,54 +27,28 @@ function giftSurface(gift: GiftSummary) {
   };
 }
 
-/**
- * A gift in the conversation, drawn the way the reference draws one: not a bubble on one side
- * but an event in the middle of the thread — the artwork, who it is from, the note that came
- * with it and one button to look at it properly.
- */
 export function GiftActionCard({ message }: { message: Message }) {
   const { t } = useLocale();
   const gift = message.gift;
   if (!gift) return null;
-  const rarity = RARITY[gift.rarity] ?? RARITY.rare;
-  const upgraded = gift.upgraded !== false;
+  const standard = gift.upgraded === false;
+  const name = `${gift.name} #${gift.serial_number}`;
   const title = message.is_mine
     ? t("You sent a gift")
-    : `${t("Gift from")} ${message.sender.display_name}`;
+    : gift.sender_hidden ? t("Anonymous gift") : `${t("Gift from")} ${message.sender.display_name}`;
   return (
-    <GiftDetailTrigger
-      gift={gift as RichGift}
-      className="gift-action block border-0 p-0 text-center"
-      label={`${t("View gift")} ${gift.name} #${gift.serial_number}`}
-      style={giftSurface(gift)}
-    >
-      <span className="gift-action-art">
-        {/* Hover rather than always: a thread with a dozen gifts was running a dozen players. */}
-        <GiftImage {...giftArtProps(gift)} size={128} bare rounded="rounded-none" animate="hover" />
+    <GiftDetailTrigger gift={gift as RichGift} label={`${t("View gift")} ${name}`} className="chat-gift-card"
+      style={standard ? undefined : {
+        background: `linear-gradient(158deg, color-mix(in srgb, ${gift.accent || "#6d5fc4"} 55%, #101014), color-mix(in srgb, ${gift.backdrop_edge || "#242032"} 60%, #101014))`
+      }}>
+      <span className="chat-gift-art">
+        <GiftImage {...giftArtProps(gift)} size={172} fill bare rounded="rounded-none" animate="hover" />
       </span>
-      <span className="gift-action-title">{title}</span>
-      <span className="gift-action-sub">
-        {gift.name} <span className="opacity-70">#{gift.serial_number}</span>
-      </span>
-      {upgraded && gift.model_name ? (
-        <span className="gift-action-traits">
-          <span>
-            <em>{t("Model")}</em>
-            {gift.model_name}
-          </span>
-          <span>
-            <em>{t("Rarity")}</em>
-            <b style={{ color: rarity.color }}>{t(rarity.label)}</b>
-          </span>
-        </span>
-      ) : (
-        <span className="gift-action-chip">
-          <Sparkles size={11} className="text-[var(--stars)]" />
-          {message.is_mine ? t("Standard gift") : t("Can be upgraded")}
-        </span>
-      )}
-      {gift.message ? <span className="gift-action-note">{gift.message}</span> : null}
-      <span className="gift-action-cta">{t("View")}</span>
+      <span className="chat-gift-card-title">{title}</span>
+      <span className="chat-gift-card-caption">{name}</span>
+      <span className="chat-gift-card-kind">{t(standard ? "Standard gift" : "Collectible gift")}</span>
+      {gift.message ? <span className="chat-gift-card-note">{gift.message}</span> : null}
+      <span className="chat-gift-card-view">{t("View")}</span>
     </GiftDetailTrigger>
   );
 }

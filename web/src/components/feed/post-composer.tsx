@@ -95,12 +95,13 @@ export function PostComposer({
     pollOptions: string[] | null,
     sensitive: boolean,
     file: { url: string; name: string; size: number } | null,
-    options?: { publishAt?: string | null }
+    options?: { publishAt?: string | null; pollDurationDays?: number | null; clientPostId?: string }
   ) => Promise<unknown>;
 }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const ru = locale === "ru";
   const me = useQuery({ queryKey: ["me"], queryFn: api.currentUser });
   const premium = Boolean(me.data?.is_premium);
   // The ceilings this author actually has. Premium is the only thing that moves them.
@@ -124,6 +125,8 @@ export function PostComposer({
    * is the post's own text, as in the reference, so there is no separate title to fill in.
    */
   const [poll, setPoll] = useState<string[] | null>(null);
+  const [pollDurationDays, setPollDurationDays] = useState<number | null>(null);
+  const lastAttempt = useRef<{ body: string; id: string } | null>(null);
   /*
    * The author's own 18+ mark. Nothing infers it from the pictures: a cover that appears by
    * itself would be a guess about someone else's work.
@@ -196,6 +199,7 @@ export function PostComposer({
     file_name: file?.name,
     file_size: file?.size,
     poll_options: poll?.length ? poll : undefined,
+    poll_duration_days: poll ? pollDurationDays : undefined,
     sensitive,
     link_url: link?.url.trim() || undefined,
     link_title: link?.title.trim() || undefined,
@@ -222,7 +226,12 @@ export function PostComposer({
       const answers = poll?.map((option) => option.trim()).filter(Boolean) ?? null;
       // `datetime-local` has no zone, so the browser's own reading of it is the right one.
       const publishAt = scheduleFor ? new Date(scheduleFor).toISOString() : null;
-      const options = { publishAt, background };
+      // Keep the same request ID after a lost response, until the author changes the payload.
+      const body = JSON.stringify([me.data?.id, draftBody(), publishAt, background]);
+      if (lastAttempt.current?.body !== body) {
+        lastAttempt.current = { body, id: crypto.randomUUID() };
+      }
+      const options = { publishAt, background, pollDurationDays, clientPostId: lastAttempt.current.id };
       return onPublish
         ? onPublish(content.trim(), pictures, trimmed, video, answers, sensitive, file, options)
         : api.createPost(
@@ -241,6 +250,8 @@ export function PostComposer({
       setPictures([]);
       setVideo(null);
       setPoll(null);
+      setPollDurationDays(null);
+      lastAttempt.current = null;
       setFile(null);
       setSensitive(false);
       setLink(null);
@@ -344,7 +355,7 @@ export function PostComposer({
       Boolean(link?.url.trim())) &&
     !uploadFile.isPending &&
     // An unfinished poll blocks publishing: half a question is worse than no question.
-    (!poll || poll.filter((option) => option.trim()).length >= MIN_POLL_OPTIONS) &&
+    (!poll || (content.trim() && poll.filter((option) => option.trim()).length >= MIN_POLL_OPTIONS)) &&
     !tooLong &&
     !publish.isPending &&
     !upload.isPending &&
@@ -505,8 +516,8 @@ export function PostComposer({
                   value={option}
                   autoFocus={index === 0}
                   maxLength={60}
-                  placeholder={`Option ${index + 1}`}
-                  aria-label={`Poll option ${index + 1}`}
+                  placeholder={`${ru ? "Вариант" : "Option"} ${index + 1}`}
+                  aria-label={`${ru ? "Вариант ответа" : "Poll option"} ${index + 1}`}
                   onChange={(event) =>
                     setPoll((current) =>
                       (current ?? []).map((item, position) =>
@@ -532,6 +543,19 @@ export function PostComposer({
                 ) : null}
               </div>
             ))}
+            <label className="flex flex-wrap items-center justify-between gap-2 py-1 text-[14px] font-medium">
+              {ru ? "Срок опроса" : "Poll duration"}
+              <select
+                className="field min-h-10 min-w-0 px-3"
+                value={pollDurationDays ?? ""}
+                onChange={(event) => setPollDurationDays(Number(event.target.value) || null)}
+              >
+                <option value="">{ru ? "Без срока" : "No deadline"}</option>
+                <option value="1">{ru ? "1 день" : "1 day"}</option>
+                <option value="3">{ru ? "3 дня" : "3 days"}</option>
+                <option value="7">{ru ? "7 дней" : "7 days"}</option>
+              </select>
+            </label>
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
@@ -540,10 +564,10 @@ export function PostComposer({
                 className="quiet-button !h-8 !px-3 !text-[13px]"
               >
                 <Plus size={13} />
-                Add option
+                {ru ? "Добавить вариант" : "Add option"}
               </button>
               <span className="text-[12px] text-[var(--dim)]">
-The question is the post text. A vote can&apos;t be changed.
+                {ru ? "Напишите вопрос в тексте поста. Голос нельзя изменить." : "Use the post text for the question. Votes are final."}
               </span>
             </div>
           </div>
@@ -763,7 +787,10 @@ Attachments arrive hidden: the reader decides whether to view them.
                 icon={BarChart3}
                 label={poll ? "Remove poll" : "Poll"}
                 active={Boolean(poll)}
-                onClick={() => setPoll(poll ? null : ["", ""])}
+                onClick={() => {
+                  setPoll(poll ? null : ["", ""]);
+                  setPollDurationDays(null);
+                }}
               />
               <ComposerMore
                 onCamera={() => camera.current?.click()}
@@ -838,6 +865,7 @@ Attachments arrive hidden: the reader decides whether to view them.
                 : null
             );
             setPoll(draft.poll_options?.length ? draft.poll_options : null);
+            setPollDurationDays(draft.poll_duration_days ?? null);
             setSensitive(Boolean(draft.sensitive));
             setLink(
               draft.link_url ? { url: draft.link_url, title: draft.link_title ?? "" } : null

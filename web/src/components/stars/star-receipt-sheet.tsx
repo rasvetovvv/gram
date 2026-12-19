@@ -28,6 +28,8 @@ const KIND_TITLES: Record<string, string> = {
   premium_purchase: "GRAM Premium",
   gift_purchase: "Gift purchase",
   gift_sale: "Gift sale",
+  gift_exchange: "Gift exchanged for Stars",
+  gift_transfer: "Gift transfer fee",
   username_purchase: "Username purchase",
   username_sale: "Username sale",
   username_offer_hold: "Username bid",

@@ -25,6 +25,7 @@ export function GiftDetailView({ id }: { id: string }) {
   const { notify } = useToast();
   const query = useQuery({ queryKey: ["gift", id], queryFn: () => api.gift(id) });
   const gift = query.data as RichGift | undefined;
+  const regular = gift?.category === "regular";
 
   async function copyLink() {
     await navigator.clipboard.writeText(window.location.href);
@@ -79,7 +80,7 @@ export function GiftDetailView({ id }: { id: string }) {
           </GiftBackdrop>
 
           <div className="mt-3 overflow-hidden rounded-[20px] bg-[#17171d] shadow-[inset_0_0_0_1px_var(--line)]">
-            <Row label="Type">Collectible</Row>
+            <Row label="Type">{gift.upgraded === false ? "Regular gift" : "Collectible"}</Row>
             <Row label="Owner">
               {gift.owner_username ? (
                 <Link
@@ -97,7 +98,7 @@ export function GiftDetailView({ id }: { id: string }) {
                 "—"
               )}
             </Row>
-            <Row label="Model">
+            {!regular && <><Row label="Model">
               {gift.model ?? "Original"}
               <Percent value={gift.model_rarity_percent} />
             </Row>
@@ -108,9 +109,9 @@ export function GiftDetailView({ id }: { id: string }) {
             <Row label="Background">
               {gift.backdrop ?? gift.background ?? "Midnight"}
               <Percent value={gift.background_rarity_percent} />
-            </Row>
+            </Row></>}
             <Row label="Availability">
-              {gift.serial_number}/{gift.edition_size ?? gift.supply ?? "—"} issued
+              {regular ? "Unlimited" : `${gift.serial_number}/${gift.edition_size ?? gift.supply ?? "—"} issued`}
             </Row>
             <Row label="Value">
               <span className="flex items-center gap-1 font-bold text-[var(--stars)]">
@@ -126,7 +127,7 @@ export function GiftDetailView({ id }: { id: string }) {
           </p>
 
           {/* A lot on the block is reachable from its own page, for the owner and for bidders. */}
-          <GiftAuctionFold gift={gift} mine={Boolean(gift.is_owned_by_me)} />
+          {!regular && <GiftAuctionFold gift={gift} mine={Boolean(gift.is_owned_by_me)} />}
           <GiftChannelFold gift={gift} mine={Boolean(gift.is_owned_by_me)} />
 
           <GiftDetailTrigger

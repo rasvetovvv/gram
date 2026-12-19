@@ -15,20 +15,29 @@ live in ``main.py`` next to the other chat routes and reuse the existing auth de
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import re
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import DeviceIdentity, OneTimePreKey
 
-# Base64 (standard or URL-safe, padded or not) of a 32-byte key is 43-44 chars; a 64-byte
-# signature is 86-88. Bound the fields so a client cannot smuggle a large blob into the directory.
-_B64 = re.compile(r"^[A-Za-z0-9_+/=-]+$")
+# GRAM clients emit standard base64. Key and signature fields also have fixed decoded sizes.
+_B64 = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+_PUBLIC_KEY_BYTES = 32
+_SIGNATURE_BYTES = 64
+_GROUP_CHAIN_ID_BYTES = 16
+_GCM_NONCE_BYTES = 12
+_GCM_TAG_BYTES = 16
+_MAX_WIRE_COUNTER = (1 << 32) - 1
+_WIRE_VERSION = 1
 MAX_KEY_B64 = 64
 MAX_SIG_B64 = 128
 MAX_ONE_TIME_PREKEYS_PER_DEVICE = 200
@@ -83,22 +92,91 @@ class PreKeyCount(BaseModel):
     available_one_time_prekeys: int
 
 
-def _valid_b64(value: str) -> bool:
-    return bool(_B64.match(value))
+def _base64_size(value: object) -> int:
+    if not isinstance(value, str) or not _B64.fullmatch(value):
+        return -1
+    padded = value if value.endswith("=") else value + "=" * (-len(value) % 4)
+    try:
+        decoded = base64.b64decode(padded, validate=True)
+    except binascii.Error:
+        return -1
+    return len(decoded) if base64.b64encode(decoded).decode("ascii") == padded else -1
+
+
+def _wire_counter(value: object) -> bool:
+    return type(value) is int and 0 <= value <= _MAX_WIRE_COUNTER
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate encrypted envelope field")
+    return result
+
+
+def valid_ciphertext_envelope(content: str, *, is_group: bool, sender_id: uuid.UUID) -> bool:
+    """Check v1 relay shape. Only recipients can verify ciphertext authenticity."""
+    try:
+        envelope = json.loads(content, object_pairs_hook=_unique_json_object)
+    except ValueError, RecursionError:
+        return False
+    if (
+        not isinstance(envelope, dict)
+        or type(envelope.get("v")) is not int
+        or envelope["v"] != _WIRE_VERSION
+    ):
+        return False
+    if is_group:
+        return _valid_group_envelope(envelope, sender_id)
+    return _valid_pairwise_envelope(envelope)
+
+
+def _valid_group_envelope(envelope: dict[str, object], sender_id: uuid.UUID) -> bool:
+    if envelope.keys() != {"v", "t", "from", "msg"} or envelope["t"] != "gmsg":
+        return False
+    message = envelope["msg"]
+    return (
+        envelope["from"] == str(sender_id)
+        and isinstance(message, dict)
+        and message.keys() == {"chainId", "index", "ct", "sig", "nonce"}
+        and _wire_counter(message["index"])
+        and _base64_size(message["chainId"]) == _GROUP_CHAIN_ID_BYTES
+        and _base64_size(message["ct"]) >= _GCM_TAG_BYTES
+        and _base64_size(message["sig"]) == _SIGNATURE_BYTES
+        and _base64_size(message["nonce"]) == _GCM_NONCE_BYTES
+    )
+
+
+def _valid_pairwise_envelope(envelope: dict[str, object]) -> bool:
+    if envelope.keys() - {"prelude"} != {"v", "dh", "pn", "n", "ct"}:
+        return False
+    if "prelude" in envelope:
+        prelude = envelope["prelude"]
+        if (
+            not isinstance(prelude, dict)
+            or prelude.keys() - {"opk"} != {"ik", "ek", "spk"}
+            or not all(_wire_counter(prelude[name]) for name in prelude.keys() & {"spk", "opk"})
+            or not all(_base64_size(prelude[name]) == _PUBLIC_KEY_BYTES for name in ("ik", "ek"))
+        ):
+            return False
+    return (
+        _wire_counter(envelope["pn"])
+        and _wire_counter(envelope["n"])
+        and _base64_size(envelope["dh"]) == _PUBLIC_KEY_BYTES
+        and _base64_size(envelope["ct"]) >= _GCM_TAG_BYTES
+    )
 
 
 def _validate_key_shapes(bundle: DeviceBundleUpload) -> None:
-    fields = (
+    public_keys = (
         bundle.identity_dh_public,
         bundle.identity_signing_public,
         bundle.signed_prekey_public,
-        bundle.signed_prekey_signature,
     )
-    if not all(_valid_b64(field) for field in fields):
-        raise ValueError("key material must be base64")
-    for prekey in bundle.one_time_prekeys:
-        if not _valid_b64(prekey.public_key):
-            raise ValueError("one-time prekey must be base64")
+    if any(_base64_size(key) != _PUBLIC_KEY_BYTES for key in public_keys):
+        raise ValueError("public keys must be 32-byte base64 values")
+    if _base64_size(bundle.signed_prekey_signature) != _SIGNATURE_BYTES:
+        raise ValueError("signed prekey signature must be a 64-byte base64 value")
 
 
 async def publish_device_bundle(
@@ -112,10 +190,12 @@ async def publish_device_bundle(
 
     _validate_key_shapes(bundle)
     device = await session.scalar(
-        select(DeviceIdentity).where(
+        select(DeviceIdentity)
+        .where(
             DeviceIdentity.user_id == user_id,
             DeviceIdentity.device_public_id == bundle.device_public_id,
         )
+        .with_for_update()
     )
     if device is None:
         device = DeviceIdentity(
@@ -137,6 +217,14 @@ async def publish_device_bundle(
             or device.identity_signing_public != bundle.identity_signing_public
         ):
             raise ValueError("identity key cannot be changed for an existing device")
+        if bundle.signed_prekey_id < device.signed_prekey_id or (
+            bundle.signed_prekey_id == device.signed_prekey_id
+            and (
+                bundle.signed_prekey_public != device.signed_prekey_public
+                or bundle.signed_prekey_signature != device.signed_prekey_signature
+            )
+        ):
+            raise ValueError("signed prekey update must advance the key id")
         device.signed_prekey_id = bundle.signed_prekey_id
         device.signed_prekey_public = bundle.signed_prekey_public
         device.signed_prekey_signature = bundle.signed_prekey_signature
@@ -158,16 +246,15 @@ async def replenish_one_time_prekeys(
     """Add new one-time prekeys to a device the caller owns. Returns available count afterwards."""
 
     device = await session.scalar(
-        select(DeviceIdentity).where(
+        select(DeviceIdentity)
+        .where(
             DeviceIdentity.user_id == user_id,
             DeviceIdentity.device_public_id == device_public_id,
         )
+        .with_for_update()
     )
     if device is None:
         raise LookupError("device not found")
-    for prekey in prekeys:
-        if not _valid_b64(prekey.public_key):
-            raise ValueError("one-time prekey must be base64")
     await _add_one_time_prekeys(session, device.id, prekeys)
     await session.commit()
     return await _available_prekey_count(session, device.id)
@@ -176,37 +263,39 @@ async def replenish_one_time_prekeys(
 async def _add_one_time_prekeys(
     session: AsyncSession, device_id: uuid.UUID, prekeys: list[PublishedPreKey]
 ) -> None:
-    available = await _available_prekey_count(session, device_id)
-    if available + len(prekeys) > MAX_ONE_TIME_PREKEYS_PER_DEVICE:
-        raise ValueError("one-time prekey pool is full")
+    if any(_base64_size(prekey.public_key) != _PUBLIC_KEY_BYTES for prekey in prekeys):
+        raise ValueError("one-time prekeys must be 32-byte base64 values")
+    submitted = {prekey.id: prekey.public_key for prekey in prekeys}
     existing_ids = set(
-        (
-            await session.scalars(
-                select(OneTimePreKey.prekey_id).where(OneTimePreKey.device_id == device_id)
-            )
-        ).all()
-    )
-    for prekey in prekeys:
-        if prekey.id in existing_ids:
-            continue  # idempotent: re-uploading the same id is a no-op, never a duplicate row
-        existing_ids.add(prekey.id)
-        session.add(
-            OneTimePreKey(
-                device_id=device_id,
-                prekey_id=prekey.id,
-                prekey_public=prekey.public_key,
+        await session.scalars(
+            select(OneTimePreKey.prekey_id).where(
+                OneTimePreKey.device_id == device_id, OneTimePreKey.prekey_id.in_(submitted)
             )
         )
+    )
+    new_ids = submitted.keys() - existing_ids
+    available = await _available_prekey_count(session, device_id)
+    if available + len(new_ids) > MAX_ONE_TIME_PREKEYS_PER_DEVICE:
+        raise ValueError("one-time prekey pool is full")
+    # Re-uploading previously registered (including spent) IDs is idempotent.
+    session.add_all(
+        [
+            OneTimePreKey(device_id=device_id, prekey_id=key_id, prekey_public=submitted[key_id])
+            for key_id in new_ids
+        ]
+    )
 
 
 async def _available_prekey_count(session: AsyncSession, device_id: uuid.UUID) -> int:
-    rows = await session.scalars(
-        select(OneTimePreKey.id).where(
+    count = await session.scalar(
+        select(func.count())
+        .select_from(OneTimePreKey)
+        .where(
             OneTimePreKey.device_id == device_id,
-            OneTimePreKey.claimed_by.is_(None),
+            OneTimePreKey.claimed_at.is_(None),
         )
     )
-    return len(rows.all())
+    return int(count or 0)
 
 
 async def _claim_one_time_prekey(
@@ -224,7 +313,8 @@ async def _claim_one_time_prekey(
         select(OneTimePreKey)
         .where(
             OneTimePreKey.device_id == device_id,
-            OneTimePreKey.claimed_by.is_(None),
+            # Account deletion nulls the owner reference; the timestamp keeps the key spent.
+            OneTimePreKey.claimed_at.is_(None),
         )
         .order_by(OneTimePreKey.prekey_id)
         .limit(1)
@@ -237,7 +327,7 @@ async def _claim_one_time_prekey(
     # Conditional UPDATE: only claim if still unclaimed, so a lost race marks nothing twice.
     result = await session.execute(
         update(OneTimePreKey)
-        .where(OneTimePreKey.id == candidate.id, OneTimePreKey.claimed_by.is_(None))
+        .where(OneTimePreKey.id == candidate.id, OneTimePreKey.claimed_at.is_(None))
         .values(claimed_by=claimer_id, claimed_at=datetime.now(UTC))
     )
     if result.rowcount == 0:
@@ -281,9 +371,7 @@ async def fetch_and_consume_bundles(
     return bundles
 
 
-async def prekey_counts(
-    session: AsyncSession, user_id: uuid.UUID
-) -> list[PreKeyCount]:
+async def prekey_counts(session: AsyncSession, user_id: uuid.UUID) -> list[PreKeyCount]:
     """How many unclaimed one-time prekeys each of the caller's devices still has."""
 
     devices = (

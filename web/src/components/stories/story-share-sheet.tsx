@@ -78,9 +78,11 @@ function ShareBody({
     () =>
       chats.filter(
         (chat) =>
-          !needle ||
-          (chat.title ?? chat.participant?.display_name ?? "").toLowerCase().includes(needle) ||
-          (chat.participant?.username ?? "").toLowerCase().includes(needle)
+          chat.kind !== "secret" && !chat.is_secret && (chat.kind !== "channel" || chat.can_publish) && (
+            !needle ||
+            (chat.title ?? chat.participant?.display_name ?? "").toLowerCase().includes(needle) ||
+            (chat.participant?.username ?? "").toLowerCase().includes(needle)
+          )
       ),
     [chats, needle]
   );

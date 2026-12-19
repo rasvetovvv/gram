@@ -57,7 +57,7 @@ const RAIL = [
   { href: "/discover", label: "Search", icon: Compass },
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/chats", label: "Messages", icon: MessageCircle },
-  { href: "/communities", label: "Channels", icon: UsersRound },
+  { href: "/communities", label: "Communities", icon: UsersRound },
   { href: "/stars", label: "Stars", icon: Star },
   { href: "/wallet", label: "Wallet", icon: WalletCards },
   { href: "/invite", label: "Invite friends", icon: UserPlus },
@@ -257,7 +257,7 @@ export function NavDrawer() {
                 href={me ? `/u/${me.username}?tab=stories` : "/"}
               />
               <DrawerRow icon={UsersRound} tone="linear-gradient(160deg, #6fb6ff, #2468e8)" label={t("Contacts")} href="/contacts" />
-              <DrawerRow icon={Palette} tone="linear-gradient(160deg, #ff8ac4, #e2367f)" label={t("Site settings")} href="/settings/site" />
+              <DrawerRow icon={Palette} tone="linear-gradient(160deg, #ff8ac4, #e2367f)" label={t("Appearance")} href="/appearance" />
             </section>
             <section className="drawer-group">
               {me?.is_admin ? (

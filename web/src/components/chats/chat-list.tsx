@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, BellOff, Check, Pin, Plus, Search } from "@/components/icons";
+import { Ban, BellOff, Check, Megaphone, Pin, Plus, Search } from "@/components/icons";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import { VerifiedMark } from "../verified-mark";
 import { useToast } from "../ui/toast";
 import { ChatListMenu, ChatRowMenu } from "./chat-list-menus";
 import { NewChatLauncher } from "./new-chat-launcher";
+import { channelHandlePattern } from "./new-chat-channel-dialog";
 
 type Filter = "all" | "pinned" | "archived";
 
@@ -48,9 +49,17 @@ export function ChatList({
   );
   const [folderId, setFolderId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-
   const folders = useQuery({ queryKey: ["chat-folders"], queryFn: api.chatFolders });
   const activeFolder = folders.data?.find((folder) => folder.id === folderId) ?? null;
+  const channelAddress = search.trim().toLowerCase().replace(/^@/, "");
+  const channelResult = useQuery({
+    queryKey: ["chat-channel-preview", channelAddress],
+    queryFn: () => api.chatChannelPreview(channelAddress),
+    enabled: search.trim().startsWith("@") && channelHandlePattern.test(channelAddress) && filter === "all" && !activeFolder,
+    retry: false
+  });
+  const foundChannel = channelResult.isEnabled && !channelResult.data?.is_member ? channelResult.data : undefined;
+
   const { data: me } = useQuery({ queryKey: ["me"], queryFn: api.currentUser });
   const stories = useQuery({
     queryKey: ["profile-stories", me?.username],
@@ -92,7 +101,7 @@ export function ChatList({
     const needle = search.trim().toLowerCase();
     const matches = (chat: Chat) =>
       !needle ||
-      `${chat.title ?? ""} ${chat.participant?.display_name ?? ""} ${chat.participant?.username ?? ""} ${chat.last_message}`
+      `${chat.title ?? ""} ${chat.channel_handle ? `@${chat.channel_handle}` : ""} ${chat.participant?.display_name ?? ""} ${chat.participant?.username ?? ""} ${chat.last_message}`
         .toLowerCase()
         .includes(needle);
     // Archive is a separate shelf: an archived chat only appears under its own tab.
@@ -245,7 +254,16 @@ export function ChatList({
               </div>
             ))
           : null}
-        {!isLoading && !visible.length ? (
+        {foundChannel ? (
+          <Link href={`/ch/${channelAddress}`} className="mx-2 flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/[0.06]">
+            <UserAvatar src={foundChannel.avatar_url} name={foundChannel.title} size={44} />
+            <span className="min-w-0 flex-1 truncate text-sm">
+              {foundChannel.title}<span className="block text-xs text-[var(--muted)]">@{channelAddress}</span>
+            </span>
+            <Megaphone size={18} className="text-[var(--muted)]" />
+          </Link>
+        ) : null}
+        {!isLoading && !visible.length && !foundChannel ? (
           <p className="px-4 py-10 text-center text-[13px] text-[var(--muted)]">
             {filter === "archived"
               ? t("Archive is empty")
@@ -261,7 +279,13 @@ export function ChatList({
             <div className="flex items-center">
               <button
                 type="button"
-                onClick={() => router.push(`/chats?chat=${chat.id}`)}
+                onClick={() => {
+                  const next = new URLSearchParams(params.toString());
+                  if (chat.id === activeId) next.delete("chat");
+                  else next.set("chat", chat.id);
+                  const searchParams = next.toString();
+                  router.push(searchParams ? `/chats?${searchParams}` : "/chats", { scroll: false });
+                }}
                 className="chat-row lift relative flex h-[72px] min-w-0 flex-1 items-center gap-[10px] rounded-[10px] px-[9px] text-left transition-colors duration-150 hover:bg-white/[0.06] active:bg-white/[0.09]"
                 data-active={chat.id === activeId ? "true" : "false"}
                 aria-current={chat.id === activeId ? "true" : undefined}
@@ -273,6 +297,7 @@ export function ChatList({
                       {chat.kind === "secret" ? (
                         <SecretGlyph />
                       ) : null}
+                      {chat.kind === "channel" ? <Megaphone size={16} className="shrink-0 text-[var(--muted)]" /> : null}
                       <span
                         className="truncate text-[16px] font-semibold leading-[22px]"
                         style={chat.is_group ? { color: "var(--ink)" } : nickStyle(chat.participant)}

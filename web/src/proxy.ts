@@ -25,6 +25,7 @@ export function proxy(request: NextRequest) {
   if (hasSession) {
     const response = NextResponse.next();
     response.headers.append("Vary", "Cookie");
+    response.headers.set("Cache-Control", "private, no-store");
     return response;
   }
 

@@ -10,6 +10,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 
 import { ApiError, api, isEmailAuthChallenge } from "@/lib/api";
+import { useLocale } from "@/lib/i18n";
 import { listAccounts, rememberAccount } from "@/lib/accounts";
 import type { AuthSession, EmailAuthChallenge } from "@/lib/types";
 import { useAuthStore } from "@/store/auth";
@@ -23,7 +24,8 @@ import { FormNotice, PasswordField, SubmitButton, TextField } from "./form-contr
 
 export const loginSchema = z.object({
   identifier: z.string().trim().min(3, "Enter your email or username").max(254, "That value is too long"),
-  password: z.string().min(1, "Enter your password").max(128, "Password is too long")
+  password: z.string().min(1, "Enter your password").max(128, "Password is too long"),
+  two_factor_code: z.string().max(32).optional()
 });
 
 type LoginValues = z.infer<typeof loginSchema>;
@@ -47,9 +49,11 @@ export function LoginScreen() {
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const setUser = useAuthStore((state) => state.setUser);
+  const { locale } = useLocale();
   // Switching accounts lands here with the handle already chosen, so only the password is left.
   const prefill = searchParams.get("identifier") ?? "";
   const [challenge, setChallenge] = useState<EmailAuthChallenge | null>(null);
+  const [twoFactor, setTwoFactor] = useState(false);
 
   const form = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
@@ -86,6 +90,9 @@ export function LoginScreen() {
 
   const login = useMutation({
     mutationFn: api.login,
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 428) setTwoFactor(true);
+    },
     onSuccess: (result) => {
       if (isEmailAuthChallenge(result)) {
         setChallenge(result);
@@ -127,7 +134,9 @@ export function LoginScreen() {
           onSubmit={form.handleSubmit((values) => login.mutate(values))}
           noValidate
         >
-          {login.isError ? <FormNotice kind="error">{loginError(login.error)}</FormNotice> : null}
+          {login.isError && !(login.error instanceof ApiError && login.error.status === 428) ? (
+            <FormNotice kind="error">{loginError(login.error)}</FormNotice>
+          ) : null}
           {login.isSuccess ? <FormNotice kind="success">Signed in. Opening GRAM…</FormNotice> : null}
 
           <TextField
@@ -146,6 +155,16 @@ export function LoginScreen() {
             error={form.formState.errors.password?.message}
             {...form.register("password")}
           />
+          {twoFactor ? (
+            <TextField
+              label={locale === "ru" ? "Код подтверждения" : "Verification code"}
+              hint={locale === "ru" ? "Введите код из приложения или резервный код." : "Use your authenticator app or a recovery code."}
+              autoComplete="one-time-code"
+              maxLength={32}
+              autoFocus
+              {...form.register("two_factor_code")}
+            />
+          ) : null}
 
           <Link className={styles.rightLink} href="/login/recover">
             Forgot your password?

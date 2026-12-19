@@ -1,5 +1,6 @@
 "use client";
 
+import { ProfileOrganization } from "../organizations/organization-badge";
 import { ProfileFriends } from "./profile-friends";
 import { BlueprintAvatarMarks, CardFrameArt } from "./card-frame-art";
 import { ProfileLinkChips } from "./profile-link-chips";
@@ -20,6 +21,8 @@ import {
   ExternalLink,
   Flag,
   Ban,
+  Bell,
+  BellOff,
   EyeOff,
   Gift as GiftIcon,
   Globe,
@@ -73,7 +76,6 @@ import { StaffUserControls } from "../admin/staff-controls";
 import { ProfileStoryGrid } from "../stories/profile-story-grid";
 import { StoryComposer } from "../stories/story-composer";
 import { useToast } from "../ui/toast";
-import { NoteDialog } from "./note-dialog";
 import { BadgeStrip } from "./badge-detail";
 import { BadgePickerSheet } from "./badge-picker-sheet";
 import { CoverGiftsSheet } from "./cover-gifts-sheet";
@@ -215,7 +217,7 @@ export function ProfileView({ username }: { username: string }) {
    */
   const rankedGifts = useMemo(() => {
     const order: Record<string, number> = { mythic: 4, legendary: 3, epic: 2, rare: 1 };
-    return [...gifts].sort(
+    return gifts.filter((gift) => !gift.hidden_in_profile).sort(
       (a, b) =>
         (order[b.rarity] ?? 0) - (order[a.rarity] ?? 0) ||
         (b.value_stars ?? 0) - (a.value_stars ?? 0) ||
@@ -294,16 +296,13 @@ export function ProfileView({ username }: { username: string }) {
     setConnectionsOpen(true);
   }
 
-  async function shareProfile() {
-    const url = `${window.location.origin}/u/${profile!.username}`;
+  async function copyProfileLink() {
+    const url = new URL(`/u/${encodeURIComponent(profile!.username)}`, window.location.origin).href;
     try {
-      if (navigator.share) await navigator.share({ title: `${profile!.display_name} on GRAM`, url });
-      else {
-        await navigator.clipboard.writeText(url);
-        notify("Profile link copied");
-      }
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === "AbortError")) setFeedback("Couldn't share profile");
+      await navigator.clipboard.writeText(url);
+      notify(tr("Link copied"));
+    } catch {
+      setFeedback(tr("Couldn't copy the link"));
     }
   }
 
@@ -362,7 +361,7 @@ export function ProfileView({ username }: { username: string }) {
 
       {/* The card: cover and identity together, so a frame and a texture can wrap both. */}
       <div className="profile-card" data-frame={cardFrame(profile.card_frame)} data-pattern={cardPattern(profile.card_pattern)}>
-      <section className="profile-cover relative h-[176px] overflow-hidden bg-[#121216] sm:h-[208px]">
+      <section className="profile-cover relative isolate h-[176px] overflow-hidden bg-[#121216] sm:h-[208px]">
         {isVideoUrl(profile.cover_url) ? (
           /* A living cover: the clip the owner uploaded, looping and silent, exactly as an
              image would sit here. */
@@ -403,18 +402,28 @@ export function ProfileView({ username }: { username: string }) {
             <button type="button" onClick={() => setQrOpen(true)} className="grid size-11 place-items-center rounded-full border-0 bg-black/50 text-white backdrop-blur-sm transition-colors hover:bg-black/70 active:scale-95" aria-label="Profile QR code"><QrCode size={19} /></button>
           </div>
         </div>
-        {/* Beside the avatar — and further out when gifts orbit it, so they never cover the note. */}
-        {profile.note || isMe ? <div className="profile-note absolute bottom-3 z-10" data-orbit={coverGifts.length ? "true" : "false"}><NoteDialog username={profile.username} note={profile.note} canEdit={Boolean(profile.can_edit_note ?? isMe)} variant="bubble" /></div> : null}
-        {/* The arranged gifts now orbit the avatar (below); the cover keeps only the way to
-            arrange them. */}
-        <CoverGifts gifts={[]} me={meQuery.data?.username} onArrange={isMe ? () => setCoverSheet(true) : undefined} />
+        {stickerEditor.stickers.length || stickerEditor.editing ? (
+          <StickerLayer
+            stickers={stickerEditor.stickers}
+            me={meQuery.data?.username}
+            editing={stickerEditor.editing}
+            selected={stickerEditor.selected}
+            onSelect={stickerEditor.setSelected}
+            onChange={stickerEditor.change}
+          />
+        ) : null}
+        {isMe ? (
+          <button type="button" onClick={() => setCoverSheet(true)} aria-label={tr("Arrange header gifts")}
+            className="absolute right-2 top-2 z-50 hidden size-9 place-items-center rounded-full bg-black/55 text-white hover:bg-black/75 min-[900px]:grid">
+            <Sparkles size={16} />
+          </button>
+        ) : null}
       </section>
 
       <CardFrameArt frame={cardFrame(profile.card_frame)} />
       <section className="profile-identity relative px-4 pb-5 sm:px-6">
         <div className="profile-avatar-row -mt-[54px] flex items-end justify-between gap-3 sm:-mt-[64px]">
           <div className="profile-avatar-slot relative z-20">
-          <AvatarOrbit gifts={coverGifts} me={meQuery.data?.username} />
           {cardFrame(profile.card_frame) === "blueprint" ? <BlueprintAvatarMarks /> : null}
           <motion.div initial={{ scale: 0.94 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 260, damping: 24 }} className="avatar-halo relative rounded-full p-[3px]" data-ring={avatarRing(profile.avatar_ring)} style={{ ["--halo" as string]: (profile.profile_color ?? "default") === "default" ? "linear-gradient(160deg, #3a3a44, #141419)" : themeGradient(profile.profile_color), ["--halo-glow" as string]: (profile.profile_color ?? "default") === "default" ? "rgba(255,255,255,.14)" : `${theme.to}66` } as CSSProperties}>
             <UserAvatar src={profile.avatar_url} name={profile.display_name} online={profile.is_online} size={104} ringColor="var(--canvas)" />
@@ -428,7 +437,7 @@ export function ProfileView({ username }: { username: string }) {
                   <StickerIcon size={16} weight="fill" />
                   <span className="tabular">{profile.stickers?.length ?? 0}</span>
                 </button>
-                <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
+                <ProfileMoreMenu profile={profile} isMe={isMe} copyProfileLink={copyProfileLink} />
                 <button className="views-pill" onClick={() => setGiftSheetOpen(true)} aria-label={tr("Buy a gift")} title={tr("Buy a gift")}>
                   <GiftIcon size={16} />
                 </button>
@@ -437,7 +446,7 @@ export function ProfileView({ username }: { username: string }) {
             ) : profile.blocked_me ? (
               // Blocked: writing, gifting and following would all be refused, so the page
               // offers only what still works — sharing it and reporting it.
-              <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} />
+              <ProfileMoreMenu profile={profile} isMe={isMe} copyProfileLink={copyProfileLink} />
             ) : (
               null
             )}
@@ -528,12 +537,7 @@ export function ProfileView({ username }: { username: string }) {
           ) : null}
         </div>
 
-        {/* Layouts with the avatar in the middle have no room beside it: the note sits under the name. */}
-        {profile.note || isMe ? (
-          <div className="profile-note-inline">
-            <NoteDialog username={profile.username} note={profile.note} canEdit={Boolean(profile.can_edit_note ?? isMe)} variant="bubble" />
-          </div>
-        ) : null}
+        <ProfileHeaderGifts gifts={coverGifts} me={meQuery.data?.username} />
 
         {/* A visitor's ways to reach this person, as one row of tiles: icon over label. */}
         {!isMe && !profile.blocked_me ? (
@@ -541,7 +545,7 @@ export function ProfileView({ username }: { username: string }) {
             <ActionTile icon={MessageCircle} label="Chat" onClick={() => directChat.mutate()} disabled={directChat.isPending} />
             <ActionTile icon={GiftIcon} label="Gift" onClick={() => setGiftSheetOpen(true)} />
             <ActionTile icon={QrCode} label="QR code" onClick={() => setQrOpen(true)} />
-            <ProfileMoreMenu profile={profile} isMe={isMe} shareProfile={shareProfile} asTile />
+            <ProfileMoreMenu profile={profile} isMe={isMe} copyProfileLink={copyProfileLink} asTile />
           </div>
         ) : null}
 
@@ -553,16 +557,6 @@ export function ProfileView({ username }: { username: string }) {
         ) : null}
 
       </section>
-      {stickerEditor.stickers.length || stickerEditor.editing ? (
-        <StickerLayer
-          stickers={stickerEditor.stickers}
-          me={meQuery.data?.username}
-          editing={stickerEditor.editing}
-          selected={stickerEditor.selected}
-          onSelect={stickerEditor.setSelected}
-          onChange={stickerEditor.change}
-        />
-      ) : null}
       </div>
 
       {/* Below the card, as on the reference: «Читать», the rows, badges, the paid subscription. */}
@@ -618,6 +612,7 @@ export function ProfileView({ username }: { username: string }) {
           </button>
         ) : null}
         <ProfileLinkChips profile={profile} />
+        <ProfileOrganization username={profile.username} />
       </section>
       {stickerEditor.editing && meQuery.data ? (
         <StickerTray
@@ -639,7 +634,7 @@ export function ProfileView({ username }: { username: string }) {
         <section className="mx-4 mb-3">
           {/* The reference's label: «КАНАЛ» and the subscriber count as a chip beside it. */}
           <div className="profile-section-label">
-            {communityQueries.filter((query) => query.data).length > 1 ? tr("Channels") : tr("Channel")}
+            {communityQueries.filter((query) => query.data).length > 1 ? tr("Communities") : tr("Community")}
             {communityQueries.filter((query) => query.data).length === 1 ? (
               <span className="profile-section-chip">
                 {communityQueries.find((query) => query.data)?.data?.members_count ?? 0} {tr("subscribers")}
@@ -660,7 +655,7 @@ export function ProfileView({ username }: { username: string }) {
         </section>
       ) : null}
       {profile.profile_song_url ? <ProfileSong profile={profile} audioRef={audioRef} playing={songPlaying} toggle={toggleSong} onEnded={() => setSongPlaying(false)} /> : null}
-      <ProfileFriends username={profile.username} />
+      <ProfileFriends username={profile.username} isOwner={isMe} />
       {stories.length ? <><StoryPreviewRow stories={stories} onOpen={() => setTab("stories")} /><ProfileRule /></> : null}
 
       {profile.verified ? <><div className="mx-4 mb-3 flex items-center gap-1.5 text-[13px] text-[var(--ink)]"><ShieldCheck size={15} className="flex-none text-[var(--verified)]" /><span>{tr("GRAM's team has confirmed this profile is official.")}</span></div><ProfileRule /></> : null}
@@ -795,11 +790,29 @@ function ProfileTab({
   );
 }
 
-function ProfileMoreMenu({ profile, isMe, shareProfile, asTile = false }: { profile: User; isMe: boolean; shareProfile: () => Promise<void>; asTile?: boolean }) {
+function ProfileMoreMenu({ profile, isMe, copyProfileLink, asTile = false }: { profile: User; isMe: boolean; copyProfileLink: () => Promise<void>; asTile?: boolean }) {
   const { t: tr } = useLocale();
-  const item = "flex min-h-12 cursor-pointer items-center gap-3 rounded-[14px] px-3 text-[0.95rem] font-semibold outline-none focus:bg-[#27272a] data-[highlighted]:bg-[#27272a]";
+  const item = "activity-menu-item";
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const chats = useQuery({ queryKey: ["chats"], queryFn: api.chats, enabled: menuOpen && !isMe });
+  const suppressions = useQuery({ queryKey: ["feed-suppressions"], queryFn: api.feedSuppressions, enabled: menuOpen && !isMe });
+  const restoreAuthor = useMutation({
+    mutationFn: () => api.setFeedSuppression("author", profile.id, false),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["feed"] });
+      void queryClient.invalidateQueries({ queryKey: ["feed-suppressions"] });
+      notify(tr("Shown in your feed again"), { variant: "success" });
+    },
+    onError: (error: Error) => notify(tr("Couldn't change this"), { variant: "error", detail: error.message })
+  });
+  const direct = chats.data?.find((chat) => chat.kind === "direct" && chat.participant?.id === profile.id);
+  const mute = useMutation({
+    mutationFn: (chat: NonNullable<typeof direct>) => api.updateChatState(chat.id, { muted: !chat.muted }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["chats"] }),
+    onError: (error: Error) => notify(tr("Couldn't change this"), { variant: "error", detail: error.message })
+  });
   const [giftPremiumOpen, setGiftPremiumOpen] = useState(false);
   // Only read once the dialog is open: the balance is for the confirmation line, and nobody
   // needs a wallet fetch behind every profile they visit.
@@ -820,7 +833,10 @@ function ProfileMoreMenu({ profile, isMe, shareProfile, asTile = false }: { prof
       setGiftPremiumOpen(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["profile", profile.username] }),
-        queryClient.invalidateQueries({ queryKey: ["stars-wallet"] })
+        queryClient.invalidateQueries({ queryKey: ["stars-wallet"] }),
+        queryClient.invalidateQueries({ queryKey: ["stars"] }),
+        queryClient.invalidateQueries({ queryKey: ["chats"] }),
+        queryClient.invalidateQueries({ queryKey: ["messages"] })
       ]);
       notify(`Premium gifted to @${profile.username}`, {
         variant: "success",
@@ -859,7 +875,7 @@ function ProfileMoreMenu({ profile, isMe, shareProfile, asTile = false }: { prof
   });
   return (
     <>
-    <DropdownMenu.Root>
+    <DropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen}>
       <DropdownMenu.Trigger asChild>
         {asTile ? (
           <button type="button" className="action-tile action-tile-more" aria-label={tr("More")}>
@@ -871,31 +887,42 @@ function ProfileMoreMenu({ profile, isMe, shareProfile, asTile = false }: { prof
         )}
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content align="end" sideOffset={8} className="z-[90] min-w-[232px] rounded-[20px] bg-[#17171d] p-1.5 shadow-[0_18px_50px_rgba(0,0,0,.55)]">
-          <DropdownMenu.Item className={item} onSelect={shareProfile}>
-            <Link2 size={18} className="text-[var(--muted)]" />Copy link
+        <DropdownMenu.Content align="end" sideOffset={5} collisionPadding={10} className="activity-menu">
+          <DropdownMenu.Item className={item} onSelect={copyProfileLink}>
+            <Link2 size={18} />{tr("Copy link")}
           </DropdownMenu.Item>
           {/* Gifting, reporting and blocking only make sense towards someone else. */}
           {isMe ? null : (
             <>
+              <DropdownMenu.Item className={item} onSelect={() => setGiftPremiumOpen(true)}>
+                <Sparkles size={18} />{tr("Gift Premium")}
+              </DropdownMenu.Item>
               <DropdownMenu.Item asChild>
                 <Link href={`/stars?to=${encodeURIComponent(profile.username)}`} className={item}>
-                  <Star size={18} className="text-[var(--stars)]" />Send stars
+                  <Star size={18} />{tr("Send stars")}
                 </Link>
               </DropdownMenu.Item>
-              <DropdownMenu.Item className={item} onSelect={() => setGiftPremiumOpen(true)}>
-                <Sparkles size={18} className="text-[var(--premium)]" />Gift Premium
-              </DropdownMenu.Item>
-              <DropdownMenu.Separator className="mx-2 my-1.5 h-px bg-[var(--line)]" />
+              <DropdownMenu.Separator className="activity-menu-separator" />
               <DropdownMenu.Item className={item} onSelect={() => setReport((current) => ({ open: true, seq: current.seq + 1 }))}>
-                <Flag size={18} className="text-[var(--muted)]" />Report
+                <Flag size={18} />{tr("Report")}
               </DropdownMenu.Item>
+              {direct ? (
+                <DropdownMenu.Item className={item} disabled={mute.isPending} onSelect={() => mute.mutate(direct)}>
+                  {direct.muted ? <Bell size={18} /> : <BellOff size={18} />}
+                  {tr(direct.muted ? "Unmute chat notifications" : "Mute chat notifications")}
+                </DropdownMenu.Item>
+              ) : null}
+              {suppressions.data?.authors.includes(profile.id) ? (
+                <DropdownMenu.Item className={item} disabled={restoreAuthor.isPending} onSelect={() => restoreAuthor.mutate()}>
+                  <EyeOff size={18} />{tr("Show this author in my feed")}
+                </DropdownMenu.Item>
+              ) : null}
               <DropdownMenu.Item
                 className={`${item} ${profile.is_blocked ? "" : "text-[var(--danger)]"}`}
                 onSelect={() => (profile.is_blocked ? block.mutate() : setConfirmBlock(true))}
               >
                 {profile.is_blocked ? <ShieldCheck size={18} /> : <Ban size={18} />}
-                {profile.is_blocked ? "Unblock" : "Block"}
+                {tr(profile.is_blocked ? "Unblock" : "Block")}
               </DropdownMenu.Item>
             </>
           )}
@@ -1174,80 +1201,17 @@ function FeaturedCommunityCard({ community, latestPost }: { community: Community
   );
 }
 
-/**
- * The gifts the owner arranged over their cover.
- *
- * Scattered rather than stacked in a corner, and kept to the right half so the avatar and the
- * name keep their room. Each one carries a glow in its own accent colour: the cover is a
- * photograph, and a bare sticker on top of one needs something to lift it off the image.
- *
- * Smaller than they were, too — four gifts in a row at 66px read as a sticker pack pasted on.
- */
-const COVER_SPOTS = [
-  { size: 46, style: { right: "4%", bottom: "13%" } },
-  { size: 38, style: { right: "22%", top: "14%" } },
-  { size: 32, style: { right: "38%", bottom: "24%" } },
-  { size: 28, style: { right: "53%", top: "28%" } }
-] as const;
-
-/**
- * The gifts the owner arranged, orbiting the avatar instead of scattered over the cover photo.
- *
- * Placed on an arc over the top and the right of the picture — the left side is the screen edge
- * and the space below belongs to the name — the first and largest at the top, each with a glow in
- * its own colour and a slow bob, with a few sparks twinkling between them.
- */
-const ORBIT_SPOTS = [
-  { angle: -90, radius: 80, size: 42 },
-  { angle: -128, radius: 78, size: 34 },
-  { angle: -54, radius: 82, size: 34 },
-  { angle: -158, radius: 74, size: 28 },
-  { angle: -76, radius: 124, size: 30 },
-  { angle: -106, radius: 124, size: 26 }
-] as const;
-const ORBIT_SPARKS = [
-  { angle: -112, radius: 96, delay: 0 },
-  { angle: -70, radius: 100, delay: 0.7 },
-  { angle: -142, radius: 100, delay: 1.3 },
-  { angle: -40, radius: 70, delay: 1.9 },
-  { angle: -92, radius: 140, delay: 2.4 }
-] as const;
-
-function AvatarOrbit({ gifts, me }: { gifts: RichGift[]; me?: string }) {
+function ProfileHeaderGifts({ gifts, me }: { gifts: RichGift[]; me?: string }) {
+  const { t } = useLocale();
   if (!gifts.length) return null;
-  // Centre of the 110px avatar (104 + its 3px ring on each side).
-  const centre = 55;
-  const at = (angle: number, radius: number) => ({
-    left: centre + Math.cos((angle * Math.PI) / 180) * radius,
-    top: centre + Math.sin((angle * Math.PI) / 180) * radius
-  });
   return (
-    <div className="pointer-events-none absolute left-0 top-0 size-[110px]" aria-hidden={false}>
-      {ORBIT_SPARKS.slice(0, Math.min(ORBIT_SPARKS.length, gifts.length + 2)).map((spark, index) => {
-        const point = at(spark.angle, spark.radius);
-        return <span key={`spark-${index}`} className="orbit-spark" style={{ left: point.left, top: point.top, animationDelay: `${spark.delay}s` }} aria-hidden />;
-      })}
-      {gifts.slice(0, ORBIT_SPOTS.length).map((gift, index) => {
-        const spot = ORBIT_SPOTS[index];
-        const point = at(spot.angle, spot.radius);
-        return (
-          <GiftDetailTrigger
-            key={gift.id}
-            gift={gift}
-            me={me}
-            className="orbit-gift pointer-events-auto absolute border-0 bg-transparent p-0 transition-transform duration-200 hover:scale-[1.14] active:scale-95"
-            style={{
-              left: point.left - spot.size / 2,
-              top: point.top - spot.size / 2,
-              animationDelay: `${index * 0.45}s`,
-              filter: `drop-shadow(0 0 10px ${gift.accent ?? "#8b5cf6"}99) drop-shadow(0 6px 10px rgba(0,0,0,.5))`
-            }}
-            label={`Show gift ${gift.name} #${gift.serial_number}`}
-          >
-            <GiftImage {...giftArtProps(gift)} size={spot.size} bare rounded="rounded-none" />
-          </GiftDetailTrigger>
-        );
-      })}
+    <div className="profile-header-gifts mt-3 flex max-w-full flex-wrap gap-2" role="group" aria-label={t("Displayed gifts")}>
+      {gifts.map((gift) => (
+        <GiftDetailTrigger key={gift.id} gift={gift} me={me} label={`${gift.name} #${gift.serial_number}`}
+          className="grid size-12 place-items-center rounded-xl bg-[var(--surface-raised)] transition hover:bg-[var(--line)]">
+          <GiftImage {...giftArtProps(gift)} size={39} bare />
+        </GiftDetailTrigger>
+      ))}
     </div>
   );
 }
@@ -1270,57 +1234,6 @@ function ActionTile({
       <Icon size={22} weight="fill" />
       <span>{t(label)}</span>
     </button>
-  );
-}
-
-function CoverGifts({
-  gifts,
-  me,
-  onArrange
-}: {
-  gifts: RichGift[];
-  me?: string;
-  /** Present only for the owner: opens the sheet that decides what sits here. */
-  onArrange?: () => void;
-}) {
-  if (!gifts.length && !onArrange) return null;
-  return (
-    <>
-      {gifts.map((gift, index) => {
-        const spot = COVER_SPOTS[index] ?? COVER_SPOTS[COVER_SPOTS.length - 1];
-        return (
-          <GiftDetailTrigger
-            key={gift.id}
-            gift={gift}
-            me={me}
-            className="absolute z-20 border-0 bg-transparent p-0 transition-transform duration-200 hover:scale-[1.12] active:scale-95"
-            style={{
-              ...spot.style,
-              filter: `drop-shadow(0 0 12px ${gift.accent ?? "#8b5cf6"}88) drop-shadow(0 8px 14px rgba(0,0,0,.5))`
-            }}
-            label={`Show gift ${gift.name} #${gift.serial_number}`}
-          >
-            <GiftImage
-              {...giftArtProps(gift)}
-              size={spot.size}
-              bare
-              rounded="rounded-none"
-              className={index === 0 ? "gift-anim gift-bob" : undefined}
-            />
-          </GiftDetailTrigger>
-        );
-      })}
-      {onArrange ? (
-        <button
-          type="button"
-          onClick={onArrange}
-          aria-label="Arrange header gifts"
-          className="absolute right-2 top-2 z-20 hidden size-9 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition hover:bg-black/65 active:scale-95 min-[900px]:grid"
-        >
-          <Sparkles size={16} />
-        </button>
-      ) : null}
-    </>
   );
 }
 

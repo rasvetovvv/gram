@@ -4,7 +4,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check } from "@/components/icons";
 import { api } from "@/lib/api";
 import type { Post, PostPoll as PollShape } from "@/lib/types";
-import { plural } from "@/lib/utils";
+import { useEffect, useState } from "react";
+import { useLocale } from "@/lib/i18n";
 import { useToast } from "../ui/toast";
 
 /**
@@ -17,11 +18,27 @@ import { useToast } from "../ui/toast";
 export function PostPoll({ post, poll }: { post: Post; poll: PollShape }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
-  const answered = poll.my_choice !== null && poll.my_choice !== undefined;
+  const { locale } = useLocale();
+  const ru = locale === "ru";
+  const expiresAt = poll.expires_at;
+  const [elapsed, setElapsed] = useState<string | null>(null);
+  const closed = Boolean(poll.is_expired || (expiresAt && elapsed === expiresAt));
+  useEffect(() => {
+    if (!expiresAt || closed) return;
+    const milliseconds = Date.parse(expiresAt) - Date.now();
+    if (!Number.isFinite(milliseconds)) return;
+    const timer = window.setTimeout(() => {
+      setElapsed(expiresAt);
+      void queryClient.invalidateQueries({ queryKey: ["post", post.id] });
+      void queryClient.invalidateQueries({ queryKey: ["feed"] });
+      void queryClient.invalidateQueries({ queryKey: ["community", post.community_slug, "posts"] });
+    }, Math.max(0, milliseconds));
+    return () => window.clearTimeout(timer);
+  }, [closed, expiresAt, queryClient, post.id, post.community_slug]);
 
   const vote = useMutation({
     mutationFn: (index: number) => api.voteInPoll(post.id, index),
-    onSuccess: async () => {
+    onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["feed"] }),
         queryClient.invalidateQueries({ queryKey: ["post", post.id] }),
@@ -29,16 +46,22 @@ export function PostPoll({ post, poll }: { post: Post; poll: PollShape }) {
       ]);
     },
     onError: (error: Error) =>
-      notify("Vote not counted", { variant: "error", detail: error.message })
+      notify(ru ? "Голос не засчитан" : "Vote not counted", { variant: "error", detail: error.message })
   });
 
-  const total = poll.total_votes;
+  const current = poll.my_choice == null && vote.data?.poll ? vote.data.poll : poll;
+  const answered = current.my_choice != null;
+  const total = current.total_votes;
+  const form = new Intl.PluralRules(locale).select(total);
+  const unit = ru
+    ? form === "one" ? "голос" : form === "few" ? "голоса" : "голосов"
+    : total === 1 ? "vote" : "votes";
   return (
     <div className="mt-2 grid gap-1.5" data-keep-click>
-      {poll.options.map((option) => {
+      {current.options.map((option) => {
         const share = total ? Math.round((option.votes / total) * 100) : 0;
-        const mine = poll.my_choice === option.index;
-        if (!answered)
+        const mine = current.my_choice === option.index;
+        if (!answered && !closed && !post.scheduled)
           return (
             <button
               key={option.index}
@@ -71,11 +94,19 @@ export function PostPoll({ post, poll }: { post: Post; poll: PollShape }) {
           </div>
         );
       })}
-      <span className="text-[13px] text-[var(--dim)]">
-        {total
-          ? `${total} ${plural(total, "vote", "votes", "votes")}`
-          : "No one has voted yet"}
-        {answered ? " · your vote is counted" : ""}
+      <span className="text-[13px] text-[var(--muted)]" aria-live="polite">
+        {`${total} ${unit}`}
+        {answered ? (ru ? " · ваш голос учтён" : " · your vote is counted") : ""}
+        {closed ? (ru ? " · опрос завершён" : " · poll closed") : post.scheduled ? (
+          ru ? " · начнётся после публикации" : " · opens on publication"
+        ) : expiresAt ? (
+          <time dateTime={expiresAt} suppressHydrationWarning>
+            {ru ? " · до " : " · closes "}
+            {new Date(expiresAt).toLocaleString(locale, {
+              day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+            })}
+          </time>
+        ) : null}
       </span>
     </div>
   );

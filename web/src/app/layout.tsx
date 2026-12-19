@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/rubik";
+import "@fontsource-variable/onest";
 import "@/lib/name-fonts";
 import "./globals.css";
 import { Providers } from "@/components/providers";

@@ -196,7 +196,7 @@ export function StickerTray({
   const gifts = useQuery({ queryKey: ["gifts", "mine", owner.username], queryFn: () => api.gifts(owner.username) });
   const used = new Set(draft.map((item) => item.gift.id));
   const available = (gifts.data ?? [])
-    .filter((gift) => !used.has(gift.id))
+    .filter((gift) => !gift.hidden_in_profile && !used.has(gift.id))
     .sort((a, b) => Number(b.upgraded !== false) - Number(a.upgraded !== false));
   return (
     <motion.div

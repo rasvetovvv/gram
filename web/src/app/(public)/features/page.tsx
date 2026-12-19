@@ -77,18 +77,20 @@ export default function FeaturesPage() {
           <Sparkles size={13} aria-hidden />
           Features
         </p>
-        <h1>What {SITE_NAME} can do</h1>
-        <p className={styles.heroLead}>{DESCRIPTION}</p>
+        <h1>What you can do in {SITE_NAME}</h1>
+        <p className={styles.heroLead}>Find the tools you need for conversations, publishing and managing your account.</p>
       </header>
 
+      <nav className={styles.jumpList} aria-label="Feature groups">
+        {FEATURE_GROUPS.map((group) => <a key={group.id} href={`#${group.id}`}>{group.title}<span aria-hidden>↓</span></a>)}
+      </nav>
+
       <div className={styles.docGrid}>
-        <nav className={styles.toc} aria-label="Page contents">
-          <p className={styles.tocTitle}>Sections</p>
-          {FEATURE_GROUPS.map((group) => (
-            <a key={group.id} href={`#${group.id}`}>
-              {group.title}
-            </a>
-          ))}
+        <nav className={styles.toc} aria-label="More about GRAM">
+          <p className={styles.tocTitle}>More about GRAM</p>
+          <Link href="/help">Help Center</Link>
+          <Link href="/security">Security and privacy</Link>
+          <Link href="/apps">Apps and platforms</Link>
         </nav>
 
         <article className={styles.article}>
@@ -112,9 +114,8 @@ export default function FeaturesPage() {
           <aside className={`${styles.callout} mt-8`}>
             <strong>What to know before signing up</strong>
             <p>
-              Core features are free, and paid ones show their price before you confirm. Ordinary
-              chats should not be considered end-to-end encrypted — details in the{" "}
-              <Link href="/security">security</Link> section.
+              Core features are free, and paid ones show their price before you confirm. You can read how GRAM handles secret and regular chats in the{" "}
+              <Link href="/security#message-privacy">security guide</Link>.
             </p>
             <Link href="/register" className={`${styles.secondaryLink} mt-4`}>
               Create an account

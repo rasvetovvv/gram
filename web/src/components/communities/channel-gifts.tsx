@@ -41,8 +41,8 @@ export function ChannelGifts({
         <p className="font-bold text-white">{t("No gifts yet")}</p>
         <p className="text-sm">
           {isOwner
-            ? t("Gifts sent to the channel appear here. You can also show your own from a gift's window.")
-            : t("Be the first to send a gift to the channel.")}
+            ? t("Gifts sent to this community appear here. You can also display gifts from your collection.")
+            : t("Send the first gift to this community.")}
         </p>
         {onGift ? (
           <button type="button" className="signal-button mt-3" onClick={onGift}>

@@ -10,39 +10,38 @@ import {
   Brush,
   Check,
   CheckSquare,
+  ChevronLeft,
   ChevronRight,
   Gift,
   Image as ImageIcon,
   Info,
-  Languages,
   LogOut,
   MoreHorizontal,
-  Phone,
   Search,
   ShieldCheck,
   Timer,
-  Trash2,
-  Video
+  Trash2
 } from "@/components/icons";
 import { useRouter } from "next/navigation";
+import { useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import type { Chat } from "@/lib/types";
 import { useToast } from "../ui/toast";
 
-/**
- * Chat menu, copied from the reference's own two lists: a direct chat offers calls, a gift,
- * blocking and deletion; a group offers its information sheet and a way out. Panel geometry
- * follows the reference too — 266px wide, translucent `--menu` surface, 16px radius, 32px rows.
- *
- * Only calls and translation are still promises; everything else here does what it says.
- */
-const SOON = "Coming in the next update";
 const PANEL =
-  "z-[95] max-h-[calc(100dvh-5rem)] w-[266px] max-w-[calc(100vw-1.25rem)] overflow-y-auto overscroll-contain rounded-[16px] py-1 shadow-[0_18px_50px_rgba(0,0,0,.55)]";
+  "chat-menu-panel z-[95] w-[266px] overflow-y-auto overscroll-contain rounded-[16px] py-1 shadow-[0_18px_50px_rgba(0,0,0,.55)]";
 const PANEL_STYLE = { background: "var(--menu)", backdropFilter: "var(--menu-blur)" } as const;
 const ROW =
   "flex min-h-11 cursor-pointer items-center gap-3 px-4 text-[16px] outline-none focus:bg-white/[0.06] data-[highlighted]:bg-white/[0.06]";
 const RULE = "mx-3 my-1 h-px border-0 bg-white/[0.06]";
+const NARROW_MENU = "(max-width: 767px)";
+function subscribeViewport(change: () => void) {
+  const media = window.matchMedia(NARROW_MENU);
+  media.addEventListener("change", change);
+  return () => media.removeEventListener("change", change);
+}
+const isNarrowMenu = () => window.matchMedia(NARROW_MENU).matches;
+const desktopMenu = () => false;
 
 /** The reference's own four windows, and how each is named once chosen. */
 const AUTODELETE_OPTIONS: { seconds: 0 | 86400 | 604800 | 2592000; label: string }[] = [
@@ -80,10 +79,12 @@ export function ChatMenu({
   const router = useRouter();
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const mobile = useSyncExternalStore(subscribeViewport, isNarrowMenu, desktopMenu);
+  const [showAutodelete, setShowAutodelete] = useState(false);
   const isGroup = Boolean(chat.is_group);
+  const isChannel = chat.kind === "channel";
   const peer = chat.participant?.username;
 
-  const soon = (label: string) => () => notify(label, { variant: "info", detail: SOON });
 
   const refreshChats = () => queryClient.invalidateQueries({ queryKey: ["chats"] });
 
@@ -158,47 +159,58 @@ export function ChatMenu({
     onError: (error: Error) => notify("Couldn't leave", { variant: "error", detail: error.message })
   });
 
+  const autoLabel = <>
+    <Timer size={18} className="text-[var(--muted)]" />
+    <span className="flex-1">Auto-delete</span>
+    <span className="text-[13px] text-[var(--muted)]">{autodeleteLabel(chat.autodelete_seconds)}</span>
+    <ChevronRight size={16} className="text-[var(--muted)]" />
+  </>;
+  const autoOptions = AUTODELETE_OPTIONS.map((option) => (
+    <DropdownMenu.Item key={option.seconds} className={ROW} disabled={autodelete.isPending}
+      onSelect={() => autodelete.mutate(option.seconds)}>
+      <span className="flex-1">{option.label}</span>
+      {(chat.autodelete_seconds ?? 0) === option.seconds && <Check size={16} className="text-[var(--primary-strong)]" />}
+    </DropdownMenu.Item>
+  ));
+
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root onOpenChange={(open) => { if (!open) setShowAutodelete(false); }}>
       <DropdownMenu.Trigger asChild>
         <button className="icon-button" aria-label="Menu">
           <MoreHorizontal size={21} />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content align="end" sideOffset={8} collisionPadding={10} className={PANEL} style={PANEL_STYLE}>
-          <DropdownMenu.Sub>
+        <DropdownMenu.Content align="end" sideOffset={8} collisionPadding={12} className={PANEL} style={PANEL_STYLE}>
+          {mobile && showAutodelete ? <>
+            <DropdownMenu.Item className={ROW} onSelect={(event) => { event.preventDefault(); setShowAutodelete(false); }}>
+              <ChevronLeft size={18} /> <span>Auto-delete</span>
+            </DropdownMenu.Item>
+            <DropdownMenu.Separator className={RULE} />
+            {autoOptions}
+          </> : <>
+          {isChannel ? null : mobile ? (
+            <DropdownMenu.Item className={ROW} onSelect={(event) => { event.preventDefault(); setShowAutodelete(true); }}>
+              {autoLabel}
+            </DropdownMenu.Item>
+          ) : <DropdownMenu.Sub>
             <DropdownMenu.SubTrigger className={ROW}>
-              <Timer size={18} className="text-[var(--muted)]" />
-              <span className="flex-1">Auto-delete</span>
-              <span className="text-[13px] text-[var(--muted)]">{autodeleteLabel(chat.autodelete_seconds)}</span>
-              <ChevronRight size={16} className="text-[var(--muted)]" />
+              {autoLabel}
             </DropdownMenu.SubTrigger>
             <DropdownMenu.Portal>
               <DropdownMenu.SubContent
                 sideOffset={4}
+                collisionPadding={12}
                 className={`${PANEL} !w-[180px]`}
                 style={PANEL_STYLE}
               >
                 <p className="m-0 px-4 pb-1 pt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--faint)]">
                   Auto-delete
                 </p>
-                {AUTODELETE_OPTIONS.map((option) => (
-                  <DropdownMenu.Item
-                    key={option.seconds}
-                    className={ROW}
-                    disabled={autodelete.isPending}
-                    onSelect={() => autodelete.mutate(option.seconds)}
-                  >
-                    <span className="flex-1">{option.label}</span>
-                    {(chat.autodelete_seconds ?? 0) === option.seconds ? (
-                      <Check size={16} className="text-[var(--primary-strong)]" />
-                    ) : null}
-                  </DropdownMenu.Item>
-                ))}
+                {autoOptions}
               </DropdownMenu.SubContent>
             </DropdownMenu.Portal>
-          </DropdownMenu.Sub>
+          </DropdownMenu.Sub>}
 
           <MenuRow icon={Search} label="Search" onSelect={onSearch} />
           <MenuRow
@@ -206,17 +218,11 @@ export function ChatMenu({
             label={chat.muted ? "Turn on notifications" : "Mute notifications"}
             onSelect={() => mute.mutate()}
           />
-          {isGroup ? null : (
-            <>
-              <MenuRow icon={Phone} label="Call" onSelect={soon("Calls")} />
-              <MenuRow icon={Video} label="Video call" onSelect={soon("Video calls")} />
-            </>
-          )}
           <MenuRow icon={CheckSquare} label="Select messages" onSelect={onSelectMessages} />
           <MenuRow icon={Brush} label="Chat appearance" onSelect={onAppearance} />
           <MenuRow icon={ImageIcon} label="Chat wallpaper" onSelect={onWallpaper} />
           {isGroup ? (
-            <MenuRow icon={Info} label="Group info" onSelect={onOpenInfo} />
+            <MenuRow icon={Info} label={isChannel ? "Channel info" : "Group info"} onSelect={onOpenInfo} />
           ) : (
             <MenuRow icon={Gift} label="Send a gift" onSelect={onSendGift} />
           )}
@@ -224,14 +230,13 @@ export function ChatMenu({
           {chat.kind === "secret" ? (
             <MenuRow icon={ShieldCheck} label="Код безопасности" onSelect={onVerifyKeys} />
           ) : null}
-          <MenuRow icon={Languages} label="Translate chat" onSelect={soon("Chat translation")} />
 
           <DropdownMenu.Separator className={RULE} />
 
           {/* A complaint about the conversation itself, on the same terms as one about a post. */}
           <MenuRow icon={Flag} label="Report" onSelect={onReport} />
 
-          {isGroup ? (
+          {isChannel ? null : isGroup ? (
             <MenuRow icon={LogOut} label="Leave group" danger onSelect={() => leave.mutate()} />
           ) : (
             <>
@@ -244,6 +249,7 @@ export function ChatMenu({
               <MenuRow icon={Trash2} label="Delete chat" danger onSelect={() => remove.mutate()} />
             </>
           )}
+          </>}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

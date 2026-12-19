@@ -59,6 +59,8 @@ const KIND_LABELS: Record<string, string> = {
   premium_purchase: "GRAM Premium",
   gift_purchase: "gifts",
   gift_sale: "gift sales",
+  gift_exchange: "gift exchanges",
+  gift_transfer: "gift transfer fees",
   username_purchase: "collectible usernames",
   username_sale: "username sales",
   username_offer_hold: "username bids",

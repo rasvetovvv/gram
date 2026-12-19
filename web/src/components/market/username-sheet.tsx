@@ -39,9 +39,9 @@ const ACTION_LABEL: Record<string, string> = {
   released_handle: "Kept with the account",
   released: "Released",
   transferred: "Transferred",
-  community_username: "Given to a channel",
-  community_released: "Unlinked from channel",
-  community_primary: "Became the channel address",
+  community_username: "Linked to a community",
+  community_released: "Unlinked from community",
+  community_primary: "Became the community address",
   admin_granted: "Granted by admins",
   admin_transferred: "Transferred by admins"
 };
@@ -240,9 +240,9 @@ export function UsernameSheet({
     mutationFn: (slug: string) => api.attachCommunityUsername(slug, asset.username),
     onSuccess: async (community) => {
       await refresh();
-      notify(`@${asset.username} is the address for the “${community.title}” channel`, { variant: "success" });
+      notify(`@${asset.username} is the address for the “${community.title}” community`, { variant: "success" });
     },
-    onError: fail("Couldn't give to channel")
+    onError: fail("Couldn't link to community")
   });
   const detach = useMutation({
     mutationFn: () => api.detachCommunityUsername(asset.community_slug!, asset.id),
@@ -256,9 +256,9 @@ export function UsernameSheet({
     mutationFn: () => api.setCommunityPrimaryUsername(asset.community_slug!, asset.id),
     onSuccess: async (community) => {
       await refresh();
-      notify(`The channel now opens at @${community.slug}`, { variant: "success" });
+      notify(`The community now opens at @${community.slug}`, { variant: "success" });
     },
-    onError: fail("Couldn't change the channel address")
+    onError: fail("Couldn't change the community address")
   });
 
   const standing = (offers.data ?? []).filter((item) => item.status === "pending");
@@ -309,7 +309,7 @@ export function UsernameSheet({
           ) : null}
           {ownedByChannel ? (
             <span className="rounded-full bg-[#1f2a20] px-2 py-0.5 text-[11px] font-extrabold text-[var(--online)]">
-              {asset.is_community_primary ? "channel address" : "with a channel"}
+              {asset.is_community_primary ? "community address" : "with a community"}
             </span>
           ) : null}
           {asset.offers_disabled ? (
@@ -332,7 +332,7 @@ export function UsernameSheet({
           )}
         </Fact>
         {ownedByChannel ? (
-          <Fact label="Channel">
+          <Fact label="Community">
             <span className="flex items-center gap-1.5">
               <Hash size={14} className="text-[var(--online)]" />
               {asset.community_title} · @{asset.community_slug}
@@ -385,7 +385,7 @@ export function UsernameSheet({
               {asset.is_primary_handle
                 ? "This is your primary username — set another name as primary first."
                 : asset.is_community_primary
-                  ? "This is the channel address — choose another address for the channel first."
+                  ? "This is the community address — choose another address for the community first."
                   : "Ownership passes to the buyer only after an atomic payment."}
             </p>
             <label className="field mt-3 flex items-center gap-2 px-3">
@@ -436,12 +436,12 @@ export function UsernameSheet({
           <section className="mt-3 rounded-[22px] bg-[#27272a] p-4">
             <h3 className="m-0 flex items-center gap-2 text-base font-bold">
               <Hash size={16} className="text-[var(--online)]" />
-              To a channel or profile
+              To a community or profile
             </h3>
             {ownedByChannel ? (
               <>
                 <p className="mb-0 mt-1 text-sm text-[var(--muted)]">
-                  The name opens the “{asset.community_title}” channel.
+                  The name opens the “{asset.community_title}” community.
                   {asset.is_community_primary ? " It's its primary address." : ""}
                 </p>
                 <div className="mt-3 flex gap-2">
@@ -466,7 +466,7 @@ export function UsernameSheet({
             ) : (
               <>
                 <p className="mb-0 mt-1 text-sm text-[var(--muted)]">
-                  Give the name to your channel — it will open by this name too.
+                  Use this name as another link to your community.
                 </p>
                 {channels.data?.filter((item) => item.is_owner).length ? (
                   <div className="mt-3 space-y-2">
@@ -493,7 +493,7 @@ export function UsernameSheet({
                   </div>
                 ) : (
                   <p className="mb-0 mt-2 text-xs text-[var(--dim)]">
-                    You don&apos;t have any channels yet.
+                    You don&apos;t have any communities yet.
                   </p>
                 )}
                 {asset.is_primary_handle ? null : (

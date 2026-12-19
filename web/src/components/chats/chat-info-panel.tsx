@@ -52,12 +52,14 @@ export function ChatInfoPanel({
   chat,
   open,
   onClose,
+  onJump,
   onSendGift,
   onVerifyKeys
 }: {
   chat: Chat;
   open: boolean;
   onClose: () => void;
+  onJump: (id: string) => void;
   onSendGift: () => void;
   onVerifyKeys?: () => void;
 }) {
@@ -203,20 +205,18 @@ export function ChatInfoPanel({
     [media]
   );
 
-  /**
-   * Close the panel and put the message on screen.
-   *
-   * A shelf that only shows *what* was shared is half an answer; the other half is where it sits
-   * in the conversation. The row has to be scrolled to after the panel's exit animation has
-   * released the layout, hence the frame's delay.
-   */
   function jumpTo(messageId: string) {
     onClose();
-    setTimeout(() => {
-      document
-        .getElementById(`message-${messageId}`)
-        ?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 220);
+    onJump(messageId);
+  }
+
+  function locationButton(messageId: string) {
+    return (
+      <button type="button" onClick={() => jumpTo(messageId)}
+        className="icon-button !size-10 flex-none" aria-label="Show in conversation" title="Show in conversation">
+        <MessageSquare size={16} />
+      </button>
+    );
   }
 
   return (
@@ -575,12 +575,12 @@ export function ChatInfoPanel({
                 links.length ? (
                   <ul className="m-0 list-none space-y-1 px-4">
                     {links.map((link, index) => (
-                      <li key={`${link.message_id}-${index}`}>
+                      <li className="flex items-center" key={`${link.message_id}-${index}`}>
                         <a
                           href={link.url.startsWith("http") ? link.url : `https://${link.url}`}
                           target="_blank"
                           rel="noreferrer noopener"
-                          className="flex items-center gap-3 rounded-[14px] px-2 py-2.5 transition hover:bg-white/[0.04]"
+                          className="flex min-w-0 flex-1 items-center gap-3 rounded-[14px] px-2 py-2.5 transition hover:bg-white/[0.04]"
                         >
                           <span className="grid size-10 flex-none place-items-center rounded-[12px] bg-white/[0.06] text-[var(--link)]">
                             <Link2 size={18} />
@@ -594,6 +594,7 @@ export function ChatInfoPanel({
                             </span>
                           </span>
                         </a>
+                        {locationButton(link.message_id)}
                       </li>
                     ))}
                   </ul>
@@ -606,11 +607,11 @@ export function ChatInfoPanel({
                 files.length ? (
                   <ul className="m-0 list-none space-y-1 px-4">
                     {files.map((item) => (
-                      <li key={`${item.message_id}-${item.url}`}>
+                      <li className="flex items-center" key={`${item.message_id}-${item.url}`}>
                         <a
                           href={item.url.startsWith("http") ? item.url : `${API_URL}${item.url}`}
                           download={item.name ?? "File"}
-                          className="flex items-center gap-3 rounded-[14px] px-2 py-2.5 transition hover:bg-white/[0.04]"
+                          className="flex min-w-0 flex-1 items-center gap-3 rounded-[14px] px-2 py-2.5 transition hover:bg-white/[0.04]"
                         >
                           <span className="grid size-10 flex-none place-items-center rounded-[12px] bg-white/[0.06] text-[var(--primary-strong)]">
                             <Paperclip size={18} />
@@ -627,6 +628,7 @@ export function ChatInfoPanel({
                           </span>
                           <Download size={16} className="flex-none text-[var(--muted)]" />
                         </a>
+                        {locationButton(item.message_id)}
                       </li>
                     ))}
                   </ul>

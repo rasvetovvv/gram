@@ -110,7 +110,7 @@ export function OnboardingScreen() {
 
   useEffect(() => {
     if (!(session.error instanceof ApiError) || session.error.status !== 401) return;
-    clearSession();
+    clearSession(true);
     router.replace("/login");
   }, [clearSession, router, session.error]);
 

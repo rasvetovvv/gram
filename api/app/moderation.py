@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.config import SITE_PUBLIC_URL
 from app.schemas import ApiModel, StarPayoutOut, UserCompact, UsernameInput
 
 ReportTarget = Literal["user", "post", "comment", "message", "community"]
@@ -169,12 +170,13 @@ class LegalReportCreate(BaseModel):
     @classmethod
     def validate_content_urls(cls, values: list[str]) -> list[str]:
         normalized: list[str] = []
+        site_host = urlsplit(SITE_PUBLIC_URL).hostname
         for value in values:
             url = value.strip()
             parsed = urlsplit(url)
             if parsed.scheme != "https" or not parsed.netloc:
                 raise ValueError("Каждая ссылка должна начинаться с https://")
-            if (parsed.hostname or "").lower() not in {"vexory.xyz", "www.vexory.xyz"}:
+            if not site_host or parsed.hostname not in {site_host, f"www.{site_host}"}:
                 raise ValueError("Укажите прямую ссылку на материал в GRAM")
             if url not in normalized:
                 normalized.append(url)

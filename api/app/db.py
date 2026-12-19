@@ -59,7 +59,21 @@ async def create_schema(target_engine: AsyncEngine = engine) -> None:
     async with target_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
         await connection.run_sync(_add_missing_columns)
+        await connection.run_sync(_prepare_encrypted_columns)
         await connection.run_sync(_repair_orphans)
+
+
+def _prepare_encrypted_columns(connection: Connection) -> None:
+    if connection.dialect.name == "postgresql":
+        inspector = inspect(connection)
+        for table, field in (("notifications", "text"), ("post_comments", "content")):
+            if any(c["name"] == field and getattr(c["type"], "length", None)
+                   for c in inspector.get_columns(table)):
+                connection.execute(text(f"ALTER TABLE {table} ALTER COLUMN {field} TYPE TEXT"))
+    for table, field in (("messages", "media_url"), ("messages", "file_url"), ("posts", "author_id")):
+        connection.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_{field} ON {table} ({field})"))
+    connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_chats_channel_handle ON chats (channel_handle)"))
+    connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_chats_discussion_channel_id ON chats (discussion_channel_id)"))
 
 
 # Statements that fix rows nothing else will, run on every start because they are cheap and

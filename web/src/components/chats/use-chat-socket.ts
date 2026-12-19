@@ -87,11 +87,17 @@ export function useChatSocket(chatId: string | undefined) {
     let closed = false;
 
     const patch = (incoming: Message) => {
+      // Channel frames carry a public identity. Only the authenticated history knows
+      // which messages this particular editor can change.
+      if (incoming.sender_kind === "channel") {
+        void queryClient.invalidateQueries({ queryKey: ["messages", chatId] });
+        void queryClient.invalidateQueries({ queryKey: ["chats"] });
+        return;
+      }
       const owned: Message = { ...incoming, is_mine: incoming.sender_id === myId };
-      queryClient.setQueryData<Message[]>(["messages", chatId], (current) => {
-        if (!current) return current;
-        return mergeMessage(current, owned);
-      });
+      queryClient.setQueryData<Message[]>(["messages", chatId], (current) =>
+        mergeMessage(current ?? [], owned)
+      );
       queryClient.invalidateQueries({ queryKey: ["chats"] });
       // Somebody else's message, seen by a reader who has this conversation open and this tab in
       // front of them: that is what "read" means, so say so instead of waiting for a re-open.
@@ -149,7 +155,13 @@ export function useChatSocket(chatId: string | undefined) {
             display_name?: string;
             at?: string;
           };
-          if (frame.type === "pong" || frame.type === "ready") return;
+          if (frame.type === "pong") return;
+          if (frame.type === "ready") {
+            // An HTTP fetch can finish before the server has joined this socket to the room.
+            // Catch up on anything committed in that interval or during a reconnect.
+            void queryClient.invalidateQueries({ queryKey: ["messages", chatId] });
+            return;
+          }
           if (frame.type === "typing") {
             if (frame.user_id && frame.user_id !== myId) {
               showTyping({ userId: frame.user_id, displayName: frame.display_name ?? "Someone" });

@@ -2,13 +2,13 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowUp, Search, Star } from "@/components/icons";
+import { ArrowUp, Search } from "@/components/icons";
 import { MobileMenuButton } from "../navigation";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import type { Post, User } from "@/lib/types";
-import { compactNumber, plural } from "@/lib/utils";
+import { plural } from "@/lib/utils";
 import { useUiStore } from "@/store/ui";
 import { StoriesRail } from "../stories/stories-rail";
 import { useSocialEvents, type SocialEvent } from "../use-social-socket";
@@ -17,6 +17,7 @@ import { PostComposer } from "./post-composer";
 import { InviteBanner } from "../invite/invite-banner";
 import { useLocale } from "@/lib/i18n";
 import { SuggestedPeople } from "./suggested-people";
+import { FeedBalance } from "../stars/feed-balance";
 
 type FeedMode = "for-you" | "following" | "topics";
 type FollowableUser = User & { is_following?: boolean };
@@ -107,6 +108,10 @@ export function FeedView() {
   const myId = me?.id;
   const onSocial = useCallback(
     (event: SocialEvent) => {
+      if (event.type === "feed_resync") {
+        void queryClient.invalidateQueries({ queryKey: ["feed"] });
+        return;
+      }
       if (
         event.type !== "post_created" &&
         event.type !== "post_updated" &&
@@ -147,14 +152,7 @@ export function FeedView() {
         <span className="wordmark">GRAM</span>
         <span className="flex items-center gap-1">
           {/* The reference keeps the star balance beside the wordmark on phones. */}
-          <Link
-            href="/stars"
-            className="flex min-h-9 items-center gap-1.5 rounded-full px-2.5 text-sm font-extrabold text-[var(--stars)]"
-            aria-label={`Stars: ${me?.stars_balance ?? 0}`}
-          >
-            <Star size={16} fill="currentColor" />
-            {compactNumber(me?.stars_balance ?? 0)}
-          </Link>
+          <FeedBalance stars={me?.stars_balance ?? 0} mobile />
           <Link href="/discover" className="icon-button" aria-label="Search"><Search size={21} /></Link>
           <MobileMenuButton />
         </span>
@@ -190,10 +188,7 @@ export function FeedView() {
           ))}
         </nav>
         <span className="flex justify-end">
-          <Link href="/stars" className="feed-balance" aria-label={`${t("Stars")}: ${me?.stars_balance ?? 0}`}>
-            <Star size={17} fill="currentColor" />
-            {compactNumber(me?.stars_balance ?? 0)}
-          </Link>
+          <FeedBalance stars={me?.stars_balance ?? 0} />
         </span>
       </header>
 
@@ -263,7 +258,7 @@ export function FeedView() {
                     layout: { duration: 0.34, ease: [0.22, 1, 0.36, 1] }
                   }}
                 >
-                  <PostCard post={post} priority={index === 0} />
+                  <PostCard post={post} priority={index === 0} feedControls />
                   {/* The reference breaks its feed after the third post with a people rail. */}
                   {index === 2 ? <SuggestedPeople /> : null}
                 </motion.div>

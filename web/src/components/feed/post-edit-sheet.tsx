@@ -43,7 +43,8 @@ export function PostEditSheet({
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["feed"] }),
-        queryClient.invalidateQueries({ queryKey: ["post", post.id] })
+        queryClient.invalidateQueries({ queryKey: ["post", post.id] }),
+        queryClient.invalidateQueries({ queryKey: ["community", post.community_slug, "posts"] })
       ]);
       notify("Post updated", { variant: "success" });
       onOpenChange(false);
@@ -52,6 +53,9 @@ export function PostEditSheet({
       notify("Couldn't update", { variant: "error", detail: error.message })
   });
 
+  const canClearCaption = !post.poll && Boolean(
+    post.media_url || post.image_urls?.length || post.video_url || post.file_url || linkUrl.trim()
+  );
   const unchanged =
     content.trim() === post.content &&
     linkUrl.trim() === (post.link_url ?? "") &&
@@ -68,7 +72,7 @@ export function PostEditSheet({
         <button
           type="button"
           className="profile-primary-action w-full"
-          disabled={save.isPending || !content.trim() || unchanged}
+          disabled={save.isPending || (!content.trim() && !canClearCaption) || unchanged}
           onClick={() => save.mutate()}
         >
           {save.isPending ? "Saving…" : "Save"}

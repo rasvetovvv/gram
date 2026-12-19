@@ -25,6 +25,7 @@ import {
   Sparkles,
   Star,
   Tag,
+  Trash2,
   X,
 } from "@/components/icons";
 import Image from "next/image";
@@ -41,6 +42,7 @@ import { nickStyle } from "@/lib/profile-color";
 import type { Gift as GiftType } from "@/lib/types";
 import { plural, relativeTime } from "@/lib/utils";
 import { UserAvatar } from "../user-avatar";
+import { useToast } from "../ui/toast";
 import { GiftImage, giftArtProps } from "./gift-image";
 import { GiftBackdrop } from "./gift-art";
 import { GiftArtCredit } from "./gift-art-credit";
@@ -316,7 +318,7 @@ export function GiftCard({
           ) : null}
           {gift.upgraded === false ? (
             <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[0.55rem] font-bold text-white">
-              {mine ? "Upgrade" : "Standard"}
+              {mine && gift.can_upgrade !== false ? "Upgrade" : "Standard"}
             </span>
           ) : mine ? (
             <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[0.55rem] font-bold text-white">
@@ -448,6 +450,9 @@ function GiftDialog({
   const [confirmTransfer, setConfirmTransfer] = useState(Boolean(recipient));
   const [feedback, setFeedback] = useState("");
   const mine = gift.is_owned_by_me || gift.owner_username === me;
+  const regular = gift.category === "regular";
+  const transferable = gift.upgraded === true && !regular;
+  const transferFee = gift.transfer_fee_stars ?? 25;
   const provenance = useQuery({
     queryKey: ["gift-provenance", gift.id],
     queryFn: () => api.giftProvenance(gift.id),
@@ -456,7 +461,7 @@ function GiftDialog({
   const offers = useQuery({
     queryKey: ["gift-offers", gift.id],
     queryFn: () => api.giftOffers(gift.id),
-    enabled: open && mine,
+    enabled: open && mine && !regular,
   });
   const transferForm = useForm<z.infer<typeof transferSchema>>({
     resolver: zodResolver(transferSchema),
@@ -477,6 +482,9 @@ function GiftDialog({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["gifts"] }),
         queryClient.invalidateQueries({ queryKey: ["me"] }),
+        queryClient.invalidateQueries({ queryKey: ["stars-wallet"] }),
+        queryClient.invalidateQueries({ queryKey: ["stars"] }),
+        queryClient.invalidateQueries({ queryKey: ["messages"] }),
       ]);
       close();
     },
@@ -535,7 +543,28 @@ function GiftDialog({
   const [justUpgraded, setJustUpgraded] = useState(false);
   const [offerOpen, setOfferOpen] = useState(false);
   const [valueInfo, setValueInfo] = useState(false);
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
+  const ru = locale === "ru";
+  const { notify } = useToast();
+  const [openedAt] = useState(Date.now);
+  const [disposal, setDisposal] = useState<"exchange" | "delete" | null>(null);
+  const dispose = useMutation({
+    mutationFn: async (action: "exchange" | "delete") =>
+      action === "exchange" ? api.exchangeGift(gift.id) : api.discardGift(gift.id),
+    onSuccess: async (result) => {
+      notify(
+        result
+          ? ru ? `Начислено ${result.credited_stars} ★` : `${result.credited_stars} ★ credited`
+          : ru ? "Подарок удалён" : "Gift deleted",
+        { variant: "success" },
+      );
+      close();
+      await Promise.all(
+        [["gift", gift.id], ["gifts"], ["me"], ["profile"], ["community-gifts"], ["stars-wallet"], ["stars"], ["messages"]]
+          .map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
+    },
+  });
   const upgrade = useMutation({
     mutationFn: () => api.upgradeGift(gift.id),
     onSuccess: async (updated) => {
@@ -659,7 +688,13 @@ function GiftDialog({
   const total = gift.edition_size ?? gift.supply;
   const owner = gift.owner;
   const plain = gift.upgraded === false;
-  const subtitle = plain ? t(labels[gift.rarity]) : (gift.model ?? gift.model_name ?? "");
+  const subtitle = regular ? (ru ? "Обычный подарок" : "Regular gift")
+    : plain ? t(labels[gift.rarity]) : (gift.model ?? gift.model_name ?? "");
+  const exchangeUntil = gift.exchange_until ? new Date(gift.exchange_until) : null;
+  const exchangeAmount = gift.exchange_stars;
+  const exchangeAvailable = Boolean(exchangeAmount && exchangeUntil && exchangeUntil.getTime() > openedAt);
+  const exchangeLabel = ru ? `Обменять на ${exchangeAmount} ★` : `Exchange for ${exchangeAmount} ★`;
+  const deleteLabel = ru ? "Удалить подарок" : "Delete gift";
   const history = provenance.data ?? [];
 
   return (
@@ -670,6 +705,9 @@ function GiftDialog({
           <Dialog.Title className="sr-only">
             {gift.name} #{gift.serial_number}
           </Dialog.Title>
+          <Dialog.Close type="button" className="gift-popup-close" aria-label={ru ? "Закрыть подарок" : "Close gift"}>
+            <X size={21} weight="bold" />
+          </Dialog.Close>
           <div className="gift-popup-scroll">
             {/* The gift's own backdrop is the header: its ramp and tiled symbol edge to edge. */}
             <GiftBackdrop
@@ -684,7 +722,7 @@ function GiftDialog({
                 <GiftUpgrade
                   gift={gift}
                   size={156}
-                  canUpgrade={mine}
+                  canUpgrade={mine && gift.can_upgrade !== false}
                   pending={upgrade.isPending}
                   justUpgraded={upgrade.isSuccess || justUpgraded}
                   bare
@@ -707,9 +745,9 @@ function GiftDialog({
                   </span>
                 </p>
               ) : null}
-              {mine ? (
-                <div className="relative mt-4 grid w-full max-w-[420px] grid-cols-4 gap-2">
-                  <HeroAction icon={<Send size={16} />} label={t("transfer")} onClick={() => jumpTo("gift-transfer")} />
+              {mine && !regular ? (
+                <div className="relative mt-4 grid w-full max-w-[420px] grid-cols-2 gap-2 min-[420px]:grid-cols-4">
+                  {transferable && <HeroAction icon={<Send size={16} />} label={t("transfer")} onClick={() => jumpTo("gift-transfer")} />}
                   <HeroAction
                     icon={<Crown size={16} />}
                     label={gift.showcased_as === "name" ? t("remove") : t("wear")}
@@ -760,10 +798,12 @@ function GiftDialog({
                           {gift.hidden_in_profile ? <Eye size={17} /> : <EyeOff size={17} />}
                           {gift.hidden_in_profile ? t("Show on profile") : t("Hide from profile")}
                         </DropdownMenu.Item>
-                        <DropdownMenu.Item className="gift-popup-menu-item" onSelect={() => offersClosed.mutate(!gift.offers_disabled)}>
-                          {gift.offers_disabled ? <HandCoins size={17} /> : <Ban size={17} />}
-                          {gift.offers_disabled ? t("Allow price offers") : t("Don't offer me a price")}
-                        </DropdownMenu.Item>
+                        {!regular && (
+                          <DropdownMenu.Item className="gift-popup-menu-item" onSelect={() => offersClosed.mutate(!gift.offers_disabled)}>
+                            {gift.offers_disabled ? <HandCoins size={17} /> : <Ban size={17} />}
+                            {gift.offers_disabled ? t("Allow price offers") : t("Don't offer me a price")}
+                          </DropdownMenu.Item>
+                        )}
                       </>
                     ) : null}
                   </DropdownMenu.Content>
@@ -822,7 +862,7 @@ function GiftDialog({
                   </>
                 )}
                 <GiftRow label={t("Availability")}>
-                  {total
+                  {regular ? (ru ? "Без ограничений" : "Unlimited") : total
                     ? `${gift.serial_number.toLocaleString("ru-RU")}/${total.toLocaleString("ru-RU")} ${t("issued")}`
                     : `#${gift.serial_number}`}
                 </GiftRow>
@@ -848,10 +888,55 @@ function GiftDialog({
                 </button>
               ) : null}
               {buyNow.error ? <p className="gift-popup-error">{buyNow.error.message}</p> : null}
-              <GiftAuctionFold gift={gift} mine={mine} />
+              {!regular && <GiftAuctionFold gift={gift} mine={mine} />}
               <GiftChannelFold gift={gift} mine={mine} />
 
-              {mine ? (
+              {mine && gift.can_discard && (
+                <section className="gift-fold">
+                  <h3 className="gift-fold-title">{ru ? "Управление подарком" : "Manage gift"}</h3>
+                  {exchangeUntil && (
+                    <p className="gift-popup-hint">
+                      {exchangeAvailable
+                        ? (ru ? "Доступно до " : "Available until ") + exchangeUntil.toLocaleString(locale, {
+                          dateStyle: "medium", timeStyle: "short",
+                        })
+                        : ru ? "Срок обмена истёк." : "The exchange period has ended."}
+                    </p>
+                  )}
+                  {disposal ? (
+                    <div className="mt-3">
+                      <p className="gift-popup-hint">
+                        {disposal === "exchange"
+                          ? (ru ? "Подарок исчезнет из коллекции, звёзды поступят на баланс." : "The gift will leave your collection and Stars will be credited.")
+                          : (ru ? "Подарок исчезнет из коллекции без возврата звёзд." : "The gift will leave your collection with no Stars credited.")}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button type="button" className="quiet-button" disabled={dispose.isPending} onClick={() => {
+                          dispose.reset();
+                          setDisposal(null);
+                        }}>{t("Back")}</button>
+                        <button type="button" className="signal-button" disabled={dispose.isPending} onClick={() => dispose.mutate(disposal)}>
+                          {disposal === "exchange" ? exchangeLabel : deleteLabel}
+                        </button>
+                      </div>
+                      {dispose.error && <p className="gift-popup-error" role="alert">{t(dispose.error.message)}</p>}
+                    </div>
+                  ) : (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {exchangeAvailable && (
+                        <button type="button" className="gold-button" onClick={() => setDisposal("exchange")}>
+                          <Star size={16} weight="fill" /> {exchangeLabel}
+                        </button>
+                      )}
+                      <button type="button" className="quiet-button" onClick={() => setDisposal("delete")}>
+                        <Trash2 size={16} /> {deleteLabel}
+                      </button>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {mine && !regular ? (
                 <>
                   <section id="gift-sale" className="gift-fold">
                     <div className="flex items-center justify-between gap-2">
@@ -925,7 +1010,7 @@ function GiftDialog({
                     </section>
                   ) : null}
 
-                  <section id="gift-transfer" className="gift-fold">
+                  {transferable && <section id="gift-transfer" className="gift-fold">
                     <h3 className="gift-fold-title">
                       <Send size={16} />
                       {t("Transfer gift")}
@@ -940,7 +1025,7 @@ function GiftDialog({
                             {t("Back")}
                           </button>
                           <button className="signal-button flex-1" onClick={transferForm.handleSubmit((values) => transfer.mutate(values))} disabled={transfer.isPending}>
-                            {transfer.isPending ? t("Transferring…") : t("Confirm")}
+                            {transfer.isPending ? t("Transferring…") : ru ? `Передать за ${transferFee} ★` : `Transfer for ${transferFee} ★`}
                           </button>
                         </div>
                       </div>
@@ -958,7 +1043,8 @@ function GiftDialog({
                         <p className="gift-popup-error">{transferForm.formState.errors.to_username?.message ?? transfer.error?.message}</p>
                       </form>
                     )}
-                  </section>
+                    {confirmTransfer && transfer.error && <p className="gift-popup-error" role="alert">{t(transfer.error.message)}</p>}
+                  </section>}
                 </>
               ) : null}
 
@@ -999,7 +1085,7 @@ function GiftDialog({
                 </div>
               </details>
 
-              {!mine ? (
+              {!mine && !regular ? (
                 offerOpen ? (
                   <form className="gift-fold" onSubmit={offerForm.handleSubmit((values) => offer.mutate(values))}>
                     <h3 className="gift-fold-title">{t("Offer a price")}</h3>

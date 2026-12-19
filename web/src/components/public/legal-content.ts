@@ -1,3 +1,4 @@
+import { SITE_HOST } from "@/lib/seo";
 import type { LegalSection } from "./legal-document";
 
 export const termsSections: LegalSection[] = [
@@ -7,7 +8,7 @@ export const termsSections: LegalSection[] = [
     blocks: [
       {
         paragraphs: [
-          "These Terms govern access to GRAM at vexory.xyz, including the web interface, API, bot, communities, chats, posts, digital gifts, usernames, Stars, and creator tools.",
+          `These Terms govern access to GRAM at ${SITE_HOST}, including the web interface, API, bot, communities, chats, posts, digital gifts, usernames, Stars, and creator tools.`,
           "By creating an account, signing in, or continuing to use the service, you confirm that you have read these Terms and agree to abide by them together with the Privacy Policy, the Community Guidelines, and any applicable special terms."
         ]
       },
@@ -188,7 +189,7 @@ export const privacySections: LegalSection[] = [
     blocks: [
       {
         paragraphs: [
-          "The operator of the GRAM service at vexory.xyz determines why and how users' data is processed. You can get in touch about privacy matters, obtain the operator's details for an applicable request, or exercise a data subject right through the contact form using the «Privacy and personal data» category."
+          `The operator of the GRAM service at ${SITE_HOST} determines why and how users' data is processed. You can get in touch about privacy matters, obtain the operator's details for an applicable request, or exercise a data subject right through the contact form using the «Privacy and personal data» category.`
         ]
       }
     ]
@@ -423,7 +424,7 @@ export const cookieSections: LegalSection[] = [
       {
         numbered: [
           "Open the privacy or site-data settings in your browser.",
-          "Find vexory.xyz and review its cookies and storage data.",
+          `Find ${SITE_HOST} and review its cookies and storage data.`,
           "Delete individual entries or all site data; after that, you will need to sign in again.",
           "To sign out of a single session, use GRAM's own features so that the server token is revoked, not merely removed from the browser."
         ]

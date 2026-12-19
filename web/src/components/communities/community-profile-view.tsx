@@ -158,7 +158,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["community-stories", slug] });
       setTab("stories");
-      notify(t("Channel story published"), { variant: "success" });
+      notify(t("Community story published"), { variant: "success" });
     },
     onError: (error: unknown) => notify(t("Couldn't publish"), { variant: "error", detail: messageFrom(error) })
   });
@@ -224,7 +224,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
       <section className="ch-hero">
         <span className="ch-hero-bg" aria-hidden style={{ background: heroBackground(tint) }} />
         <div className="ch-hero-top">
-          <Link href="/communities" className="ch-round" aria-label={t("Back to channels")}>
+          <Link href="/communities" className="ch-round" aria-label={t("Back to communities")}>
             <ArrowLeft size={20} />
           </Link>
           {/* Staff only: the tick is GRAM's to give, so it is not in the owner's settings. */}
@@ -232,8 +232,8 @@ export function CommunityProfileView({ slug }: { slug: string }) {
             <button
               type="button"
               className="ch-round"
-              aria-label={item.is_verified ? t("Remove channel verification") : t("Grant channel verification")}
-              title={item.is_verified ? t("Remove channel verification") : t("Grant channel verification")}
+              aria-label={item.is_verified ? t("Remove community verification") : t("Verify community")}
+              title={item.is_verified ? t("Remove community verification") : t("Verify community")}
               aria-pressed={item.is_verified}
               disabled={verification.isPending}
               onClick={() => verification.mutate(!item.is_verified)}
@@ -259,7 +259,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
               <button
                 type="button"
                 className="ch-story-add"
-                aria-label={t("Add a channel story")}
+                aria-label={t("Add a community story")}
                 disabled={publishStory.isPending}
                 onClick={() => storyInput.current?.click()}
               >
@@ -282,7 +282,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
             <span className="truncate">{title}</span>
             {item.is_verified ? <VerifiedMark size={20} /> : null}
           </h1>
-          <p className="ch-sub">{t("channel")} · @{item.slug}</p>
+          <p className="ch-sub">{t("community")} · @{item.slug}</p>
           <p className="ch-stats">
             <button type="button" className="ch-stat" onClick={() => setShowMembers(true)}>
               <strong>{item.members_count.toLocaleString("ru-RU")}</strong>{" "}
@@ -412,7 +412,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
           <button type="button" className="ch-promo" onClick={() => setPromoting(true)}>
             <span className="ch-promo-icon"><ShieldChevron size={22} /></span>
             <span className="min-w-0 flex-1 text-left">
-              <span className="block text-[16px] font-semibold">{t("Promote the channel")}</span>
+              <span className="block text-[16px] font-semibold">{t("Promote this community")}</span>
               <span className="block text-[13.5px] text-[#8a8a8a]">{t("Catalog, feed and search — from 100 stars")}</span>
             </span>
             <ChevronRight size={18} className="text-[#8a8a8a]" />
@@ -421,7 +421,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
       </div>
 
       <Tabs.Root value={tab} onValueChange={setTab}>
-        <Tabs.List className="ch-tabs" aria-label={t("Channel sections")}>
+        <Tabs.List className="ch-tabs" aria-label={t("Community sections")}>
           <ChannelTab value="posts" label={t("Posts")} />
           <ChannelTab value="stories" label={t("Stories")} />
           <ChannelTab value="media" label={t("Media")} />
@@ -438,7 +438,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
         {canPublish ? (
           <section
             className="border-b border-[var(--line)] px-3 py-3 sm:px-5"
-            aria-label="New channel post"
+            aria-label={t("New community post")}
           >
             {/*
               The product's own composer: pictures, a link card and a pasted music link, the
@@ -447,10 +447,11 @@ export function CommunityProfileView({ slug }: { slug: string }) {
             <PostComposer
               avatarUrl={item.avatar_url ?? null}
               displayName={title}
-              placeholder="Write to the channel's subscribers…"
+              placeholder={t("Write a community post…")}
               communitySlug={slug}
-              onPublish={async (content, imageUrls, link, videoUrl, pollOptions, sensitive, file) => {
+              onPublish={async (content, imageUrls, link, videoUrl, pollOptions, sensitive, file, options) => {
                 await socialApi.createCommunityPost(slug, content, {
+                  ...options,
                   imageUrls,
                   videoUrl,
                   pollOptions,
@@ -468,7 +469,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
         ) : item.is_member ? null : (
           <div className={styles.joinPrompt}>
             <Star size={22} />
-            <p>Subscribe so you don&apos;t miss the channel&apos;s posts.</p>
+            <p>{t("Join to see community posts in your feed.")}</p>
             <button type="button" disabled={membership.isPending} onClick={() => membership.mutate(false)}>
               {item.is_paid ? `Subscribe for ${item.monthly_price} ★` : "Subscribe"}
             </button>
@@ -529,8 +530,8 @@ export function CommunityProfileView({ slug }: { slug: string }) {
               <strong>No stories yet</strong>
               <p>
                 {item.is_owner
-                  ? "Add a channel story — subscribers will see it."
-                  : "New channel stories will appear here."}
+                  ? t("Add a story for community members.")
+                  : t("Community stories will appear here.")}
               </p>
             </div>
           )}
@@ -561,7 +562,7 @@ export function CommunityProfileView({ slug }: { slug: string }) {
             <div className={styles.postsEmpty}>
               <ImageIcon size={25} />
               <strong>No media yet</strong>
-              <p>Images from the channel&apos;s posts will appear here.</p>
+              <p>{t("Images from community posts will appear here.")}</p>
             </div>
           )}
         </Tabs.Content>

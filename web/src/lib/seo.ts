@@ -8,16 +8,19 @@
  * and be repeated as structured data, because an answer engine quotes what it can parse.
  */
 
-export const SITE_URL = "https://vexory.xyz";
+export const SITE_URL = new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://vexory.xyz").origin;
+export const SITE_HOST = new URL(SITE_URL).hostname;
+export const SITE_EMAIL_AUTH_ENABLED = process.env.NEXT_PUBLIC_EMAIL_AUTH_ENABLED !== "false";
 export const SITE_NAME = "GRAM";
 export const SITE_LEGAL_NAME = "GRAM";
 export const SITE_TAGLINE = "A social messenger: chats, feed, communities, gifts and Stars";
 
 /** Long enough to answer "what is GRAM?" without another request. Used for GEO and for OG. */
 export const SITE_DESCRIPTION =
-  "GRAM is a social messenger on vexory.xyz: private and group chats, a post feed, " +
+  `GRAM is a social messenger on ${SITE_HOST}: private and group chats, a post feed, ` +
   "communities and channels, stories, collectible gifts, usernames and the in-app Stars currency. " +
-  "Email sign-in with a one-time code, privacy settings and control over active sessions.";
+  (SITE_EMAIL_AUTH_ENABLED ? "Email sign-in with a one-time code" : "Password sign-in") +
+  ", privacy settings and control over active sessions.";
 
 export const SITE_SHORT_DESCRIPTION =
   "A social messenger: chats, feed, communities, stories, collectible gifts and Stars.";
@@ -34,7 +37,8 @@ export const SITE_FEATURES: string[] = [
   "Collectible gifts, gift upgrades and a username market",
   "Stars — an in-app balance for gifts, supporting creators and premium features",
   "GRAM Premium and creator tools in Studio",
-  "Email sign-in with a one-time code, a list of active sessions and multi-account support",
+  (SITE_EMAIL_AUTH_ENABLED ? "Email sign-in with a one-time code" : "Password sign-in") +
+    ", a list of active sessions and multi-account support",
   "Privacy settings: hidden online status, private account, message restrictions",
   "Moderation and a public complaint form, including DMCA and data requests"
 ];
@@ -100,10 +104,16 @@ export const PUBLIC_ROUTES: {
   {
     path: "/security",
     title: "GRAM Security and Privacy",
-    summary: "How email-code sign-in works, what the privacy settings do, how to check your sessions and spot a scammer.",
+    summary: "Two-factor authentication, privacy settings, active sessions and safety advice for GRAM accounts.",
     priority: 0.9,
     changeFrequency: "monthly"
   },
+  { path: "/apps", title: "GRAM apps", summary: "Use GRAM in a browser on desktop and mobile.", priority: 0.8, changeFrequency: "monthly" },
+  { path: "/developers", title: "GRAM for developers", summary: "Interfaces, realtime updates and service health.", priority: 0.6, changeFrequency: "monthly" },
+  { path: "/developers/client-api", title: "GRAM Client API", summary: "Web sessions and HTTP methods for account, chat and feed data.", priority: 0.6, changeFrequency: "monthly" },
+  { path: "/developers/realtime", title: "GRAM Realtime", summary: "WebSocket channels, events and reconnect behavior.", priority: 0.6, changeFrequency: "monthly" },
+  { path: "/protocol", title: "GRAM Wire", summary: "Authenticated realtime connections and event recovery.", priority: 0.6, changeFrequency: "monthly" },
+  { path: "/status", title: "GRAM service status", summary: "Live status of the web app, API and database.", priority: 0.5, changeFrequency: "daily" },
   {
     path: "/help",
     title: "GRAM Help Center",
@@ -132,6 +142,7 @@ export const PUBLIC_ROUTES: {
     priority: 0.8,
     changeFrequency: "monthly"
   },
+  { path: "/documents", title: "GRAM Documents", summary: "Terms, privacy policies, community rules and creator terms.", priority: 0.6, changeFrequency: "monthly" },
   {
     path: "/terms",
     title: "Terms of Use",
@@ -222,7 +233,7 @@ export function websiteSchema() {
     "@id": WEBSITE_ID,
     url: SITE_URL,
     name: SITE_NAME,
-    alternateName: ["GRAM messenger", "GRAM vexory", "vexory.xyz"],
+    alternateName: ["GRAM messenger", SITE_HOST],
     description: SITE_DESCRIPTION,
     inLanguage: "en",
     publisher: { "@id": ORGANIZATION_ID }

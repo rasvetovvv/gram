@@ -1,7 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Check, Crown, Moon, Sparkles, Sun } from "@/components/icons";
+import { ArrowUpRight, Check, Crown, Moon } from "@/components/icons";
+import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import {
@@ -11,19 +12,17 @@ import {
   getServerPrefsSnapshot,
   subscribePrefs,
   writePrefs,
-  type SitePrefs
+  type SitePrefs, type SiteTheme
 } from "@/lib/site-prefs";
 import { useUiStore } from "@/store/ui";
 import { BottomSheet } from "../ui/bottom-sheet";
 
-/**
- * Chat appearance and Chat wallpaper, the two sheets the reference opens from the chat menu.
- *
- * They edit the same stored appearance as Site settings rather than a per-chat copy: the
- * reference says as much in its own subtitle — the colour applies to the whole messenger — and
- * two places that disagree about one setting is worse than one place that is reachable twice.
- */
 const SECTION = "text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--faint)]";
+const THEMES: { value: SiteTheme; label: string }[] = [
+  { value: "dark", label: "Night" },
+  { value: "midnight", label: "Midnight" },
+  { value: "oled", label: "Black" }
+];
 
 function usePrefs(): [SitePrefs, (patch: Partial<SitePrefs>) => void] {
   const prefs = useSyncExternalStore(subscribePrefs, getPrefsSnapshot, getServerPrefsSnapshot);
@@ -54,45 +53,36 @@ export function ChatAppearanceSheet({
 
         <p className={SECTION}>Theme</p>
         <div className="mb-1 mt-2 grid grid-cols-3 gap-2">
-          {[
-            { key: "light", label: "Light", icon: Sun, active: false },
-            { key: "dark", label: "Dark", icon: Moon, active: true },
-            { key: "system", label: "System", icon: Sparkles, active: false }
-          ].map((option) => (
+          {THEMES.map((option) => (
             <button
-              key={option.key}
+              key={option.value}
               type="button"
-              disabled={!option.active}
-              aria-pressed={option.active}
-              title={option.active ? undefined : "Coming in the next update"}
-              className="flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-[16px] text-[13px] font-semibold disabled:text-[var(--dim)]"
+              aria-pressed={prefs.theme === option.value}
+              onClick={() => update({ theme: option.value })}
+              className="flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-[16px] text-[13px] font-semibold"
               style={
-                option.active
+                prefs.theme === option.value
                   ? { background: "rgba(109,95,196,.22)", color: "var(--identity)" }
                   : { background: "var(--surface-raised)" }
               }
             >
-              <option.icon size={20} />
+              <Moon size={20} />
               {option.label}
-              {option.active ? <Check size={14} /> : null}
             </button>
           ))}
         </div>
-        <p className="mb-5 mt-2 text-[12px] text-[var(--dim)]">
-          GRAM is dark-only for now — a light palette will arrive when the tokens are rebuilt.
-        </p>
 
-        <p className={SECTION}>Color</p>
+        <p className={`mt-5 ${SECTION}`}>Color</p>
         <div className="mt-2 flex flex-wrap gap-3 pb-2">
           {CHAT_ACCENTS.map((accent) => {
-            const active = prefs.chatAccent === accent.value;
+            const active = !prefs.accentOverride && prefs.chatAccent === accent.value;
             return (
               <button
                 key={accent.value}
                 type="button"
                 aria-pressed={active}
                 aria-label={accent.label}
-                onClick={() => update({ chatAccent: accent.value })}
+                onClick={() => update({ chatAccent: accent.value, accentOverride: "" })}
                 className="grid w-[62px] justify-items-center gap-1.5 text-[11px] text-[var(--muted)] transition active:scale-95"
               >
                 <span
@@ -110,15 +100,17 @@ export function ChatAppearanceSheet({
           })}
         </div>
 
-        {/* The choice is judged against a bubble, not a swatch. */}
         <div className="mt-3 flex justify-end rounded-[16px] bg-[var(--surface-2)] p-3">
           <span
-            className="max-w-[80%] rounded-[15px] rounded-br-[5px] px-2 pb-[5px] pt-1 text-[15px] text-white"
-            style={{ background: "var(--chat-accent, var(--primary))" }}
+            className="max-w-[80%] rounded-[var(--chat-bubble-radius,15px)] rounded-br-[5px] px-2 pb-[5px] pt-1 text-[15px]"
+            style={{ background: "var(--chat-out-custom, var(--bubble-out))", color: "var(--chat-out-text, white)" }}
           >
             This is how your messages look
           </span>
         </div>
+        <Link href="/appearance" onClick={() => onOpenChange(false)} className="quiet-button mt-4 inline-flex gap-2">
+          Open appearance editor <ArrowUpRight size={16} />
+        </Link>
       </div>
     </BottomSheet>
   );
@@ -146,21 +138,21 @@ export function ChatWallpaperSheet({
       <div className="pb-2">
         <h2 className="m-0 text-[19px] font-bold">Chat wallpaper</h2>
         <p className="mb-4 mt-1 text-[13px] text-[var(--muted)]">
-          Six base wallpapers are available to everyone. Three extra ones are part of GRAM Premium.
+          Choose a preset or open the appearance editor to create a wallpaper.
         </p>
         <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5">
           {CHAT_WALLPAPERS.map((paper) => {
-            const active = prefs.chatWallpaper === paper.value;
+            const active = !prefs.localWallpaper && !prefs.wallpaperColors && prefs.chatWallpaper === paper.value;
             // A Premium wallpaper already chosen stays visible after expiry. The subscription
             // buys the choice, just like the profile palette; selecting another one locks it.
-            const locked = Boolean(paper.premium && !premium && !active);
+            const locked = Boolean(paper.premium && !premium && prefs.chatWallpaper !== paper.value);
             return (
               <button
                 key={paper.value}
                 type="button"
                 aria-pressed={active}
                 aria-label={`${paper.label}${locked ? " — GRAM Premium" : ""}`}
-                onClick={() => (locked ? showPremium() : update({ chatWallpaper: paper.value }))}
+                onClick={() => (locked ? showPremium() : update({ chatWallpaper: paper.value, localWallpaper: false, wallpaperColors: null }))}
                 className="relative grid gap-1.5 rounded-[14px] p-1 text-[11px] text-[var(--muted)] transition active:scale-95"
                 style={active ? { background: "rgba(109,95,196,.22)", color: "var(--identity)" } : undefined}
               >
@@ -195,6 +187,9 @@ export function ChatWallpaperSheet({
             className="size-5 accent-[var(--primary)]"
           />
         </label>
+        <Link href="/appearance" onClick={() => onOpenChange(false)} className="quiet-button mt-4 inline-flex gap-2">
+          Open appearance editor <ArrowUpRight size={16} />
+        </Link>
       </div>
     </BottomSheet>
   );

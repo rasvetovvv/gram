@@ -12,7 +12,6 @@ import {
   ImagePlus,
   Palette,
   Plug,
-  RefreshCw,
   Shield,
   LogOut,
   UserRound,
@@ -275,6 +274,7 @@ export function ProfileEditSheet({
     },
   });
   const profile = me.data;
+  const passStyles = profile?.unlocked_pass_styles ?? [];
   /* The ceiling the server enforces, and how much of it is used. Read from the profile rather than
      hardcoded, so the picker and the API can never disagree about how many handles are allowed —
      they did, and the form silently capped at twelve while the server accepted twenty. */
@@ -768,6 +768,7 @@ export function ProfileEditSheet({
                     avatarUrl={profile?.avatar_url ?? null}
                     name={previewName || profile?.display_name || "GRAM"}
                     premium={premium}
+                    passStyles={passStyles}
                     value={{ layout, icons, tint, level, ring, frame, pattern, plate }}
                     onChange={(field, slug) => form.setValue(field, slug, { shouldDirty: true })}
                     part="look"
@@ -787,6 +788,7 @@ export function ProfileEditSheet({
                     face={face}
                     effect={effect}
                     premium={premium}
+                    passStyles={passStyles}
                     onFace={(slug) => form.setValue("name_font", slug, { shouldDirty: true })}
                     onEffect={(slug) => form.setValue("name_effect", slug, { shouldDirty: true })}
                   />
@@ -875,6 +877,7 @@ export function ProfileEditSheet({
                     avatarUrl={profile?.avatar_url ?? null}
                     name={previewName || profile?.display_name || "GRAM"}
                     premium={premium}
+                    passStyles={passStyles}
                     value={{ layout, icons, tint, level, ring, frame, pattern, plate }}
                     onChange={(field, slug) => form.setValue(field, slug, { shouldDirty: true })}
                     part="frames"
@@ -943,7 +946,9 @@ export function ProfileEditSheet({
               ) : null}
 
               {tab === "security" ? (
-                <SecurityTab onFeedback={setFeedback} />
+                <Link className="quiet-button mt-4" href="/settings#security" onClick={() => onOpenChange(false)}>
+                  {t("Security")}
+                </Link>
               ) : null}
 
               {tab === "accounts" ? (
@@ -1018,122 +1023,6 @@ function Field({
   );
 }
 
-function SecurityTab({ onFeedback }: { onFeedback: (text: string) => void }) {
-  const queryClient = useQueryClient();
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const sessions = useQuery({
-    queryKey: ["auth-sessions"],
-    queryFn: api.authSessions,
-  });
-  const change = useMutation({
-    mutationFn: () => api.changePassword(current, next),
-    onSuccess: async () => {
-      setCurrent("");
-      setNext("");
-      await queryClient.invalidateQueries({ queryKey: ["auth-sessions"] });
-      onFeedback("Password changed; other devices have been logged out");
-    },
-  });
-  const revoke = useMutation({
-    mutationFn: api.revokeOtherSessions,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["auth-sessions"] });
-      onFeedback("Other sessions have been logged out");
-    },
-  });
-
-  return (
-    <div className="mt-4 grid gap-5">
-      <div className="grid gap-3">
-        <Field
-          label="Change password"
-          hint="At least 10 characters. Other devices will be logged out automatically."
-        >
-          <input
-            className="field px-4"
-            type="password"
-            autoComplete="current-password"
-            placeholder="Current password"
-            value={current}
-            onChange={(event) => setCurrent(event.target.value)}
-          />
-        </Field>
-        <input
-          className="field px-4"
-          type="password"
-          autoComplete="new-password"
-          placeholder="New password"
-          value={next}
-          onChange={(event) => setNext(event.target.value)}
-        />
-        <button
-          className="quiet-button"
-          onClick={() => change.mutate()}
-          disabled={change.isPending || current.length < 1 || next.length < 10}
-        >
-          {change.isPending ? "Changing…" : "Change password"}
-        </button>
-        {change.error ? (
-          <p className="mb-0 text-xs text-[var(--danger)]">
-            {change.error.message}
-          </p>
-        ) : null}
-      </div>
-
-      <div>
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <strong className="text-[0.98rem]">Active sessions</strong>
-          <button
-            className="quiet-button !min-h-9 !px-3 text-xs"
-            onClick={() => revoke.mutate()}
-            disabled={revoke.isPending}
-          >
-            Log out others
-          </button>
-        </div>
-        {sessions.isLoading ? (
-          <div className="skeleton h-20 rounded-[18px]" />
-        ) : sessions.isError ? (
-          <button className="quiet-button" onClick={() => sessions.refetch()}>
-            <RefreshCw size={16} />
-            Retry
-          </button>
-        ) : (
-          <div className="overflow-hidden rounded-[18px] bg-[#121216] shadow-[inset_0_0_0_1px_var(--line)]">
-            {(sessions.data ?? []).map((item) => (
-              <div
-                key={item.id}
-                className="border-b border-[var(--line)] px-4 py-3 last:border-0"
-              >
-                <div className="flex items-center gap-2">
-                  <strong className="truncate text-[0.88rem]">
-                    {item.user_agent ?? "Unknown device"}
-                  </strong>
-                  {item.current ? (
-                    <span className="rounded-full bg-[#12231a] px-2 py-0.5 text-[0.58rem] font-extrabold uppercase tracking-[.1em] text-[var(--online)]">
-                      this device
-                    </span>
-                  ) : null}
-                </div>
-                <span className="text-xs text-[var(--muted)]">
-                  {item.ip_address ?? "IP hidden"} · signed in{" "}
-                  {new Intl.DateTimeFormat("ru-RU", {
-                    day: "numeric",
-                    month: "short",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  }).format(new Date(item.created_at))}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function DangerZone() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -1204,6 +1093,7 @@ function NameStylePicker({
   face,
   effect,
   premium,
+  passStyles,
   onFace,
   onEffect
 }: {
@@ -1212,6 +1102,7 @@ function NameStylePicker({
   face: string;
   effect: string;
   premium: boolean;
+  passStyles: string[];
   onFace: (slug: string) => void;
   onEffect: (slug: string) => void;
 }) {
@@ -1233,7 +1124,7 @@ function NameStylePicker({
               <button
                 key={option.slug}
                 type="button"
-                disabled={!premium && option.slug !== "default" && option.slug !== face}
+                disabled={!premium && option.slug !== "default" && option.slug !== face && !passStyles.includes(`name_font:${option.slug}`)}
                 onClick={() => onFace(option.slug)}
                 aria-pressed={selected}
                 aria-label={option.label}
@@ -1261,7 +1152,7 @@ function NameStylePicker({
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                disabled={!premium && option.slug !== "none" && option.slug !== effect}
+                disabled={!premium && option.slug !== "none" && option.slug !== effect && !passStyles.includes(`name_effect:${option.slug}`)}
                 onClick={() => onEffect(option.slug)}
                 className="grid min-h-[60px] place-items-center gap-0.5 rounded-[14px] border-0 px-1 pb-1.5 pt-2 transition-[box-shadow,background-color,transform] duration-200 active:scale-95 disabled:opacity-40"
                 style={{
@@ -1513,6 +1404,7 @@ function ProfileLookPicker({
   avatarUrl,
   name,
   premium,
+  passStyles,
   value,
   onChange,
   part
@@ -1523,6 +1415,7 @@ function ProfileLookPicker({
   avatarUrl: string | null;
   name: string;
   premium: boolean;
+  passStyles: string[];
   value: {
     layout: string;
     icons: string;
@@ -1692,7 +1585,7 @@ function ProfileLookPicker({
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  disabled={locked(option.slug, "none", value.frame)}
+                  disabled={locked(option.slug, "none", value.frame) && !passStyles.includes(`card_frame:${option.slug}`)}
                   onClick={() => onChange("card_frame", option.slug)}
                   className="grid gap-2 rounded-[16px] border-0 p-2.5 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
                   style={tile(selected)}
@@ -1744,7 +1637,7 @@ function ProfileLookPicker({
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  disabled={locked(option.slug, "none", value.plate)}
+                  disabled={locked(option.slug, "none", value.plate) && !passStyles.includes(`name_plate:${option.slug}`)}
                   onClick={() => onChange("name_plate", option.slug)}
                   className="grid min-h-[72px] place-items-center gap-1 rounded-[16px] border-0 p-2 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
                   style={tile(selected)}
@@ -1774,7 +1667,7 @@ function ProfileLookPicker({
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  disabled={locked(option.slug, "none", value.ring)}
+                  disabled={locked(option.slug, "none", value.ring) && !passStyles.includes(`avatar_ring:${option.slug}`)}
                   onClick={() => onChange("avatar_ring", option.slug)}
                   className="grid min-h-[84px] place-items-center gap-1 rounded-[16px] border-0 px-1 pb-1.5 pt-2.5 transition-[box-shadow,transform] duration-200 active:scale-95 disabled:opacity-40"
                   style={tile(selected)}

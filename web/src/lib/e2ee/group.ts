@@ -18,12 +18,15 @@
 
 import {
   AEAD_NONCE_LEN,
+  AEAD_KEY_LEN,
   SIGN_PUBLIC_LEN,
   aeadOpen,
   aeadSeal,
   concatBytes,
+  constantTimeEqual,
   generateSigningKeyPair,
   hmacSha256,
+  isWireCounter,
   secureRandom,
   sign,
   toBase64,
@@ -36,6 +39,7 @@ const CHAIN_ADVANCE_SEED = new Uint8Array([0x02]);
 const MESSAGE_KEY_SEED = new Uint8Array([0x01]);
 const GROUP_MESSAGE_CONTEXT = new TextEncoder().encode("GRAM-E2EE-v1/group-message");
 const MAX_GROUP_SKIP = 2000;
+const CHAIN_ID_LEN = 16;
 
 /** The secret a member must distribute to peers to let them decrypt its stream. */
 export interface SenderKeyState {
@@ -67,8 +71,8 @@ const textDecoder = new TextDecoder();
 /** Create a fresh sender key for this member. Call again to rotate on membership change. */
 export function createSenderKey(): SenderKeyState {
   return {
-    chainId: secureRandom(16),
-    chainKey: secureRandom(32),
+    chainId: secureRandom(CHAIN_ID_LEN),
+    chainKey: secureRandom(AEAD_KEY_LEN),
     index: 0,
     signingKeyPair: generateSigningKeyPair()
   };
@@ -95,12 +99,19 @@ export interface ReceiverSenderKey {
 
 export function importDistribution(distribution: SenderKeyDistribution): ReceiverSenderKey {
   const signingPublic = fromBase64(distribution.signingPublic);
-  if (signingPublic.length !== SIGN_PUBLIC_LEN) {
-    throw new Error("e2ee: bad sender signing key length");
+  const chainId = fromBase64(distribution.chainId);
+  const chainKey = fromBase64(distribution.chainKey);
+  if (
+    signingPublic.length !== SIGN_PUBLIC_LEN ||
+    chainId.length !== CHAIN_ID_LEN ||
+    chainKey.length !== AEAD_KEY_LEN ||
+    !isWireCounter(distribution.index)
+  ) {
+    throw new Error("e2ee: invalid sender key distribution");
   }
   return {
-    chainId: fromBase64(distribution.chainId),
-    chainKey: fromBase64(distribution.chainKey),
+    chainId,
+    chainKey,
     index: distribution.index,
     signingPublic,
     skipped: new Map()
@@ -121,10 +132,9 @@ function signingPayload(chainId: Uint8Array, index: number, ciphertext: Uint8Arr
 }
 
 export function encryptGroupMessage(state: SenderKeyState, plaintext: string): GroupMessage {
+  if (!isWireCounter(state.index + 1)) throw new Error("e2ee: group sending chain exhausted");
   const { messageKey, next } = advance(state.chainKey);
   const index = state.index;
-  state.chainKey = next;
-  state.index += 1;
   const nonce = secureRandom(AEAD_NONCE_LEN);
   const ciphertext = aeadSeal(
     messageKey,
@@ -133,6 +143,8 @@ export function encryptGroupMessage(state: SenderKeyState, plaintext: string): G
     signingPayload(state.chainId, index, nonce)
   );
   const signature = sign(signingPayload(state.chainId, index, ciphertext), state.signingKeyPair.privateKey);
+  state.chainKey = next;
+  state.index += 1;
   return {
     chainId: toBase64(state.chainId),
     index,
@@ -144,9 +156,13 @@ export function encryptGroupMessage(state: SenderKeyState, plaintext: string): G
 
 export function decryptGroupMessage(receiver: ReceiverSenderKey, message: GroupMessage): string {
   const chainId = fromBase64(message.chainId);
-  let same = chainId.length === receiver.chainId.length;
-  if (same) for (let i = 0; i < chainId.length; i += 1) same &&= chainId[i] === receiver.chainId[i];
-  if (!same) throw new Error("e2ee: sender key generation mismatch (rotate/redistribute)");
+  if (!constantTimeEqual(chainId, receiver.chainId)) {
+    throw new Error("e2ee: sender key generation mismatch (rotate/redistribute)");
+  }
+  const nonce = fromBase64(message.nonce);
+  if (!isWireCounter(message.index) || nonce.length !== AEAD_NONCE_LEN) {
+    throw new Error("e2ee: invalid group message header");
+  }
 
   const ciphertext = fromBase64(message.ct);
   const signatureOk = verify(
@@ -156,32 +172,39 @@ export function decryptGroupMessage(receiver: ReceiverSenderKey, message: GroupM
   );
   if (!signatureOk) throw new Error("e2ee: group message signature rejected");
 
-  const nonce = fromBase64(message.nonce);
   const ad = signingPayload(receiver.chainId, message.index, nonce);
 
   const cached = receiver.skipped.get(message.index);
   if (cached) {
+    const plaintext = textDecoder.decode(aeadOpen(cached, nonce, ciphertext, ad));
     receiver.skipped.delete(message.index);
-    return textDecoder.decode(aeadOpen(cached, nonce, ciphertext, ad));
+    return plaintext;
   }
 
+  if (message.index < receiver.index) throw new Error("e2ee: group message key already consumed");
   if (message.index - receiver.index > MAX_GROUP_SKIP) {
     throw new Error("e2ee: too many skipped group messages");
   }
-  while (receiver.index < message.index) {
-    const { messageKey, next } = advance(receiver.chainKey);
-    receiver.skipped.set(receiver.index, messageKey);
-    if (receiver.skipped.size > MAX_GROUP_SKIP) {
-      const oldest = receiver.skipped.keys().next().value;
-      if (oldest !== undefined) receiver.skipped.delete(oldest);
-    }
-    receiver.chainKey = next;
-    receiver.index += 1;
+  let chainKey = receiver.chainKey;
+  const skipped: Uint8Array[] = [];
+  for (let index = receiver.index; index < message.index; index += 1) {
+    const { messageKey, next } = advance(chainKey);
+    skipped.push(messageKey);
+    chainKey = next;
   }
-  const { messageKey, next } = advance(receiver.chainKey);
+  const { messageKey, next } = advance(chainKey);
+  const plaintext = textDecoder.decode(aeadOpen(messageKey, nonce, ciphertext, ad));
+  for (const [offset, key] of skipped.entries()) {
+    receiver.skipped.set(receiver.index + offset, key);
+  }
+  while (receiver.skipped.size > MAX_GROUP_SKIP) {
+    const oldest = receiver.skipped.keys().next().value;
+    if (oldest === undefined) break;
+    receiver.skipped.delete(oldest);
+  }
   receiver.chainKey = next;
-  receiver.index += 1;
-  return textDecoder.decode(aeadOpen(messageKey, nonce, ciphertext, ad));
+  receiver.index = message.index + 1;
+  return plaintext;
 }
 
 /** Rotate: discard the old sender key and mint a new generation. Redistribute to remaining peers. */

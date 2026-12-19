@@ -18,9 +18,12 @@ import {
 } from "@/components/icons";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale } from "@/lib/i18n";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { api, ApiError } from "@/lib/api";
+import { locateHistory, prependHistory } from "@/lib/chat-location";
+import { chatOutboxSnapshot, parseChatOutbox, putQueuedText, subscribeToChatOutbox, type QueuedText } from "@/lib/chat-outbox";
 import type { Chat, Message } from "@/lib/types";
+import { useAuthStore } from "@/store/auth";
 import { nickStyle } from "@/lib/profile-color";
 import { presenceShort } from "@/lib/presence";
 import { plural } from "@/lib/utils";
@@ -43,6 +46,7 @@ import { ChatMenu } from "./chat-menu";
 import { ForwardPicker } from "./forward-picker";
 import { MessageThread } from "./message-thread";
 import { MessageComposer, type ComposerHandle } from "./message-composer";
+import { ChatChannelInfo } from "./chat-channel-info";
 import { useChatSocket, mergeMessage } from "./use-chat-socket";
 import { reconcileWindow } from "./message-merge";
 import { useSecretChat } from "./use-secret-chat";
@@ -53,8 +57,30 @@ import { useVisualViewportHeight } from "./use-visual-viewport";
 /** How many older messages one scroll-back fetches. */
 const OLDER_PAGE = 60;
 
+type ChatDraft = {
+  chatId: string;
+  editing: boolean;
+  encrypted: boolean;
+  queued?: QueuedText;
+  senderId?: string;
+  persisted?: boolean;
+  sendToDestination: () => Promise<Message>;
+};
+
+function subscribeToConnection(change: () => void) {
+  window.addEventListener("online", change);
+  window.addEventListener("offline", change);
+  return () => {
+    window.removeEventListener("online", change);
+    window.removeEventListener("offline", change);
+  };
+}
+const browserOnline = () => navigator.onLine;
+const serverOnline = () => true;
+const emptyChatOutbox = () => "{}";
+
 export function ChatView() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const router = useRouter();
   const params = useSearchParams();
   const queryClient = useQueryClient();
@@ -90,12 +116,20 @@ export function ChatView() {
     enabled: Boolean(requested) && !listed
   });
   const activeChat: Chat | undefined = listed ?? fallback.data?.chat;
+  const isChannel = activeChat?.kind === "channel";
+  const canWrite = !isChannel || Boolean(activeChat?.can_publish);
   const activeId = activeChat?.id;
+  const activeIdRef = useRef(activeId);
+  useLayoutEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
 
   useEffect(() => {
     // An id that resolves to nothing is a dead link; return to the list rather than hang.
-    if (requested && fallback.isError) router.replace("/chats");
-  }, [requested, fallback.isError, router]);
+    if (requested && fallback.error instanceof ApiError && [403, 404].includes(fallback.error.status)) {
+      router.replace("/chats");
+    }
+  }, [requested, fallback.error, router]);
 
   const { data: messages = [] } = useQuery({
     queryKey: ["messages", activeId],
@@ -115,15 +149,30 @@ export function ChatView() {
   const { typing, notifyTyping, markRead } = useChatSocket(activeId);
   // Needed to author an optimistic bubble before the server has answered.
   const { data: me } = useQuery({ queryKey: ["me"], queryFn: api.currentUser });
+  const [personalFor, setPersonalFor] = useState<string>();
+  const senderKey = activeId && me && activeChat?.is_owner && isChannel ? activeId + ":" + me.id : undefined;
+  const signature = !isChannel ? undefined : senderKey && personalFor === senderKey ? "self" as const : "channel" as const;
+  const signatureLabel = locale === "ru" ? "Отправить от имени" : "Send as";
+  // A new conversation starts with its public signature, even after returning to an old tab.
+  if (personalFor && personalFor !== senderKey) setPersonalFor(undefined);
+  type Signed<T> = { value: T; chatId: string; reply?: string; sendAs?: "channel" | "self" };
+  function withSignature<T>(value: T): Signed<T> {
+    setPersonalFor(undefined);
+    return { value, chatId: activeId!, reply: replyTo?.id, sendAs: signature };
+  }
+  const online = useSyncExternalStore(subscribeToConnection, browserOnline, serverOnline);
+  const storedOutbox = useSyncExternalStore(subscribeToChatOutbox, () => chatOutboxSnapshot(me?.id), emptyChatOutbox);
+  const persisted = useMemo(() => parseChatOutbox(storedOutbox), [storedOutbox]);
+  const [delivery, setDelivery] = useState<Record<string, { draft: ChatDraft; sending: boolean }>>({});
+  const inFlight = useRef(new Set<string>());
   // Secret chats: decrypt inbound bodies for display and encrypt outbound before send. For any
   // other chat this is a transparent pass-through (isSecret === false).
   const secret1to1 = useSecretChat(activeChat, me?.id, messages);
-  const secretGroup = useSecretGroup(activeChat, me?.id, messages);
+  const secretGroup = useSecretGroup(activeChat, me?.id, messages, chats);
   // A chat is either a 1:1 secret chat or a secret group, never both — pick whichever is active.
   const { isSecret, safetyNumber, safetyQr, verification, markVerified, reVerify, keyHealth } =
     secret1to1;
   const isSecretGroup = secretGroup.isSecretGroup;
-  const encryptForSend = isSecretGroup ? secretGroup.encryptForSend : secret1to1.encryptForSend;
   const displayMessages = isSecretGroup
     ? secretGroup.displayMessages
     : secret1to1.displayMessages;
@@ -239,7 +288,7 @@ export function ChatView() {
 
   // A voice message goes up as a file; the bubble appears when the server has it.
   const voiceNote = useMutation({
-    mutationFn: (take: VoiceTake) => api.sendVoice(activeId!, take.blob, take.durationMs, take.peaks, replyTo?.id),
+    mutationFn: ({ value: take, chatId, reply, sendAs }: Signed<VoiceTake>) => api.sendVoice(chatId, take.blob, take.durationMs, take.peaks, reply, sendAs),
     onSuccess: () => {
       setReplyTo(null);
       return queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
@@ -247,9 +296,8 @@ export function ChatView() {
     onError: (error: Error) => notify("Couldn't send the voice message", { variant: "error", detail: error.message })
   });
 
-  const effectRef = useRef<string | null>(null);
   const pollSend = useMutation({
-    mutationFn: (draft: PollDraft) => api.sendPoll(activeId!, draft, replyTo?.id),
+    mutationFn: ({ value: draft, chatId, reply, sendAs }: Signed<PollDraft>) => api.sendPoll(chatId, draft, reply, sendAs),
     onSuccess: () => {
       setReplyTo(null);
       return queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
@@ -259,7 +307,7 @@ export function ChatView() {
 
   // A sticker and a video circle arrive from the server like a die: no optimistic bubble.
   const stickerSend = useMutation({
-    mutationFn: (slug: string) => api.sendSticker(activeId!, slug, replyTo?.id),
+    mutationFn: ({ value: slug, chatId, reply, sendAs }: Signed<string>) => api.sendSticker(chatId, slug, reply, sendAs),
     onSuccess: () => {
       setReplyTo(null);
       return queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
@@ -267,7 +315,7 @@ export function ChatView() {
     onError: (error: Error) => notify("Couldn't send the sticker", { variant: "error", detail: error.message })
   });
   const roundSend = useMutation({
-    mutationFn: (take: RoundTake) => api.sendRound(activeId!, take.blob, take.durationMs, replyTo?.id),
+    mutationFn: ({ value: take, chatId, reply, sendAs }: Signed<RoundTake>) => api.sendRound(chatId, take.blob, take.durationMs, reply, sendAs),
     onSuccess: () => {
       setReplyTo(null);
       return queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
@@ -276,93 +324,108 @@ export function ChatView() {
   });
 
   const send = useMutation({
-    /* The text arrives as the mutation's variable rather than from state up here — that is the
-       whole point of the composer owning its field. */
-    mutationFn: async (text: string) => {
-      // A send effect rides along with a plain text message only, and only with this one send.
-      const effect = effectRef.current;
-      effectRef.current = null;
-      if (editing) return api.editMessage(activeId!, editing.id, text.trim());
-      if (attachment) {
-        return api.sendMessageMedia(activeId!, attachment.file, text.trim(), replyTo?.id);
+    networkMode: "always",
+    mutationFn: (draft: ChatDraft) => {
+      if (draft.senderId && useAuthStore.getState().user?.id !== draft.senderId) {
+        throw new Error(t("Sign in to retry this message"));
       }
-      // Secret chats: the body sent to the server is a ciphertext envelope, never the plaintext.
-      const wire = encryptsOutbound ? await encryptForSend(text.trim()) : text.trim();
-      return api.sendMessage(activeId!, wire, replyTo?.id, effect);
+      return draft.sendToDestination();
     },
-    /**
-     * A sent message appears in the thread immediately, before the server answers.
-     *
-     * The round trip plus a refetch is a visible gap on a slow connection, and a gap after
-     * pressing send is what makes people press it twice or reload the page. The temporary
-     * bubble is the same shape as a real one, marked pending so the tick can wait; the
-     * server's row replaces it when the refetch lands, and a failure restores the cache.
-     *
-     * Only a plain text send is optimistic: an edit rewrites an existing row and an upload has
-     * no id or url until the server has stored the file.
-     */
-    onMutate: async (text: string) => {
-      const key = ["messages", activeId] as const;
-      if (editing || attachment || !me || !activeId) return { previous: undefined, key: null };
-      await queryClient.cancelQueries({ queryKey: key });
-      const previous = queryClient.getQueryData<Message[]>(key);
-      const clientKey = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const optimistic: Message = {
-        id: clientKey,
-        client_key: clientKey,
-        pending: true,
-        chat_id: activeId,
-        sender_id: me.id,
-        sender: me,
-        content: text.trim(),
-        created_at: new Date().toISOString(),
-        is_mine: true,
-        read: false,
-        status: "sent",
-        reply_to: replyTo
-          ? {
-              id: replyTo.id,
-              sender_name: replyTo.sender?.display_name ?? "",
-              content: replyTo.content
-            }
-          : null
-      };
-      queryClient.setQueryData<Message[]>(key, (current = []) => [...current, optimistic]);
-      return { previous, key };
-    },
-    onSuccess: async (sent, _text, context) => {
-      const wasEditing = Boolean(editing);
-      cancelDraftContext();
-      clearAttachment();
-      /* Fold the server's row over the pending one before refetching, so the bubble is real
-         immediately and the list never redraws it under a new key. */
-      if (context?.key && sent && typeof sent === "object" && "id" in sent) {
-        queryClient.setQueryData<Message[]>(context.key, (current) =>
-          current ? mergeMessage(current, sent as Message) : current
+    onSuccess: async (sent, draft) => {
+      if (draft.senderId && useAuthStore.getState().user?.id !== draft.senderId) return;
+      if (!draft.queued && activeIdRef.current === draft.chatId) {
+        cancelDraftContext();
+        clearAttachment();
+      }
+      if (draft.queued) {
+        const { id, text } = draft.queued;
+        queryClient.setQueryData<Message[]>(["messages", draft.chatId], (current = []) =>
+          mergeMessage(current, draft.encrypted ? { ...sent, content: text } : sent)
         );
+        discardDraft(id, draft.senderId);
       }
       // A secret send is already correct in the cache after the merge above (the row keeps its
       // decrypted plaintext). Refetching the thread would replace it with the ciphertext envelope
       // and flash "🔒 …" until the async decrypt re-folds it, so skip the messages refetch for an
       // encrypted send and let the socket/poll be the backstop. The chat LIST still refreshes.
       await Promise.all([
-        encryptsOutbound
+        draft.encrypted
           ? Promise.resolve()
-          : queryClient.invalidateQueries({ queryKey: ["messages", activeId] }),
+          : queryClient.invalidateQueries({ queryKey: ["messages", draft.chatId] }),
         queryClient.invalidateQueries({ queryKey: ["chats"] })
       ]);
-      if (wasEditing) notify("Message edited", { variant: "success" });
+      if (draft.editing) notify("Message edited", { variant: "success" });
     },
-    onError: (error: Error, _text, context) => {
-      if (context?.key && context.previous) {
-        queryClient.setQueryData(context.key, context.previous);
+    onError: (error: Error, draft) => {
+      if (draft.senderId && useAuthStore.getState().user?.id !== draft.senderId) return;
+      if (draft.queued) {
+        const id = draft.queued.id;
+        setDelivery((current) => ({ ...current, [id]: { draft, sending: false } }));
       }
-      notify(editing ? "Couldn't edit" : "Message not sent", {
+      notify(t(draft.editing ? "Couldn't edit" : "Not sent"), {
         variant: "error",
         detail: error.message
       });
+    },
+    onSettled: (_message, _error, draft) => {
+      if (draft.queued) inFlight.current.delete(draft.queued.id);
     }
   });
+
+  function discardDraft(id: string, senderId = me?.id) {
+    if (senderId) putQueuedText(senderId, id);
+    setDelivery((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
+  }
+
+  function sendQueued(draft: ChatDraft & { queued: QueuedText }) {
+    const id = draft.queued.id;
+    if (inFlight.current.has(id)) return;
+    setDelivery((current) => ({ ...current, [id]: { draft, sending: online } }));
+    if (online) {
+      inFlight.current.add(id);
+      send.mutate(draft);
+    }
+  }
+
+  function ordinaryText(queued: QueuedText, senderId: string, saved = true): ChatDraft & { queued: QueuedText } {
+    return {
+      chatId: queued.chatId, editing: false, encrypted: false, queued, senderId, persisted: saved,
+      sendToDestination: () => api.sendMessage(queued.chatId, queued.text, queued.replyToId, queued.effect, undefined, queued.id, queued.sendAs)
+    };
+  }
+
+  function sendText(chatId: string, text: string, effect?: string | null) {
+    if (!me) return;
+    const queued: QueuedText = {
+      id: crypto.randomUUID(), chatId, text, createdAt: new Date().toISOString(),
+      replyToId: replyTo?.id ?? null, effect: effect ?? null, sendAs: signature
+    };
+    let draft = ordinaryText(queued, me.id, !encryptsOutbound && putQueuedText(me.id, queued.id, queued));
+    if (encryptsOutbound) {
+      let prepared: { content: string; revision?: string } | undefined;
+      draft = {
+        ...draft, encrypted: true,
+        sendToDestination: async () => {
+          prepared ??= isSecretGroup ? await secretGroup.encryptForSend(text) : { content: await secret1to1.encryptForSend(text) };
+          if (useAuthStore.getState().user?.id !== me.id) throw new Error(t("Sign in to retry this message"));
+          try {
+            return await api.sendMessage(chatId, prepared.content, queued.replyToId, queued.effect, prepared.revision, queued.id);
+          } catch (error) {
+            if (isSecretGroup && error instanceof ApiError && error.status === 409) prepared = undefined;
+            throw error;
+          }
+        }
+      };
+    }
+    cancelDraftContext();
+    sendQueued(draft);
+  }
+
+  function retryDraft(id: string) {
+    const current = delivery[id]?.draft;
+    if (current?.queued && current.senderId === me?.id) sendQueued({ ...current, queued: current.queued });
+    else if (me && persisted[id]) sendQueued(ordinaryText(persisted[id], me.id));
+  }
 
   const [giftOpen, setGiftOpen] = useState(false);
   // A complaint about the conversation, or about one message in it.
@@ -501,12 +564,38 @@ export function ChatView() {
 
   // Search narrows what is already loaded; the API has no message search yet. For secret chats
   // this searches the decrypted plaintext held on the device, never the ciphertext.
+  const thread = useMemo(() => {
+    const sentIds = new Set(displayMessages.map((message) => message.id));
+    const queuedById = { ...persisted };
+    for (const { draft } of Object.values(delivery)) {
+      if (draft.queued && !draft.persisted && draft.senderId === me?.id) queuedById[draft.queued.id] = draft.queued;
+    }
+    const queuedMessages: Message[] = me ? Object.values(queuedById)
+      .filter((draft) => draft.chatId === activeId && !sentIds.has(draft.id))
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+      .map((draft) => ({
+        id: draft.id, chat_id: draft.chatId, content: draft.text,
+        ...(activeChat?.kind === "channel" && draft.sendAs !== "self" ? {
+          sender_id: activeChat.id, sender_kind: "channel" as const,
+          sender: { id: activeChat.id, display_name: activeChat.title || t("Channel"), username: "",
+            avatar_url: activeChat.avatar_url ?? null, bio: "", joined_at: "", verified: false,
+            is_online: false, followers_count: 0, following_count: 0 }
+        } : {sender_id: me.id, sender: me}),
+        created_at: draft.createdAt, is_mine: true, pending: true, send_failed: !delivery[draft.id]?.sending
+      })) : [];
+    return queuedMessages.length ? [...displayMessages, ...queuedMessages] : displayMessages;
+  }, [displayMessages, persisted, delivery, me, activeId, activeChat, t]);
   const grouped = useMemo(() => {
     const needle = ui.search.trim().toLowerCase();
-    return needle
-      ? displayMessages.filter((item) => item.content.toLowerCase().includes(needle))
-      : displayMessages;
-  }, [displayMessages, ui.search]);
+    return needle ? thread.filter((item) => item.content.toLowerCase().includes(needle)) : thread;
+  }, [thread, ui.search]);
+
+  useEffect(() => {
+    if (!me || encryptsOutbound) return;
+    for (const message of displayMessages) {
+      if (message.is_mine && persisted[message.id]) putQueuedText(me.id, message.id);
+    }
+  }, [displayMessages, encryptsOutbound, me, persisted]);
   // Only one message is pinned per chat, so the bar takes the first it finds. Uses the decrypted
   // view so a pinned secret message shows its plaintext in the pin bar rather than ciphertext.
   const pinnedMessage = useMemo(
@@ -547,6 +636,67 @@ export function ChatView() {
     done: false
   });
   const keepPlace = useRef<{ chatId: string; fromBottom: number } | null>(null);
+  const jumpRequest = useRef<AbortController | null>(null);
+  const [locating, setLocating] = useState<{ chatId: string; request: AbortController }>();
+  useLayoutEffect(() => () => {
+    jumpRequest.current?.abort();
+    jumpRequest.current = null;
+    historyRef.current = { busy: false, done: false };
+    keepPlace.current = null;
+  }, [activeId]);
+
+  const jumpToMessage = useCallback(async (id: string) => {
+    const chatId = activeId;
+    if (!chatId || !id) return;
+    jumpRequest.current?.abort();
+    const request = new AbortController();
+    jumpRequest.current = request;
+    setLocating({ chatId, request });
+    setChatUi((ui) => ui.chatId === chatId
+      ? { ...ui, info: false, searchOpen: false, search: "" }
+      : ui);
+    const key = ["messages", chatId];
+    try {
+      const current = queryClient.getQueryData<Message[]>(key) ?? [];
+      const earlier = await locateHistory(
+        current, id,
+        (before) => api.messages(chatId, { before, limit: 100, markRead: false }),
+        request.signal, 100
+      );
+      if (request.signal.aborted || activeIdRef.current !== chatId) return;
+      if (earlier === undefined) {
+        notify(t("Message not found"), { variant: "error" });
+        return;
+      }
+      if (earlier.length) {
+        keepPlace.current = null;
+        queryClient.setQueryData<Message[]>(key, (list = []) => prependHistory(earlier, list));
+      }
+      // The panel may still be closing and the cache update may not have painted yet.
+      const deadline = performance.now() + 4000;
+      do {
+        await new Promise<void>((ready) => requestAnimationFrame(() => ready()));
+        if (request.signal.aborted || activeIdRef.current !== chatId) return;
+        const row = document.getElementById(`message-${id}`);
+        if (!row || !scroller.current?.contains(row)) continue;
+        row.scrollIntoView({ block: "center", behavior: reduceMotion ? "instant" : "smooth" });
+        row.animate?.(
+          [{ backgroundColor: "rgba(91, 157, 250, 0.28)" }, { backgroundColor: "transparent" }],
+          { duration: reduceMotion ? 0 : 1800 }
+        );
+        return;
+      } while (performance.now() < deadline);
+      notify(t("Message not found"), { variant: "error" });
+    } catch (error) {
+      if (!request.signal.aborted && activeIdRef.current === chatId) {
+        notify(t("Couldn't load messages"), { variant: "error", detail: (error as Error).message });
+      }
+    } finally {
+      if (jumpRequest.current === request) jumpRequest.current = null;
+      setLocating((current) => current?.request === request ? undefined : current);
+    }
+  }, [activeId, notify, queryClient, reduceMotion, t]);
+
   const loadOlder = useCallback(async () => {
     const chatId = activeId;
     const node = scroller.current;
@@ -554,25 +704,24 @@ export function ChatView() {
     if (historyRef.current.chatId !== chatId) {
       historyRef.current = { chatId, busy: false, done: false };
     }
-    if (historyRef.current.busy || historyRef.current.done) return;
+    if (historyRef.current.busy || historyRef.current.done || jumpRequest.current) return;
     const current = queryClient.getQueryData<Message[]>(["messages", chatId]) ?? [];
-    const oldest = current.find((item) => !item.pending && !item.service);
+    const oldest = current.find((item) => !item.pending);
     if (!oldest) return;
     historyRef.current.busy = true;
     setHistory({ chatId, loading: true, done: false });
     try {
-      const page = await api.messages(chatId, { before: oldest.id, limit: OLDER_PAGE });
-      const done = page.length < OLDER_PAGE;
+      const page = await api.messages(chatId, { before: oldest.id, limit: OLDER_PAGE, markRead: false });
+      if (activeIdRef.current !== chatId) return;
+      const done = page.length < OLDER_PAGE || page[0]?.id === oldest.id;
       historyRef.current = { chatId, busy: false, done };
       if (page.length) {
         keepPlace.current = { chatId, fromBottom: node.scrollHeight - node.scrollTop };
-        queryClient.setQueryData<Message[]>(["messages", chatId], (list = []) => {
-          const known = new Set(list.map((item) => item.id));
-          return [...page.filter((item) => !known.has(item.id)), ...list];
-        });
+        queryClient.setQueryData<Message[]>(["messages", chatId], (list = []) => prependHistory(page, list));
       }
       setHistory({ chatId, loading: false, done });
     } catch {
+      if (activeIdRef.current !== chatId) return;
       historyRef.current = { chatId, busy: false, done: false };
       setHistory({ chatId, loading: false, done: false });
     }
@@ -671,16 +820,16 @@ export function ChatView() {
     // A new conversation starts from its newest message, with nothing yet missed.
     const switched = lastCount.current.chatId !== activeId;
     const previous = switched ? 0 : lastCount.current.count;
-    const last = messages[messages.length - 1];
+    const last = thread[thread.length - 1];
     const tail = last ? (last.client_key ?? last.id) : undefined;
     const sameTail = !switched && lastCount.current.tail === tail;
-    lastCount.current = { chatId: activeId, count: messages.length, tail };
+    lastCount.current = { chatId: activeId, count: thread.length, tail };
     // Older history prepended above, or an edit somewhere: the foot of the thread did not move,
     // so nothing is new to the reader and nothing should follow them down.
     if (sameTail) return;
-    const grew = messages.length - previous;
+    const grew = thread.length - previous;
     if (grew <= 0) return;
-    const mine = messages[messages.length - 1]?.is_mine;
+    const mine = last?.is_mine;
     // Reading further up should not be yanked away; my own message always follows me down.
     if (switched || atBottom || mine) {
       const node = scroller.current;
@@ -694,7 +843,7 @@ export function ChatView() {
       atBottom: false,
       unseen: (current.chatId === activeId ? current.unseen : 0) + grew
     }));
-  }, [activeId, messages, atBottom, jumpToBottom]);
+  }, [activeId, thread, atBottom, jumpToBottom]);
 
   /*
    * What the line under the title says, most urgent thing first.
@@ -710,6 +859,8 @@ export function ChatView() {
       : "typing…";
   const subtitle = !activeChat
     ? ""
+    : isChannel
+      ? `${activeChat.members_count ?? 0} ${t("subscribers")}`
     : // Staff decisions outrank the rest: a blocked account is why nothing else here works.
       activeChat.participant?.is_banned
       ? "blocked by administration"
@@ -811,7 +962,7 @@ export function ChatView() {
                 <button
                   type="button"
                   onClick={() => setUi({ info: true })}
-                  aria-label={activeChat.is_group ? "About the group" : "About the chat"}
+                  aria-label={isChannel ? t("Channel info") : activeChat.is_group ? "About the group" : "About the chat"}
                   className="flex min-w-0 flex-1 items-center gap-3 border-0 bg-transparent p-0 pr-1 text-left transition active:opacity-70"
                 >
                   {activeChat.is_group || !activeChat.participant ? (
@@ -891,18 +1042,32 @@ export function ChatView() {
               </div>
             ) : null}
 
+            {locating && locating.chatId === activeId ? (
+              <div role="status" className="flex items-center justify-center gap-2 py-2 text-sm">
+                <Loader2 className="animate-spin" size={14} />
+                {t("Loading history…")}
+                <button type="button" className="px-2 text-[var(--link)]" onClick={() => {
+                  jumpRequest.current?.abort();
+                  jumpRequest.current = null;
+                  setLocating(undefined);
+                }}>{t("Cancel")}</button>
+              </div>
+            ) : null}
             {pinnedMessage ? (
               <PinnedBar
                 message={pinnedMessage}
                 chatId={activeChat.id}
-                onJump={() =>
-                  document
-                    .getElementById(`message-${pinnedMessage.id}`)
-                    ?.scrollIntoView({ behavior: "smooth", block: "center" })
-                }
+                onJump={() => void jumpToMessage(pinnedMessage.id)}
               />
             ) : null}
 
+            {(!online || (attachment && send.isPending)) && (
+              <p role="status" className="relative z-10 m-0 bg-[var(--surface)] px-4 py-2 text-sm text-[var(--muted)]">
+                {online
+                  ? t("Sending attachment…")
+                  : t("No connection. Retry unsent messages when you’re back online.")}
+              </p>
+            )}
             <div
               ref={scroller}
               onScroll={onScroll}
@@ -926,14 +1091,21 @@ export function ChatView() {
                   messages={grouped}
                   chatId={activeChat.id}
                   group={activeChat.is_group}
+                  channel={isChannel}
                   selecting={ui.selecting}
                   picked={pickedSet}
-                  onReply={setReplyTo}
-                  onEdit={beginEdit}
-                  onForward={startForward}
+                  onLocate={jumpToMessage}
+                  onReply={canWrite ? setReplyTo : undefined}
+                  onEdit={encryptsOutbound || !canWrite ? undefined : beginEdit}
+                  canPin={canWrite}
+                  allowReactions={activeChat.channel_reactions !== false}
+                  onForward={encryptsOutbound ? undefined : startForward}
                   onSelect={startSelect}
                   onReport={startReport}
                   onToggleSelect={togglePicked}
+                  online={online}
+                  onRetry={retryDraft}
+                  onDiscard={discardDraft}
                 />
                 {/* The bubble that is about to arrive. At the foot of the thread rather than only in
                     the header, because that is where the reader is already looking. */}
@@ -1017,13 +1189,19 @@ export function ChatView() {
                   disabled={!ui.picked.length}
                   onClick={copyPicked}
                 />
-                <SelectionAction
-                  icon={CornerUpRight}
-                  label="Forward"
-                  disabled={!ui.picked.length}
-                  onClick={() => setUi({ forwarding: true })}
-                />
+                {!encryptsOutbound ? (
+                  <SelectionAction
+                    icon={CornerUpRight}
+                    label="Forward"
+                    disabled={!ui.picked.length}
+                    onClick={() => setUi({ forwarding: true })}
+                  />
+                ) : null}
               </div>
+            ) : !canWrite ? (
+              <button type="button" className="quiet-button relative z-20 mx-auto mb-2" onClick={() => setUi({ info: true })}>
+                {t(activeChat.has_discussion ? "Discussion" : "Channel info")}
+              </button>
             ) : activeChat.participant?.is_banned ? (
               /* Writing to a blocked account is refused by the server, so the composer says so
                  instead of collecting a message that cannot be delivered. */
@@ -1034,15 +1212,50 @@ export function ChatView() {
             ) : activeChat.peer_blocked || activeChat.blocked_by_peer ? (
               <BlockedBar chat={activeChat} />
             ) : (
+              <>
+              {senderKey && me && !editing ? (
+                <label className="relative z-20 mx-auto mb-1 flex min-w-0 max-w-[95%] items-center gap-2 rounded-full bg-[var(--surface)] px-3 py-1 text-[13px] shadow-sm">
+                  <UserAvatar
+                    name={signature === "self" ? me.display_name : activeChat.title ?? t("Channel")}
+                    src={signature === "self" ? me.avatar_url : activeChat.avatar_url}
+                    size={24}
+                  />
+                  <span className="shrink-0 text-[var(--muted)]">{signatureLabel}</span>
+                  <select
+                    aria-label={signatureLabel}
+                    className="min-w-0 max-w-[45vw] truncate bg-[var(--surface)] font-semibold text-[var(--ink)]"
+                    value={signature}
+                    onChange={(event) => setPersonalFor(event.target.value === "self" ? senderKey : undefined)}
+                  >
+                    <option value="channel">{activeChat.title || t("Channel")}</option>
+                    <option value="self">@{me.username} · {locale === "ru" ? "один раз" : "once"}</option>
+                  </select>
+                </label>
+              ) : null}
               <MessageComposer
                 ref={composer}
                 onSubmit={(text, effect) => {
-                  if (!text.trim() && !attachment) return;
-                  effectRef.current = effect ?? null;
-                  // The field empties the moment the bubble appears. Waiting for the server is
-                  // what left typed text sitting in a field that looked like it had failed.
-                  if (!editing && !attachment) composer.current?.clear();
-                  send.mutate(text);
+                  const body = text.trim();
+                  if (!activeId || (!body && !attachment)) return;
+                  if (!editing) setPersonalFor(undefined);
+                  if (!editing && !attachment) {
+                    sendText(activeId, body, effect);
+                    return;
+                  }
+                  const editId = editing?.id;
+                  const file = attachment?.file;
+                  send.mutate({
+                    chatId: activeId,
+                    editing: Boolean(editing),
+                    encrypted: encryptsOutbound,
+                    senderId: me?.id,
+                    sendToDestination: () => {
+                      if (encryptsOutbound) throw new Error(t("This action is unavailable in an encrypted chat"));
+                      return editId
+                        ? api.editMessage(activeId, editId, body)
+                        : api.sendMessageMedia(activeId, file!, body, replyTo?.id, signature);
+                    }
+                  });
                 }}
                 onPickFile={(file) => {
                   clearAttachment();
@@ -1071,23 +1284,29 @@ export function ChatView() {
                 onClearAttachment={clearAttachment}
                 editing={Boolean(editing)}
                 pending={send.isPending}
+                placeholder={isChannel ? t("Write a post") : undefined}
                 allowAttachments={!encryptsOutbound}
-                onTyping={notifyTyping}
-                onGift={() => setGiftOpen(true)}
-                onDice={encryptsOutbound ? undefined : () => dice.mutate()}
-                onVoice={encryptsOutbound ? undefined : (take) => voiceNote.mutate(take)}
-                onSticker={encryptsOutbound ? undefined : (slug) => stickerSend.mutate(slug)}
-                onRound={encryptsOutbound ? undefined : (take) => roundSend.mutate(take)}
-                onPoll={encryptsOutbound ? undefined : (draft) => pollSend.mutate(draft)}
+                onTyping={isChannel ? undefined : notifyTyping}
+                onGift={encryptsOutbound || isChannel ? undefined : () => setGiftOpen(true)}
+                onDice={encryptsOutbound || isChannel ? undefined : () => dice.mutate()}
+                onVoice={encryptsOutbound ? undefined : (take) => voiceNote.mutate(withSignature(take))}
+                onSticker={encryptsOutbound ? undefined : (slug) => stickerSend.mutate(withSignature(slug))}
+                onRound={encryptsOutbound ? undefined : (take) => roundSend.mutate(withSignature(take))}
+                onPoll={encryptsOutbound ? undefined : (draft) => pollSend.mutate(withSignature(draft))}
               />
+              </>
             )}
-            <ChatGiftSheet chat={activeChat} open={giftOpen} onOpenChange={setGiftOpen} />
+            {!encryptsOutbound && !isChannel ? (
+              <ChatGiftSheet chat={activeChat} open={giftOpen} onOpenChange={setGiftOpen} />
+            ) : null}
             <ChatReportSheet
               chatId={activeChat.id}
               messageId={report.messageId}
               subject={
                 report.messageId
                   ? "Message in chat"
+                  : isChannel
+                    ? `${t("Channel")} «${activeChat.title ?? ""}»`
                   : activeChat.is_group
                     ? `Group «${activeChat.title ?? "untitled"}»`
                     : `Conversation with @${activeChat.participant?.username ?? ""}`
@@ -1117,7 +1336,7 @@ export function ChatView() {
               onOpenChange={(open) => setUi({ wallpaper: open })}
             />
             <ForwardPicker
-              open={ui.forwarding}
+              open={!encryptsOutbound && ui.forwarding}
               onClose={() => setUi({ forwarding: false })}
               fromChatId={activeChat.id}
               messageIds={ui.picked}
@@ -1128,11 +1347,14 @@ export function ChatView() {
 
         {/* About the chat: a third pane beside the conversation on wide screens, as in the
             reference; a full-screen page on a phone. */}
-        {activeChat ? (
+        {activeChat && isChannel ? (
+          ui.info ? <ChatChannelInfo key={activeChat.id} chat={activeChat} username={me?.username} onClose={() => setUi({ info: false })} /> : null
+        ) : activeChat ? (
           <ChatInfoPanel
             chat={activeChat}
             open={ui.info}
             onClose={() => setUi({ info: false })}
+            onJump={jumpToMessage}
             onSendGift={() => setGiftOpen(true)}
             onVerifyKeys={() => setUi({ info: false, verifyKeys: true })}
           />

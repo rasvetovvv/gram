@@ -4,6 +4,7 @@ import {
   aeadSeal,
   constantTimeEqual,
   diffieHellman,
+  fromBase64,
   generateDhKeyPair,
   hkdfSha256,
   secureRandom,
@@ -34,6 +35,12 @@ import {
   parseGroupMessageWire
 } from "./group-wire";
 import type { KeyPair } from "./primitives";
+
+function damagedBase64(value: string): string {
+  const bytes = fromBase64(value);
+  bytes[0] ^= 1;
+  return toBase64(bytes);
+}
 
 describe("e2ee primitives", () => {
   it("agrees on the same X25519 shared secret from both sides", () => {
@@ -78,6 +85,37 @@ describe("1:1 X3DH + Double Ratchet session", () => {
     const resolveOtk = (id: number): KeyPair | null => consumeOneTimePreKey(bob, id);
     return { alice, bob, initiator, resolveOtk, bobBundle };
   }
+
+  it("preserves the active state when an inbound ratchet transition does not authenticate", () => {
+    const { bob, initiator, resolveOtk } = pair();
+    const first = initiator.encrypt("start");
+    const { session: responder } = ResponderSession.accept(bob.material, first, resolveOtk);
+    const reply = responder.encrypt("reply across the new chain");
+    const saved = initiator.serialize();
+
+    expect(() => initiator.decrypt({ ...reply, ct: damagedBase64(reply.ct) })).toThrow();
+    expect(initiator.serialize()).toEqual(saved);
+    expect(initiator.decrypt(reply)).toBe("reply across the new chain");
+    expect(responder.decrypt(initiator.encrypt("next transition"))).toBe("next transition");
+  });
+
+  it("keeps skipped message keys until their ciphertext authenticates", () => {
+    const { bob, initiator, resolveOtk } = pair();
+    const { session: responder } = ResponderSession.accept(
+      bob.material,
+      initiator.encrypt("start"),
+      resolveOtk
+    );
+    const delayed = initiator.encrypt("delayed");
+    expect(responder.decrypt(initiator.encrypt("arrives first"))).toBe("arrives first");
+    const saved = responder.serialize();
+
+    expect(() => responder.decrypt({ ...delayed, ct: damagedBase64(delayed.ct) })).toThrow();
+    expect(responder.serialize()).toEqual(saved);
+    expect(responder.decrypt(delayed)).toBe("delayed");
+    expect(() => responder.decrypt(delayed)).toThrow();
+    expect(responder.decrypt(initiator.encrypt("still synchronized"))).toBe("still synchronized");
+  });
 
   it("establishes a session and decrypts the first message via the prelude", () => {
     const { bob, initiator, resolveOtk } = pair();
@@ -215,6 +253,39 @@ describe("1:1 X3DH + Double Ratchet session", () => {
 });
 
 describe("group sender-key encryption", () => {
+  it("keeps the group receive chain and saved keys when decryption fails", () => {
+    const alice = GroupSession.create();
+    const bob = GroupSession.create();
+    bob.acceptDistribution("alice", alice.ownDistribution());
+    const delayed = alice.encrypt("delayed group message");
+    const next = alice.encrypt("latest group message");
+    const saved = bob.serialize();
+
+    expect(() => bob.decrypt("alice", { ...next, nonce: damagedBase64(next.nonce) })).toThrow();
+    expect(bob.serialize()).toEqual(saved);
+    expect(bob.decrypt("alice", next)).toBe("latest group message");
+    const withSkipped = bob.serialize();
+    expect(() => bob.decrypt("alice", { ...delayed, nonce: damagedBase64(delayed.nonce) })).toThrow();
+    expect(bob.serialize()).toEqual(withSkipped);
+    expect(bob.decrypt("alice", delayed)).toBe("delayed group message");
+    expect(() => bob.decrypt("alice", delayed)).toThrow();
+  });
+
+  it("does not rewind group state for repeated delivery of the same sender key", () => {
+    const alice = GroupSession.create();
+    const bob = GroupSession.create();
+    const distribution = alice.ownDistribution();
+    bob.acceptDistribution("alice", distribution);
+    const delivered = alice.encrypt("first delivery");
+    expect(bob.decrypt("alice", delivered)).toBe("first delivery");
+    const advanced = bob.serialize();
+
+    bob.acceptDistribution("alice", distribution);
+    expect(bob.serialize()).toEqual(advanced);
+    expect(() => bob.decrypt("alice", delivered)).toThrow();
+    expect(bob.decrypt("alice", alice.encrypt("continues on the same chain"))).toBe("continues on the same chain");
+  });
+
   it("fans one ciphertext out to multiple members who each decrypt it", () => {
     const alice = createSenderKey();
     const distribution = distributionFor(alice);

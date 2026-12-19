@@ -13,19 +13,24 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StringConstraints,
     ValidationInfo,
     field_validator,
     model_validator,
 )
 
 from app.models import GiftRarity, NotificationKind, UsernameStatus
+from app.story_editor import StoryEditor
 
 MIN_USERNAME_LENGTH = 3
 MAX_USERNAME_LENGTH = 32
+MAX_GIFT_PURCHASE_QUANTITY = 100
 # The display-name faces and effects the web client ships. A closed set, so a stored value can
 # never name a font the client cannot draw.
 NameFont = Literal[
-    "default", "literata", "comfortaa", "pixel", "unbounded", "caveat", "stalinist", "wetpaint"
+    "default", "literata", "comfortaa", "pixel", "unbounded", "caveat", "stalinist", "wetpaint",
+    # The GRAM app's faces, so a name lettered in the app reads the same on the website.
+    "onest", "golos", "geologica", "manrope", "montserrat_alt", "cormorant", "playfair", "yeseva", "russo", "oswald", "poiret", "lobster", "marck", "bad_script",
 ]
 NameEffect = Literal["none", "glow", "shimmer", "flow", "rainbow", "gold", "neon"]
 # The profile's own decorations, as the reference offers them: a live background behind the page
@@ -42,7 +47,11 @@ ProfileEffect = Literal[
     "confetti",
     "bubbles",
     "aurora",
+    # The GRAM app's own backgrounds.
+    "ripple", "sweep", "sparkle", "blueprint",
 ]
+# What sits around the avatar in the GRAM app (a wreath, a crown, cat ears…). Premium.
+ProfileDecoration = Literal["none", "sakura_wreath", "flame", "storm", "crown", "orbit", "hearts", "cat_ears"]
 ProfileTrail = Literal["none", "petals", "hearts", "sparks", "confetti", "snow", "bubbles", "stars"]
 ProfileLayout = Literal["classic", "card", "centered", "telegram", "discord", "steam"]
 ProfileIcons = Literal["color", "accent", "tinted", "outline", "mono", "plain"]
@@ -50,11 +59,14 @@ ProfileTint = Literal["none", "strip", "card"]
 LevelColor = Literal[
     "violet", "white", "red", "orange", "yellow", "green", "teal", "blue", "pink", "gray", "gold"
 ]
-AvatarRing = Literal["none", "spin", "rainbow", "gold", "neon", "double", "dashed", "laurel"]
+AvatarRing = Literal[
+    "none", "spin", "rainbow", "gold", "neon", "double", "dashed", "laurel",
+    "bezel", "segments", "comet", "viewfinder", "dotted", "aurora", "nitro", "chrome", "pixel_pulse",
+]
 CardFrame = Literal[
     "none", "baguette", "vine", "frost", "circuit", "pixel", "neon", "blueprint", "gold", "winter"
 ]
-CardPattern = Literal["none", "grid", "dots", "flow", "aurora"]
+CardPattern = Literal["none", "grid", "dots", "flow", "aurora", "plate"]
 NamePlate = Literal["none", "line", "plate", "engraved"]
 # A post's backdrop. «author» paints it in the writer's own profile colour.
 PostBackground = Literal[
@@ -124,9 +136,13 @@ class GiftCompact(ApiModel):
     # carries a rolled model, backdrop and symbol.
     upgraded: bool = True
     message: str | None = None
+    sender_hidden: bool = False
 
 
 class UserCompact(ApiModel):
+    is_bot: bool = False
+    bot_description: str | None = None
+    bot_commands: list[dict[str, str]] = Field(default_factory=list)
     id: uuid.UUID
     username: str
     display_name: str
@@ -136,6 +152,9 @@ class UserCompact(ApiModel):
     verification_tier: str | None = None
     is_online: bool
     profile_color: str = "default"
+    # Custom name colours also travel with a post, reply or conversation's author.
+    theme_from: str | None = None
+    theme_to: str | None = None
     # Name lettering and effect travel with the colour, so a styled name reads the same in a
     # feed row, a chat list and the profile header.
     name_font: str = "default"
@@ -308,6 +327,8 @@ class UserProfile(UserCompact):
     card_frame: str = "none"
     card_pattern: str = "none"
     name_plate: str = "none"
+    profile_decoration: str = "none"
+    unlocked_pass_styles: list[str] = Field(default_factory=list)
     last_seen_at: datetime | None = None
     # Presence the viewer is allowed to know about: hidden by the owner's own setting, in which
     # case the client says "recently" rather than inventing a time.
@@ -420,6 +441,34 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     identifier: Annotated[str, Field(min_length=3, max_length=254)]
     password: Annotated[str, Field(min_length=1, max_length=128)]
+    two_factor_code: Annotated[str, Field(max_length=32)] = ""
+
+
+class TwoFactorPassword(BaseModel):
+    password: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class TwoFactorConfirm(BaseModel):
+    enrollment: Annotated[str, Field(min_length=1, max_length=512)]
+    code: Annotated[str, Field(pattern=r"^[0-9]{6}$")]
+
+
+class TwoFactorDisable(TwoFactorPassword):
+    code: Annotated[str, Field(min_length=1, max_length=32)]
+
+
+class TwoFactorStatus(ApiModel):
+    enabled: bool
+
+
+class TwoFactorEnrollment(ApiModel):
+    enrollment: str
+    secret: str
+    uri: str
+
+
+class TwoFactorRecovery(ApiModel):
+    codes: list[str]
 
 
 class AuthResponse(BaseModel):
@@ -536,6 +585,9 @@ class ProfileUpdate(BaseModel):
     card_frame: CardFrame | None = None
     card_pattern: CardPattern | None = None
     name_plate: NamePlate | None = None
+    profile_decoration: ProfileDecoration | None = None
+    theme_from: Annotated[str | None, Field(pattern=r"^#[0-9a-fA-F]{6}$")] = None
+    theme_to: Annotated[str | None, Field(pattern=r"^#[0-9a-fA-F]{6}$")] = None
     name_marks: Annotated[list[NameMark], Field(max_length=7)] | None = None
     streak_days: Annotated[int | None, Field(ge=0, le=100_000)] = None
 
@@ -672,8 +724,24 @@ MAX_POST_IMAGES_PREMIUM = 10
 MAX_POST_LENGTH_PREMIUM = 4096
 
 
-class PostCreate(BaseModel):
-    content: Annotated[str, Field(min_length=1, max_length=MAX_POST_LENGTH_PREMIUM)]
+# Preview's post composer (yi/k5) offers exactly these three durations.
+PollDuration = Annotated[int, Field(strict=True, ge=1, le=7)]
+
+
+class PollTiming(BaseModel):
+    poll_duration_days: PollDuration | None = None
+
+    @field_validator("poll_duration_days")
+    @classmethod
+    def supported_poll_duration(cls, value: int | None) -> int | None:
+        if value not in (None, 1, 3, 7):
+            raise ValueError("Срок опроса должен быть 1, 3 или 7 дней")
+        return value
+
+
+class PostCreate(PollTiming):
+    client_post_id: Annotated[str | None, Field(min_length=1, max_length=128, pattern=r"^\S+$")] = None
+    content: Annotated[str, Field(max_length=MAX_POST_LENGTH_PREMIUM)] = ""
     image_url: Annotated[str | None, Field(max_length=500)] = None
     # Several pictures arrive as a list; the first one also fills `image_url`.
     image_urls: Annotated[list[str] | None, Field(max_length=MAX_POST_IMAGES_PREMIUM)] = None
@@ -719,10 +787,17 @@ class PostCreate(BaseModel):
 
     @field_validator("content")
     @classmethod
-    def content_is_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Публикация не может быть пустой")
+    def normalize_content(cls, value: str) -> str:
         return value.strip()
+
+    @model_validator(mode="after")
+    def has_publishable_content(self) -> PostCreate:
+        if self.poll_duration_days is not None and not self.poll_options:
+            raise ValueError("Укажите варианты ответа для опроса")
+        media = [self.image_url, *(self.image_urls or []), self.video_url, self.file_url, self.link_url]
+        if not self.content and (self.poll_options or not any(value and value.strip() for value in media)):
+            raise ValueError("Добавьте текст или вложение; для опроса нужен вопрос")
+        return self
 
 
 MIN_POLL_OPTIONS = 2
@@ -749,6 +824,8 @@ class PostPollOut(ApiModel):
     options: list[PollOption]
     total_votes: int
     my_choice: int | None = None
+    expires_at: datetime | None = None
+    is_expired: bool = False
 
 
 class PostMusic(ApiModel):
@@ -844,7 +921,8 @@ class PostSchedule(BaseModel):
 class PostEdit(BaseModel):
     """A rewrite of one's own post: the text, the link card, and the 18+ mark."""
 
-    content: Annotated[str, Field(min_length=1, max_length=MAX_POST_LENGTH_PREMIUM)]
+    content: Annotated[str, Field(max_length=MAX_POST_LENGTH_PREMIUM)]
+    preserve_link: bool = False
     sensitive: bool | None = None
     link_url: Annotated[str | None, Field(max_length=500)] = None
     link_title: Annotated[str | None, Field(max_length=120)] = None
@@ -857,8 +935,8 @@ class PostEdit(BaseModel):
 
     @field_validator("content")
     @classmethod
-    def content_is_not_blank(cls, value: str) -> str:
-        return PostCreate.content_is_not_blank(value)
+    def normalize_content(cls, value: str) -> str:
+        return value.strip()
 
 
 class PostReportCreate(BaseModel):
@@ -878,7 +956,7 @@ class UploadedMedia(ApiModel):
     url: str
 
 
-class PostDraftBody(BaseModel):
+class PostDraftBody(PollTiming):
     """
     What a saved draft holds: everything the composer does, with nothing required.
 
@@ -915,6 +993,7 @@ class PostDraftOut(ApiModel):
     file_name: str | None = None
     file_size: int | None = None
     poll_options: list[str] = Field(default_factory=list)
+    poll_duration_days: int | None = None
     sensitive: bool = False
     link_url: str | None = None
     link_title: str | None = None
@@ -984,11 +1063,12 @@ class ProfileStoryCreate(BaseModel):
     # A caption is optional: a photo with nothing written on it is still a story, and the
     # reference publishes plenty of them.
     title: Annotated[str, Field(max_length=120)] = ""
-    media_url: Annotated[str, Field(min_length=1, max_length=500)]
+    media_url: Annotated[str, Field(max_length=500)] = ""
     # Publish into a channel the author owns instead of onto their own profile.
     community_slug: CommunitySlug | None = None
     expires_at: datetime | None = None
     highlight: bool = True
+    editor: StoryEditor | None = None
 
     @field_validator("title")
     @classmethod
@@ -999,6 +1079,8 @@ class ProfileStoryCreate(BaseModel):
     @classmethod
     def validate_media_url(cls, value: str) -> str:
         normalized = value.strip()
+        if not normalized:
+            return ""
         parsed = urlsplit(normalized)
         if not normalized.startswith("/") and (
             parsed.scheme not in {"http", "https"} or not parsed.netloc
@@ -1007,6 +1089,15 @@ class ProfileStoryCreate(BaseModel):
                 "Ссылка медиа должна использовать HTTP или HTTPS"
             )
         return normalized
+
+    @model_validator(mode="after")
+    def validate_story_content(self) -> ProfileStoryCreate:
+        if self.editor is not None and self.editor.type == "TEXT":
+            if self.media_url:
+                raise ValueError("Текстовая история не содержит медиафайл")
+        elif not self.media_url:
+            raise ValueError("Выберите фото или видео для истории")
+        return self
 
 
 class ProfileStoryOut(ApiModel):
@@ -1022,6 +1113,7 @@ class ProfileStoryOut(ApiModel):
     views_count: int = 0
     seen: bool = False
     is_mine: bool = False
+    editor: StoryEditor | None = None
 
 
 class StoryCompact(ApiModel):
@@ -1036,6 +1128,7 @@ class StoryCompact(ApiModel):
     # False once the window has closed. The bubble stays where it was sent and says so, rather
     # than pretending the story is still there.
     active: bool = True
+    editor: StoryEditor | None = None
 
 
 class StoryShare(BaseModel):
@@ -1127,6 +1220,7 @@ class ChatPollOut(ApiModel):
 
 
 class ChatPollCreate(BaseModel):
+    send_as: Literal["self", "channel"] | None = None
     kind: Literal["poll", "checklist"] = "poll"
     question: Annotated[str, Field(min_length=1, max_length=255)]
     options: Annotated[
@@ -1142,7 +1236,14 @@ class ChatPollVoteIn(BaseModel):
     options: Annotated[list[int], Field(max_length=12)]
 
 
+class MessagePremiumGift(ApiModel):
+    days: int
+    price_stars: int
+
+
 class ChatMessage(ApiModel):
+    sender_kind: Literal["user", "channel"] = "user"
+    forwarded_from_channel: bool = False
     id: uuid.UUID
     chat_id: uuid.UUID
     sender_id: uuid.UUID
@@ -1167,6 +1268,7 @@ class ChatMessage(ApiModel):
     reply_to: MessageQuote | None = None
     reactions: list[MessageReactionOut] = []
     gift: GiftCompact | None = None
+    premium_gift: MessagePremiumGift | None = None
     # A story someone shared into the chat, drawn as its own card.
     story: StoryCompact | None = None
     # A gift dropped into a group waits for the first member who presses the button.
@@ -1190,13 +1292,16 @@ class ChatMessage(ApiModel):
 
 
 class MessageCreate(BaseModel):
+    send_as: Literal["self", "channel"] | None = None
     # The plaintext a user types is bounded on the client (composer maxLength); the stored body may
     # be far larger because a secret chat sends a base64 ciphertext ENVELOPE here, not the text —
     # a 2000-char message encrypts to roughly 5.5 KB. The cap is sized for that envelope while still
     # bounding abuse. The DB column is TEXT, so this is the only limit that matters.
     content: Annotated[str, Field(min_length=1, max_length=16000)]
     reply_to_id: uuid.UUID | None = None
+    client_message_id: uuid.UUID | None = None
     effect: MessageEffect | None = None
+    group_revision: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
 
 
 class MessageEdit(BaseModel):
@@ -1218,7 +1323,7 @@ class ChatSummary(ApiModel):
     id: uuid.UUID
     title: str
     is_group: bool
-    kind: Literal["direct", "group", "secret", "saved"] = "direct"
+    kind: Literal["direct", "group", "secret", "saved", "channel"] = "direct"
     # Groups only: whether the group is end-to-end encrypted (per-member sender keys). A 1:1 secret
     # chat uses kind == "secret" instead; this flag lets a group be secret while keeping kind.
     is_secret: bool = False
@@ -1247,6 +1352,49 @@ class ChatSummary(ApiModel):
     # Who may bring somebody in. A private group answers "only its owner".
     can_invite: bool = False
     is_owner: bool = False
+    can_publish: bool = False
+    channel_handle: str | None = None
+    channel_description: str | None = None
+    channel_reactions: bool = True
+    has_discussion: bool = False
+
+
+ChannelTitle = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+]
+ChannelHandle = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{4,31}$")]
+
+
+class ChatChannelCreate(BaseModel):
+    title: ChannelTitle
+    description: Annotated[str, Field(max_length=500)] = ""
+    is_public: bool = False
+    handle: ChannelHandle | None = None
+
+
+class ChatChannelUpdate(BaseModel):
+    title: ChannelTitle | None = None
+    description: Annotated[str, Field(max_length=500)] | None = None
+    is_public: bool | None = None
+    handle: ChannelHandle | None = None
+    reactions: bool | None = None
+
+
+class ChatChannelRoleUpdate(BaseModel):
+    is_admin: bool
+
+
+class ChatChannelPostPreview(ApiModel):
+    sender_kind: Literal["user", "channel"] = "channel"
+    sender: UserCompact | None = None
+    id: uuid.UUID
+    content: str
+    created_at: datetime
+    media_url: str | None = None
+    media_kind: str | None = None
+    file_url: str | None = None
+    file_name: str | None = None
+    file_size: int | None = None
 
 
 class GroupAccessUpdate(BaseModel):
@@ -1264,6 +1412,8 @@ class GroupInvitePreview(ApiModel):
     members_count: int
     owner: UserCompact | None = None
     is_member: bool = False
+    is_channel: bool = False
+    description: str | None = None
 
 
 class ChatStateUpdate(BaseModel):
@@ -1348,6 +1498,12 @@ class ChatMemberOut(ApiModel):
     user: UserCompact
     joined_at: datetime
     is_owner: bool = False
+    is_channel_admin: bool = False
+
+
+class ChatMembershipSnapshot(ApiModel):
+    members: list[ChatMemberOut]
+    revision: str
 
 
 class ChatInfo(ApiModel):
@@ -1807,6 +1963,7 @@ class PremiumEntitlementOut(ApiModel):
 
 
 class PasswordChange(BaseModel):
+    two_factor_code: Annotated[str, Field(max_length=32)] = ""
     current_password: Annotated[str, Field(min_length=1, max_length=128)]
     new_password: Password
 
@@ -2037,9 +2194,11 @@ class GiftModelOut(ApiModel):
     price_stars: int
     # What the owner pays afterwards to roll a model, a backdrop and a symbol.
     upgrade_price_stars: int = 25
+    can_upgrade: bool = True
     edition_size: int
     minted: int
-    remaining: int
+    remaining: int | None
+    max_purchase_quantity: int = MAX_GIFT_PURCHASE_QUANTITY
     limited: bool
     on_market: bool
     sold_out: bool
@@ -2142,7 +2301,7 @@ class GiftPurchaseRequest(BaseModel):
     hide_my_name: bool = False
     # Collectors buy in runs — several serials of one design in one go. Each mint is still its
     # own numbered item with its own rolled variants; only the payment is batched.
-    quantity: Annotated[int, Field(ge=1, le=10)] = 1
+    quantity: Annotated[int, Field(ge=1, le=MAX_GIFT_PURCHASE_QUANTITY)] = 1
 
 
 class GiftChannelUpdate(BaseModel):
@@ -2174,6 +2333,7 @@ class ChatGiftRequest(BaseModel):
     claimable: bool = False
     message: Annotated[str | None, Field(max_length=200)] = None
     hide_my_name: bool = False
+    quantity: Annotated[int, Field(ge=1, le=MAX_GIFT_PURCHASE_QUANTITY)] = 1
 
     @field_validator("claimable")
     @classmethod
@@ -2369,6 +2529,11 @@ class GiftOut(ApiModel):
     upgraded_at: datetime | None = None
     upgraded: bool = True
     upgrade_price_stars: int = 25
+    can_upgrade: bool = True
+    transfer_fee_stars: int = 25
+    can_discard: bool = False
+    exchange_stars: int | None = None
+    exchange_until: datetime | None = None
     # Set while the owner is selling outright, which is what makes "купить" possible at all.
     sale_price_stars: int | None = None
     listed_at: datetime | None = None
@@ -2383,6 +2548,11 @@ class GiftOut(ApiModel):
     is_pinned: bool = False
     # The owner is not selling and does not want to be asked.
     offers_disabled: bool = False
+
+
+class GiftExchangeOut(ApiModel):
+    credited_stars: int
+    balance: int
 
 
 class GiftPurchaseOut(ApiModel):
@@ -2526,23 +2696,66 @@ class PassBuy(BaseModel):
     gift_to: UsernameInput | None = None
 
 
+class PassCosmeticOut(ApiModel):
+    kind: Literal["frame", "badge", "name_style"]
+    slot: Literal["card_frame", "avatar_ring", "badge", "name_font", "name_effect", "name_plate"]
+    slug: str
+    title: str
+    title_en: str
+    claimed: bool
+
+
 class PassRewardOut(ApiModel):
     level: int
     kind: Literal["stars", "premium", "gift"]
     amount: int = 0
     gift: GiftModelOut | None = None
     claimed: bool = False
+    cosmetics: list[PassCosmeticOut] = Field(default_factory=list)
+    tickets: int = 0
+
+
+class PaydayMilestoneOut(ApiModel):
+    days: int
+    tickets: int
+
+
+class PaydayOut(ApiModel):
+    tickets: int
+    streak: int
+    today_claimed: bool
+    next_claim_at: datetime
+    daily_tickets: int
+    milestones: list[PaydayMilestoneOut]
+    premium_cost: int
+    premium_days: int
+    premium_grace_used: bool
 
 
 class PassTaskOut(ApiModel):
     key: str
-    period: Literal["day", "week"]
+    period: Literal["day", "week", "season"]
     title: str
     hint: str
     target: int
     progress: int
     xp: int
     done: bool
+
+
+class PassTreasureAnswer(BaseModel):
+    day: Annotated[int, Field(ge=1)]
+    answer: Annotated[str, Field(min_length=1, max_length=160)]
+
+
+class PassTreasureOut(ApiModel):
+    day: int
+    available_on: date
+    question: str
+    question_en: str
+    xp: int
+    solved: bool
+    is_today: bool
 
 
 class PassOut(ApiModel):
@@ -2567,8 +2780,12 @@ class PassOut(ApiModel):
     level_full: int
     level_lite: int
     tasks: list[PassTaskOut]
+    treasures: list[PassTreasureOut]
     full_track: list[PassRewardOut]
     lite_track: list[PassRewardOut]
+    full_activation: list[PassCosmeticOut]
+    lite_activation: list[PassCosmeticOut]
+    payday: PaydayOut
 
 
 class GiftMarketBuy(BaseModel):
@@ -2611,6 +2828,7 @@ class StickersUpdate(BaseModel):
 
 
 class StickerSend(BaseModel):
+    send_as: Literal["self", "channel"] | None = None
     slug: Annotated[str, Field(min_length=1, max_length=80)]
     reply_to_id: uuid.UUID | None = None
 

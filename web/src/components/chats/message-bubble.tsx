@@ -2,12 +2,13 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
-import { Check, CheckCheck, Clock, CornerUpRight, Gift, Pin, Sparkles } from "@/components/icons";
+import { Check, CheckCheck, Clock, CornerUpRight, Gift, Pin } from "@/components/icons";
 import Link from "next/link";
 import { memo } from "react";
 import { api } from "@/lib/api";
+import { useLocale } from "@/lib/i18n";
 import { nickStyle } from "@/lib/profile-color";
-import type { GiftSummary, Message, User } from "@/lib/types";
+import type { Message, User } from "@/lib/types";
 import { AdminMark } from "../admin-mark";
 import { GiftDetailTrigger, type RichGift } from "../gifts/gift-gallery";
 import { GiftImage, giftArtProps } from "../gifts/gift-image";
@@ -31,90 +32,6 @@ import { RoundVideoMessage } from "./round-video";
 import { VoiceMessage } from "./voice";
 import { MessageText } from "./message-text";
 import { ReactionChips, useReaction } from "./message-reactions";
-
-/** Rarity is the one thing a collector reads first, so it gets its own colour. */
-const RARITY: Record<string, { label: string; color: string }> = {
-  rare: { label: "Rare", color: "#38bdf8" },
-  epic: { label: "Epic", color: "#a78bfa" },
-  legendary: { label: "Legendary", color: "#fbbf24" },
-  mythic: { label: "Mythic", color: "#fb7185" }
-};
-
-/**
- * A sent gift renders as a card: its artwork on the collectible's own backdrop, the rarity it
- * rolled, its serial, and the note that came with it.
- *
- * A plain gift says so: it carries no model yet, and upgrading it for stars is a real action
- * its owner has not taken. Tapping opens the full collectible sheet, where that upgrade happens
- * against the actual record.
- */
-function GiftMessageCard({ gift, mine }: { gift: GiftSummary; mine: boolean }) {
-  const plain = gift.upgraded === false;
-  const rarity = RARITY[gift.rarity] ?? RARITY.rare;
-  return (
-    <GiftDetailTrigger
-      gift={gift as RichGift}
-      className="block w-[244px] max-w-full border-0 bg-transparent p-0 text-left transition active:scale-[0.98]"
-      label={`View gift ${gift.name} #${gift.serial_number}`}
-    >
-      <span
-        className="block overflow-hidden rounded-[14px]"
-        style={{
-          background: mine ? "rgba(0,0,0,.22)" : "rgba(255,255,255,.05)",
-          boxShadow: `inset 0 0 0 1px ${mine ? "rgba(255,255,255,.16)" : "rgba(255,255,255,.08)"}`
-        }}
-      >
-        <span
-          className="relative grid place-items-center"
-          style={{
-            background: `radial-gradient(circle at 50% 34%, ${gift.accent || "#2a2e37"} 0%, ${
-              gift.backdrop_edge || "#0b0b0e"
-            } 78%)`
-          }}
-        >
-          {/* `hover` rather than `always`: a thread with a dozen gift cards was running a dozen
-              Lottie players at once, which is what made scrolling stutter. Pointing at a card —
-              or tapping it on a phone — still brings it to life. */}
-          <GiftImage {...giftArtProps(gift)} size={216} rounded="rounded-none" animate="hover" />
-          {/* The rolled rarity, over the artwork's own darkest corner. */}
-          <span
-            className="absolute left-2 top-2 rounded-full px-2 py-[3px] text-[10px] font-extrabold uppercase tracking-[0.08em]"
-            style={{ background: "rgba(0,0,0,.55)", color: rarity.color }}
-          >
-            {rarity.label}
-          </span>
-          {plain ? (
-            <span className="absolute bottom-2 flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-extrabold text-white">
-              <Sparkles size={11} className="text-[var(--stars)]" />
-              {mine ? "Standard gift" : "Can be upgraded"}
-            </span>
-          ) : null}
-        </span>
-
-        <span className="block px-2.5 pb-2 pt-1.5">
-          <span className="flex items-center gap-1.5">
-            <Gift size={13} className={mine ? "text-white/70" : "text-[var(--muted)]"} />
-            <span className="min-w-0 flex-1 truncate text-[15px] font-bold">{gift.name}</span>
-          </span>
-          <span
-            className={`mt-0.5 block text-[12px] ${mine ? "text-white/70" : "text-[var(--dim)]"}`}
-          >
-            Gift · #{gift.serial_number}
-          </span>
-          {gift.message ? (
-            <span
-              className={`mt-1.5 block border-l-2 pl-2 text-[12px] italic ${
-                mine ? "border-white/35 text-white/80" : "border-[var(--line-strong)] text-[var(--muted)]"
-              }`}
-            >
-              {gift.message}
-            </span>
-          ) : null}
-        </span>
-      </span>
-    </GiftDetailTrigger>
-  );
-}
 
 /**
  * A gift dropped into a group is nobody's until a member takes it, so the card carries the
@@ -148,7 +65,7 @@ function ClaimableGiftCard({
   const taken = message.gift_claimed_by;
   return (
     <span className="block w-[244px] max-w-full">
-      {message.gift ? <GiftMessageCard gift={message.gift} mine={mine} /> : null}
+      {message.gift ? <GiftActionCard message={message} /> : null}
       {taken ? (
         <span
           className={`mt-2 flex items-center gap-1.5 rounded-[12px] px-2.5 py-1.5 text-[12px] ${
@@ -192,7 +109,10 @@ const TIME_FORMAT = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: 
  * feed — a premium star, a staff badge, a tick and the gift worn beside the name all say something
  * about who is speaking, and a chat is exactly where that is worth knowing.
  */
-function SenderLine({ author }: { author: User }) {
+function SenderLine({ author, channel }: { author: User; channel: boolean }) {
+  if (channel) {
+    return <span className="mb-0.5 block max-w-full truncate text-[13px] font-bold leading-4 text-[var(--primary)]">{author.display_name}</span>;
+  }
   return (
     <span className="mb-0.5 flex min-w-0 items-center gap-1">
       {author.is_admin ? <AdminMark size={12} /> : null}
@@ -227,11 +147,39 @@ function SenderLine({ author }: { author: User }) {
  * its own component because the action list is a hook, and hooks cannot be called from a
  * `.map()` over a changing number of messages.
  */
+function PremiumGiftCard({ message, time }: { message: Message; time: string }) {
+  const { locale } = useLocale();
+  const gift = message.premium_gift;
+  if (!gift) return null;
+  const ru = locale === "ru";
+  const period = new Intl.NumberFormat(locale, {
+    style: "unit", unit: "day", unitDisplay: "long",
+  }).format(gift.days);
+  const info = message.is_mine
+    ? (ru ? "Вы подарили Premium" : "You sent a Premium gift")
+    : (ru ? `${message.sender.display_name} дарит вам Premium` : `${message.sender.display_name} sent you Premium`);
+  return (
+    <div id={`message-${message.id}`} className="premium-gift-event">
+      <span className="chat-service-notice">{info}</span>
+      <article className="premium-gift-card">
+        <span className="premium-gift-emblem" aria-hidden><Gift size={36} weight="duotone" /></span>
+        <strong>GRAM Premium</strong>
+        <span>{period} · {gift.price_stars.toLocaleString(locale)} ★</span>
+        <Link href="/premium">{ru ? "О Premium" : "About Premium"}</Link>
+      </article>
+      <span className="gift-action-time">{time}</span>
+    </div>
+  );
+}
+
 function MessageBubbleRow({
   message,
   chatId,
+  onLocate,
   onReply,
   onEdit,
+  canPin,
+  allowReactions = true,
   onForward,
   onSelect,
   onReport,
@@ -246,9 +194,12 @@ function MessageBubbleRow({
 }: {
   message: Message;
   chatId: string;
-  onReply: (message: Message) => void;
-  onEdit: (message: Message) => void;
-  onForward: (message: Message) => void;
+  onLocate?: (id: string) => void;
+  onReply?: (message: Message) => void;
+  onEdit?: (message: Message) => void;
+  canPin?: boolean;
+  allowReactions?: boolean;
+  onForward?: (message: Message) => void;
   onSelect: (message: Message) => void;
   onReport: (message: Message) => void;
   /** Selection mode swaps the action list for a checkbox, as the reference does. */
@@ -278,11 +229,13 @@ function MessageBubbleRow({
     chatId,
     onReply,
     onEdit,
+    canPin,
     onForward,
     onSelect,
     onReport
   });
   const reaction = useReaction(chatId, message.id);
+  const onReact = allowReactions ? reaction.mutate : undefined;
   const reduceMotion = useReducedMotion();
   const time = TIME_FORMAT.format(new Date(message.created_at));
 
@@ -297,6 +250,8 @@ function MessageBubbleRow({
         exit: { opacity: 0, scale: 0.94, transition: { duration: 0.14 } },
         transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const },
       };
+
+  if (message.premium_gift) return <PremiumGiftCard message={message} time={time} />;
 
   if (message.service) {
     return (
@@ -329,7 +284,7 @@ function MessageBubbleRow({
         <div className="flex max-w-full flex-col items-center">
           <MessageContextMenu
             actions={actions}
-            onReact={(emoji) => reaction.mutate(emoji)}
+            onReact={onReact}
             disabled={selectable || Boolean(message.pending)}
           >
             <div className="max-w-full">
@@ -346,7 +301,7 @@ function MessageBubbleRow({
               message.read ? <CheckCheck size={12} aria-label="Read" /> : <Check size={12} aria-label="Sent" />
             ) : null}
           </span>
-          {message.reactions?.length ? <ReactionChips message={message} chatId={chatId} /> : null}
+          {allowReactions && message.reactions?.length ? <ReactionChips message={message} chatId={chatId} /> : null}
         </div>
       </motion.div>
     );
@@ -366,7 +321,7 @@ function MessageBubbleRow({
         } ${selected ? "bg-[var(--primary)]/12" : ""}`}
       >
         <div className={`flex flex-col gap-1 ${message.is_mine ? "items-end" : "items-start"}`}>
-          {showSender ? <SenderLine author={message.sender} /> : null}
+          {showSender ? <SenderLine author={message.sender} channel={message.sender_kind === "channel"} /> : null}
           {message.forwarded_from ? (
             <span className="loose-forward">
               <CornerUpRight size={12} />
@@ -375,7 +330,7 @@ function MessageBubbleRow({
           ) : null}
           <MessageContextMenu
             actions={actions}
-            onReact={(emoji) => reaction.mutate(emoji)}
+            onReact={onReact}
             disabled={selectable || Boolean(message.pending)}
           >
             {message.dice_value ? (
@@ -398,7 +353,7 @@ function MessageBubbleRow({
               message.read ? <CheckCheck size={12} aria-label="Read" /> : <Check size={12} aria-label="Sent" />
             ) : null}
           </span>
-          {message.reactions?.length ? <ReactionChips message={message} chatId={chatId} /> : null}
+          {allowReactions && message.reactions?.length ? <ReactionChips message={message} chatId={chatId} /> : null}
         </div>
       </motion.div>
     );
@@ -432,7 +387,9 @@ function MessageBubbleRow({
           under the first instead of starting 40px to its left where no picture is drawn. */}
       {showGutter || showAvatar ? (
         <span className="order-first flex size-8 flex-none items-start self-start">
-          {showAvatar ? (
+          {showAvatar && message.sender_kind === "channel" ? (
+            <UserAvatar src={message.sender.avatar_url} name={message.sender.display_name} size={32} />
+          ) : showAvatar ? (
             <Link
               href={`/u/${message.sender.username}`}
               onClick={(event) => event.stopPropagation()}
@@ -460,25 +417,21 @@ function MessageBubbleRow({
             <MessageActionsButton
               actions={actions}
               alignEnd={message.is_mine}
-              onReact={(emoji) => reaction.mutate(emoji)}
+              onReact={onReact}
             />
           )}
           <MessageContextMenu
             actions={actions}
-            onReact={(emoji) => reaction.mutate(emoji)}
+            onReact={onReact}
             disabled={selectable || Boolean(message.pending)}
           >
             <div
-              className={`msg-bubble min-w-0 max-w-full px-[11px] pb-[6px] pt-[6px] text-[16px] leading-[1.35] ${
-                message.is_mine
-                  ? "bg-[var(--bubble-out)] text-white"
-                  : "bg-[var(--bubble-in)] text-[var(--ink)]"
-              }`}
+              className="msg-bubble min-w-0 max-w-full px-[11px] pb-[6px] pt-[6px] leading-[1.35]"
               data-mine={message.is_mine ? "true" : "false"}
               data-run-start={runStart ? "true" : "false"}
               data-tail={runEnd ? "true" : "false"}
             >
-              {showSender ? <SenderLine author={message.sender} /> : null}
+              {showSender ? <SenderLine author={message.sender} channel={message.sender_kind === "channel"} /> : null}
               {message.forwarded_from ? (
                 <span
                   className={`mb-1 flex items-center gap-1 text-[12px] font-semibold ${
@@ -490,14 +443,20 @@ function MessageBubbleRow({
                 </span>
               ) : null}
               {message.reply_to ? (
-                <span className="mb-1.5 block border-l-2 border-white/40 pl-2 text-[0.8rem] leading-5 opacity-80">
+                <button
+                  type="button"
+                  disabled={selectable || !onLocate}
+                  onClick={() => message.reply_to && onLocate?.(message.reply_to.id)}
+                  title="Show in conversation"
+                  className="mb-1.5 block w-full min-w-0 truncate border-l-2 border-white/40 pl-2 text-left text-[0.8rem] leading-5 opacity-80 hover:opacity-100"
+                >
                   <strong className="block truncate font-semibold">
                     {message.reply_to.sender_name}
                   </strong>
                   <span className="block truncate">
                     {message.reply_to.content}
                   </span>
-                </span>
+                </button>
               ) : null}
               {message.media_url && message.media_kind === "voice" ? (
                 <VoiceMessage
@@ -530,7 +489,7 @@ function MessageBubbleRow({
                 message.gift_claimable || message.gift_claimed_by ? (
                   <ClaimableGiftCard message={message} chatId={chatId} mine={message.is_mine} />
                 ) : (
-                  <GiftMessageCard gift={message.gift} mine={message.is_mine} />
+                  <GiftActionCard message={message} />
                 )
               ) : message.content ? (
                 <MessageText text={message.content} mine={message.is_mine} />
@@ -555,7 +514,7 @@ function MessageBubbleRow({
                 {/* A clock while the server has not answered, one tick once it has, two once
                     everyone else has read past it. */}
                 {message.is_mine ? (
-                  message.pending ? (
+                  message.send_failed ? null : message.pending ? (
                     <Clock size={12} aria-label="Sending" className="opacity-80" />
                   ) : message.read ? (
                     <CheckCheck size={13} aria-label="Read" />
@@ -569,7 +528,7 @@ function MessageBubbleRow({
         </div>
         {/* Mounted only when there is something to show: the chips carry a mutation of their
             own, and a hundred bubbles with no reactions were paying for a hundred of them. */}
-        {message.reactions?.length ? <ReactionChips message={message} chatId={chatId} /> : null}
+        {allowReactions && message.reactions?.length ? <ReactionChips message={message} chatId={chatId} /> : null}
       </div>
     </motion.div>
   );

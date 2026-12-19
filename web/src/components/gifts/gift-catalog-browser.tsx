@@ -13,10 +13,11 @@ import { GiftAuctionGrid } from "./gift-auction-grid";
 import styles from "./gift-catalog.module.css";
 
 // «Аукционы» is not a catalogue scope: it lists running lots, not designs.
-type Scope = GiftCatalogScope | "auctions";
+type Scope = GiftCatalogScope | "auctions" | "regular";
 
 const SCOPES: { value: Scope; en: string; ru: string }[] = [
   { value: "all", en: "All", ru: "Все" },
+  { value: "regular", en: "Regular gifts", ru: "Обычные" },
   { value: "market", en: "On the market", ru: "На маркете" },
   { value: "limited", en: "Limited", ru: "Лимитированные" },
   { value: "auctions", en: "Auctions", ru: "Аукционы" },
@@ -71,7 +72,11 @@ export function GiftCatalogBrowser({
   const catalog = useQuery({
     queryKey: ["gift-catalog", scope, category, query, sort],
     queryFn: () =>
-      api.giftCatalog({ scope: auctions ? "all" : scope, category: category ?? undefined, q: query, sort }),
+      api.giftCatalog({
+        scope: scope === "auctions" || scope === "regular" ? "all" : scope,
+        category: scope === "regular" ? "regular" : category ?? undefined,
+        q: query, sort
+      }),
     enabled: !auctions
   });
   const models = catalog.data ?? [];

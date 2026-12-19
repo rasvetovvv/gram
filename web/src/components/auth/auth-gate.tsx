@@ -44,7 +44,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       return;
     }
     if (unauthorized) {
-      clearSession();
+      clearSession(true);
       const next = pathname === "/" ? "" : `?next=${encodeURIComponent(pathname)}`;
       router.replace(`/login${next}`);
     }

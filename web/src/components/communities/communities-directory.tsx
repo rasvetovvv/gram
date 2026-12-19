@@ -95,13 +95,13 @@ export function CommunitiesDirectory() {
   return (
     <main className="mx-auto w-full max-w-[744px] pb-24 md:pb-10">
       <header className="flex items-center justify-between gap-3 px-4 pb-1 pt-4 sm:px-5">
-        <h1 className="m-0 text-[28px] font-semibold leading-tight tracking-[-0.01em] text-[#f7f7f7]">{t("Channels")}</h1>
+        <h1 className="m-0 text-[28px] font-semibold leading-tight tracking-[-0.01em] text-[#f7f7f7]">{t("Communities")}</h1>
         <button className="chn-create" type="button" onClick={() => setCreateOpen(true)}>
           <Plus size={17} /> {t("Create")}
         </button>
       </header>
       <p className="m-0 px-4 text-[14.5px] leading-[21px] text-[#8a8a8a] sm:px-5">
-        {t("Follow authors and topics — new channel posts arrive in your feed.")}
+        {t("Join a community to see its posts in your feed.")}
       </p>
 
       <div className="chn-sticky">
@@ -111,8 +111,8 @@ export function CommunitiesDirectory() {
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("Search channels")}
-            aria-label={t("Search channels")}
+            placeholder={t("Search communities")}
+            aria-label={t("Search communities")}
           />
           {query ? (
             <button type="button" className="explore-search-clear" onClick={() => setQuery("")} aria-label={t("Clear")}>
@@ -150,7 +150,7 @@ export function CommunitiesDirectory() {
       ) : communities.isError ? (
         <div className="explore-empty">
           <Users size={30} />
-          <strong>{t("Couldn't load channels")}</strong>
+          <strong>{t("Couldn't load communities")}</strong>
           <span>{messageFrom(communities.error)}</span>
           <button type="button" className="chn-follow mt-2" onClick={() => communities.refetch()}>{t("Try again")}</button>
         </div>
@@ -165,12 +165,12 @@ export function CommunitiesDirectory() {
           <div className="explore-empty">
             <Search size={30} />
             <strong>{t("Nothing found")}</strong>
-            <span>{t("Try another search or create a channel yourself.")}</span>
+            <span>{t("Try another search or create your own community.")}</span>
           </div>
         )
       ) : (
         <div className="rise-in">
-          <ExploreHead title={t("Promoted channels")} />
+          <ExploreHead title={t("Promoted communities")} />
           <div className="chn-cards">
             {promoted.map((community) => (
               <ChannelCard key={community.id} community={community} meta={subscribers(community.members_count)} onJoin={() => join(community)} pending={pending(community)} />
@@ -181,9 +181,9 @@ export function CommunitiesDirectory() {
               onClick={() => (mine.length ? setPromoteOpen(true) : setCreateOpen(true))}
             >
               <span className="chn-yours-icon"><Megaphone size={24} /></span>
-              <strong>{t("Your channel could be here")}</strong>
-              <span>{t("Create a channel and promote it for stars.")}</span>
-              <span className="chn-yours-action">{mine.length ? t("Promote a channel") : t("Create a channel")}</span>
+              <strong>{t("Your community could be here")}</strong>
+              <span>{t("Create a community and promote it for stars.")}</span>
+              <span className="chn-yours-action">{mine.length ? t("Promote a community") : t("Create a community")}</span>
             </button>
           </div>
 
@@ -227,7 +227,7 @@ export function CommunitiesDirectory() {
             ))}
           </div>
 
-          <ExploreHead title={t("New channels")} />
+          <ExploreHead title={t("New communities")} />
           <div className="chn-cards">
             {fresh.map((community) => (
               <ChannelCard key={community.id} community={community} meta={subscribers(community.members_count)} onJoin={() => join(community)} pending={pending(community)} />
@@ -368,7 +368,7 @@ export function PromoteSheet({ open, onOpenChange, channels }: { open: boolean; 
         queryClient.invalidateQueries({ queryKey: ["me"] })
       ]);
       onOpenChange(false);
-      notify(t("The channel is promoted"), { variant: "success" });
+      notify(t("Community promotion started"), { variant: "success" });
     },
     onError: (error: Error) => notify(t("Couldn't promote"), { variant: "error", detail: error.message })
   });
@@ -376,16 +376,16 @@ export function PromoteSheet({ open, onOpenChange, channels }: { open: boolean; 
     <BottomSheet
       open={open}
       onOpenChange={onOpenChange}
-      title={t("Promote a channel")}
-      description={t("Promoted channels are shown first on the channels page.")}
+      title={t("Promote a community")}
+      description={t("Promoted communities appear first in the directory.")}
       footer={
         <button className="chn-follow h-11 w-full text-[15px]" type="button" disabled={!chosen || promote.isPending} onClick={() => promote.mutate()}>
           {promote.isPending ? t("Promoting…") : `${t("Promote for")} ${PROMOTION_PRICES[days]} ★`}
         </button>
       }
     >
-      <h2 className="m-0 text-[19px] font-bold">{t("Promote a channel")}</h2>
-      <p className="mb-3 mt-1 text-[14px] text-[#949494]">{t("Promoted channels are shown first on the channels page.")}</p>
+      <h2 className="m-0 text-[19px] font-bold">{t("Promote a community")}</h2>
+      <p className="mb-3 mt-1 text-[14px] text-[#949494]">{t("Promoted communities appear first in the directory.")}</p>
       <div className="explore-card !mx-0">
         {channels.map((community) => (
           <button

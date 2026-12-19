@@ -37,7 +37,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	ticket, err := readTicket(os.Stdin)
+	ticket, accessToken, err := readProbeCredentials(os.Stdin)
 	if err != nil {
 		return err
 	}
@@ -87,6 +87,13 @@ func run() error {
 	session, err := state.Finish(serverHello, identity)
 	if err != nil {
 		return errors.New("server identity verification failed")
+	}
+	if accessToken != "" {
+		ticket, err = mintBoundTicket(http.DefaultClient, endpoint, origin, accessToken, session.ChannelBinding())
+		if err != nil {
+			return err
+		}
+		fmt.Println("wire_ticket=channel_bound")
 	}
 
 	if err := writeEnvelope(connection, session, wire.Envelope{
@@ -172,7 +179,28 @@ func run() error {
 	}); err != nil {
 		return err
 	}
-	return expectEnvelope(connection, session, "pong", nextRequestID)
+	if err := expectEnvelope(connection, session, "pong", nextRequestID); err != nil {
+		return err
+	}
+	if os.Getenv("WIRE_PROBE_EXPECT_RPC_NOT_READY") == "true" {
+		if err := writeEnvelope(connection, session, wire.Envelope{
+			Version: wire.EnvelopeVersion,
+			Type:    "rpc",
+			ID:      nextRequestID + 1,
+			Body:    map[string]any{"method": "probe"},
+		}); err != nil {
+			return err
+		}
+		reply, err := readEnvelope(connection, session)
+		if err != nil {
+			return err
+		}
+		if reply.Type != "error" || reply.ID != nextRequestID+1 || reply.Body["code"] != "NOT_READY" {
+			return errors.New("unexpected RPC readiness response")
+		}
+		fmt.Println("wire_rpc=not_ready")
+	}
+	return nil
 }
 
 func validateEndpoint(raw string) (string, error) {

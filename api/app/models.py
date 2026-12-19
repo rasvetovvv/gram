@@ -27,6 +27,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
+from app.storage_crypto import EncryptedText
 
 
 def utcnow() -> datetime:
@@ -116,6 +117,10 @@ class User(Base):
     card_frame: Mapped[str] = mapped_column(String(24), default="none")
     card_pattern: Mapped[str] = mapped_column(String(24), default="none")
     name_plate: Mapped[str] = mapped_column(String(24), default="none")
+    # Added with the GRAM app's catalog: what sits around the avatar and custom page colours.
+    profile_decoration: Mapped[str] = mapped_column(String(24), default="none")
+    theme_from: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    theme_to: Mapped[str | None] = mapped_column(String(7), nullable=True)
     # Special check-marks after the name, meme and themed (🗿, 💀, 🐸 …): up to three, seven with
     # Premium. A list of slugs; the glyphs and colours live with the client.
     name_marks: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
@@ -140,6 +145,9 @@ class AuthIdentity(Base):
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    totp_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
+    totp_last_counter: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    totp_recovery_hashes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -411,6 +419,9 @@ class ProfileStory(Base):
         DateTime(timezone=True), nullable=True, index=True
     )
     highlight: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Null on existing photo/video stories. Native text and composition layers
+    # are kept as validated data, so either client can render the same story.
+    editor_data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 
 class StoryView(Base):
@@ -511,6 +522,16 @@ class FollowRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class FeedSuppression(Base):
+    __tablename__ = "feed_suppressions"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    target_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+
+
 class UserBlock(Base):
     """
     One person refusing another: no direct chat, no message, in either direction.
@@ -550,7 +571,8 @@ class Post(Base):
     wall_owner_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    content: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(EncryptedText("post"))
+    content_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # Up to four pictures, in the order the author arranged them. `image_url` stays the first
     # of them, so every older reader of this row keeps working.
@@ -579,6 +601,7 @@ class Post(Base):
     # post's own text, as in the reference — a poll is a post that asks something, not a widget
     # with a title of its own. Votes are rows, so nothing here is a running total that can lie.
     poll_options: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    poll_duration_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # An outbound link the author attached on purpose, drawn as a card under the text.
     link_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     link_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -604,6 +627,39 @@ class Post(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+@event.listens_for(Post.content, "set")
+def _remember_post_content_length(post: Post, content: str, *_: object) -> None:
+    # Keep season tasks able to compare text length without giving the database plaintext.
+    post.content_length = len(content.strip())
+
+
+class PostPublication(Base):
+    """One client request per author, retained after deletion so retries cannot recreate it."""
+
+    __tablename__ = "post_publications"
+
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    client_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64))
+    post_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("posts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+
+class PostShareReceipt(Base):
+    """Preview has no per-share nonce. A short retry window protects the same delivery."""
+
+    __tablename__ = "post_share_receipts"
+    sender_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent: Mapped[int] = mapped_column(Integer)
 
 
 class PostView(Base):
@@ -643,7 +699,8 @@ class PostComment(Base):
         ForeignKey("posts.id", ondelete="CASCADE"), index=True
     )
     author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    content: Mapped[str] = mapped_column(String(1000))
+    content: Mapped[str] = mapped_column(EncryptedText("post-comment"))
+    content_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # A reply points at the comment it answers, which is what lets a thread collapse under it.
     parent_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("post_comments.id", ondelete="CASCADE"), nullable=True, index=True
@@ -657,6 +714,11 @@ class PostComment(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     hidden_reason: Mapped[str | None] = mapped_column(String(240), nullable=True)
+
+
+@event.listens_for(PostComment.content, "set")
+def _remember_comment_content_length(comment: PostComment, content: str, *_: object) -> None:
+    comment.content_length = len(content.strip())
 
 
 class PostCommentLike(Base):
@@ -712,13 +774,14 @@ class PostDraft(Base):
     community_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("communities.id", ondelete="CASCADE"), nullable=True
     )
-    content: Mapped[str] = mapped_column(Text, default="")
+    content: Mapped[str] = mapped_column(EncryptedText("post-draft"), default="")
     image_urls: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     video_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     file_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     file_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     poll_options: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    poll_duration_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
     link_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     link_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -865,6 +928,10 @@ class Chat(Base):
     invite_code: Mapped[str | None] = mapped_column(
         String(24), nullable=True, unique=True, index=True
     )
+    channel_handle: Mapped[str | None] = mapped_column(String(32), unique=True, index=True)
+    channel_description: Mapped[str | None] = mapped_column(String(500))
+    channel_reactions: Mapped[bool] = mapped_column(Boolean, default=True)
+    discussion_channel_id: Mapped[uuid.UUID | None] = mapped_column(unique=True, index=True)
     # Auto-delete is a property of the conversation, not of one reader: both sides watch the
     # same messages disappear. Zero means off, which is what every existing chat gets.
     autodelete_seconds: Mapped[int] = mapped_column(Integer, default=0)
@@ -878,6 +945,7 @@ class ChatMember(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     chat_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    is_channel_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     last_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # What the other members are told, while the reader reads unseen (Premium «Нечиталка»).
     # None means the same as `last_read_at`; a value is the read point frozen until the reader
@@ -924,6 +992,16 @@ class ChatFolderItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ChatSendReceipt(Base):
+    __tablename__ = "chat_send_receipts"
+
+    message_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    chat_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("chats.id", ondelete="CASCADE"), index=True
+    )
+    sender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+
+
 class Message(Base):
     __tablename__ = "messages"
 
@@ -932,7 +1010,13 @@ class Message(Base):
         ForeignKey("chats.id", ondelete="CASCADE"), index=True
     )
     sender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    content: Mapped[str] = mapped_column(Text)
+    # The account remains the author for moderation, edits and delivery receipts.
+    # NULL keeps existing broadcasts under their channel name.
+    published_as_self: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    forwarded_channel: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content: Mapped[str] = mapped_column(EncryptedText("chat-message"))
+    premium_gift_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    premium_gift_stars: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # An attached image sits beside the text rather than inside it, so a picture and its
     # caption stay one message.
     media_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -1579,6 +1663,7 @@ class Gift(Base):
     # the upgrade fee rolls all three from the real pools, which is the moment it becomes a
     # collectible. Null means still plain, and `model_name` is empty while that holds.
     upgraded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    regular_paid_stars: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Set by the owner to sell outright. A listed item can be bought with one action instead
     # of only receiving offers, which is the difference between a market and a bid box.
     sale_price_stars: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -1601,13 +1686,15 @@ class Gift(Base):
 @event.listens_for(Gift.owner_id, "set")
 def _gift_leaves_its_channel(target: Gift, value: Any, oldvalue: Any, _initiator: Any) -> None:
     """
-    A gift that changes hands stops being shown on the old owner's channel.
-
-    Sales, offers, auctions, transfers and claims all move a gift by setting its owner, so this
-    one hook covers every road out instead of each of them remembering to.
+    A gift keeps its identity and history. Its previous owner's channel, pin, visibility
+    and offer preferences belong to that owner. Apply normal collection defaults only
+    on a real change of owner, never on creation, a refresh or a same-owner assignment.
     """
     if oldvalue is not None and value != oldvalue and isinstance(oldvalue, uuid.UUID):
         target.community_id = None
+        target.pinned_at = None
+        target.hidden_in_profile = False
+        target.offers_disabled = False
 
 
 class GiftModel(Base):
@@ -1627,6 +1714,7 @@ class GiftModel(Base):
     )
     price_stars: Mapped[int] = mapped_column(Integer, default=25)
     edition_size: Mapped[int] = mapped_column(Integer, default=1000)
+    last_regular_serial: Mapped[int | None] = mapped_column(Integer, nullable=True)
     model_name: Mapped[str] = mapped_column(String(80), default="Original")
     backdrop: Mapped[str] = mapped_column(String(80), default="Midnight")
     symbol: Mapped[str] = mapped_column(String(80), default="GRAM")
@@ -1808,6 +1896,28 @@ class SeasonPass(Base):
     bought_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PaydayWallet(Base):
+    """Non-transferable coupons, separate from the Stars wallet."""
+
+    __tablename__ = "payday_wallets"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    tickets: Mapped[int] = mapped_column(Integer, default=0)
+    streak: Mapped[int] = mapped_column(Integer, default=0)
+    last_claim_day: Mapped[date | None] = mapped_column(Date, nullable=True)
+    premium_grace_used: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SeasonInventory(Base):
+    """A season row that serializes purchases before they check remaining full passes."""
+
+    __tablename__ = "season_inventory"
+
+    season: Mapped[str] = mapped_column(String(32), primary_key=True)
+
+
 class SeasonProgress(Base):
     """A person's experience in a season — shared by the full pass and Lite, as the tasks are."""
 
@@ -1922,7 +2032,7 @@ class Notification(Base):
     kind: Mapped[NotificationKind] = mapped_column(
         Enum(NotificationKind, native_enum=False, length=20)
     )
-    text: Mapped[str] = mapped_column(String(240))
+    text: Mapped[str] = mapped_column(EncryptedText("notification"))
     entity_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(

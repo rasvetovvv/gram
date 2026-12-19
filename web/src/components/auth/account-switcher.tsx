@@ -184,7 +184,7 @@ export function AccountSwitcher({ variant }: { variant: "login" | "app" }) {
         onClick={() => {
           if (variant === "app") {
             // The current account stays parked, so this adds one rather than replacing it.
-            clearSession();
+            clearSession(true);
             queryClient.clear();
           }
           router.replace("/login");

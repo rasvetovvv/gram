@@ -10,7 +10,7 @@ import {
   EyeOff,
   BellOff,
   Bookmark,
-  Copy,
+  Link2,
   Eye,
   Flag,
   Heart,
@@ -20,9 +20,10 @@ import {
   Pin,
   PinOff,
   Repeat2,
-  Send,
+  Share2,
   Star,
-  Trash2
+  Trash2,
+  UserMinus
 } from "@/components/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -47,6 +48,8 @@ import { PostGallery } from "./post-gallery";
 import { PostLinkCard } from "./post-link-card";
 import { PostMusicCard, useRecordView } from "./post-music";
 import { PostPoll } from "./post-poll";
+import { PostViewers } from "./post-viewers";
+import { PostShare } from "./post-share";
 import { PostBackdrop } from "./post-backdrop";
 import { useLocale } from "@/lib/i18n";
 import { POSTER_MAX_LENGTH } from "@/lib/post-backgrounds";
@@ -68,15 +71,20 @@ const MUSIC_LINK = /https?:\/\/(?:www\.|on\.|m\.)?soundcloud\.com\/\S+/gi;
 export function PostCard({
   post,
   showPinned = false,
-  openOnClick = true
+  openOnClick = true,
+  feedControls = false
 }: {
   post: Post;
   priority?: boolean;
   showPinned?: boolean;
   /** Off on the post's own page, where there is nowhere further to open. */
   openOnClick?: boolean;
+  feedControls?: boolean;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const [viewersOpen, setViewersOpen] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const viewersLabel = locale === "ru" ? "Кто смотрел" : "Who viewed this post";
   const queryClient = useQueryClient();
   const router = useRouter();
   const viewRef = useRecordView(post.id);
@@ -95,6 +103,23 @@ export function PostCard({
   const [report, setReport] = useState({ open: false, seq: 0 });
   const [stars, setStars] = useState({ open: false, seq: 0 });
   const { data: me } = useQuery({ queryKey: ["me"], queryFn: api.currentUser });
+  const [menuOpen, setMenuOpen] = useState(false);
+  const suppressions = useQuery({ queryKey: ["feed-suppressions"], queryFn: api.feedSuppressions, enabled: menuOpen && !feedControls });
+  const messageAuthor = useMutation({
+    mutationFn: () => api.directChat(post.author.username),
+    onSuccess: (chat) => router.push(`/chats?chat=${chat.id}`),
+    onError: (error: Error) => notify(t("Couldn't open chat"), { variant: "error", detail: error.message })
+  });
+  const suppress = useMutation({
+    mutationFn: ({ kind, hidden }: { kind: "post" | "author"; hidden: boolean }) =>
+      api.setFeedSuppression(kind, kind === "post" ? post.id : post.author.id, hidden),
+    onSuccess: (_result, { hidden }) => {
+      void queryClient.invalidateQueries({ queryKey: ["feed"] });
+      void queryClient.invalidateQueries({ queryKey: ["feed-suppressions"] });
+      notify(t(hidden ? "Hidden from your feed" : "Shown in your feed again"), { variant: "success" });
+    },
+    onError: (error: Error) => notify(t("Couldn't change this"), { variant: "error", detail: error.message })
+  });
   const isMine = post.can_edit ?? Boolean(me && me.id === post.author.id);
   const pictures = post.image_urls?.length
     ? post.image_urls
@@ -281,7 +306,7 @@ export function PostCard({
     }
   }
 
-  const item = "flex min-h-10 cursor-pointer items-center gap-3 rounded-[13px] px-3 text-sm outline-none focus:bg-[#27272a]";
+  const item = "activity-menu-item";
 
   /**
    * The whole card opens the post, the way the reference's does — except where the reader is
@@ -427,11 +452,11 @@ export function PostCard({
             {post.edited_at ? ` · ${t("edited")}` : ""}
           </span>
           </div>
-          <DropdownMenu.Root>
+          <DropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenu.Trigger asChild>
               <button
-                className="-mr-1 -mt-1 inline-flex items-center justify-center rounded-full p-1 text-[var(--dim)] transition hover:bg-[var(--surface-raised)] hover:text-[var(--ink)]"
-                aria-label="Post actions"
+                className="-mr-1 -mt-1 inline-flex size-9 items-center justify-center rounded-full text-[var(--dim)] transition hover:bg-[var(--surface-raised)] hover:text-[var(--ink)] data-[state=open]:ring-1 data-[state=open]:ring-[var(--muted)]"
+                aria-label={t("Post actions")}
               >
                 <MoreHorizontal size={20} />
               </button>
@@ -439,13 +464,25 @@ export function PostCard({
             <DropdownMenu.Portal>
               <DropdownMenu.Content
                 align="end"
-                sideOffset={6}
-                className="z-[90] min-w-56 rounded-[18px] bg-[#17171d] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,.5)]"
+                sideOffset={5}
+                collisionPadding={10}
+                className="activity-menu"
               >
+                {!post.scheduled && !post.hidden_at && (
+                  <DropdownMenu.Item className={item} onSelect={() => setSharing(true)}>
+                    <MessageCircle size={17} />
+                    {locale === "ru" ? "Отправить в чат" : "Send to chat"}
+                  </DropdownMenu.Item>
+                )}
                 <DropdownMenu.Item className={item} onSelect={sharePost}>
-                  <Send size={17} />
-                  Share…
+                  <Share2 size={17} />
+                  {t("Share…")}
                 </DropdownMenu.Item>
+                {!isMine && !channel ? (
+                  <DropdownMenu.Item className={item} disabled={messageAuthor.isPending} onSelect={() => messageAuthor.mutate()}>
+                    <MessageCircle size={17} />{t("Message author")}
+                  </DropdownMenu.Item>
+                ) : null}
                 <DropdownMenu.Item
                   className={item}
                   onSelect={() =>
@@ -454,20 +491,46 @@ export function PostCard({
                       .then(() => notify("Link copied", { variant: "success" }))
                   }
                 >
-                  <Copy size={17} />
-                  Copy link
+                  <Link2 size={17} />
+                  {t("Copy link")}
                 </DropdownMenu.Item>
                 <DropdownMenu.Item className={item} onSelect={() => bookmark.mutate()}>
                   <Bookmark size={17} fill={post.is_bookmarked ? "currentColor" : "none"} />
-                  {post.is_bookmarked ? "Remove from saved" : "Save"}
+                  {t(post.is_bookmarked ? "Remove from saved" : "Save")}
                 </DropdownMenu.Item>
                 <DropdownMenu.Item className={item} onSelect={() => mute.mutate()}>
                   {post.is_muted ? <Bell size={17} /> : <BellOff size={17} />}
-                  {post.is_muted ? "Turn on notifications" : "Turn off notifications"}
+                  {t(post.is_muted ? "Turn on notifications" : "Turn off notifications")}
                 </DropdownMenu.Item>
-                <DropdownMenu.Separator className="mx-2 my-1.5 h-px bg-[var(--line)]" />
+                {!isMine && (feedControls || suppressions.data?.posts.includes(post.id)) ? (
+                  <DropdownMenu.Item className={item} disabled={suppress.isPending} onSelect={() => suppress.mutate({ kind: "post", hidden: feedControls })}>
+                    {feedControls ? <EyeOff size={17} /> : <Eye size={17} />}
+                    {locale === "ru"
+                      ? (feedControls ? "Неинтересно" : "Вернуть пост в ленту")
+                      : (feedControls ? "Not interested" : "Show this post in my feed")}
+                  </DropdownMenu.Item>
+                ) : null}
+                {!isMine && !channel && (feedControls || suppressions.data?.authors.includes(post.author.id)) ? (
+                  <DropdownMenu.Item
+                    className={item}
+                    disabled={suppress.isPending}
+                    onSelect={() => suppress.mutate({ kind: "author", hidden: feedControls })}
+                  >
+                    {feedControls ? <UserMinus size={17} /> : <Eye size={17} />}
+                    {feedControls
+                      ? (locale === "ru" ? "Скрыть автора из ленты" : "Hide author from my feed")
+                      : (locale === "ru" ? "Вернуть автора в ленту" : "Show author in my feed")}
+                  </DropdownMenu.Item>
+                ) : null}
+                <DropdownMenu.Separator className="activity-menu-separator" />
                 {isMine ? (
                   <>
+                    {!post.scheduled && (
+                      <DropdownMenu.Item className={item} onSelect={() => setViewersOpen(true)}>
+                        <Eye size={17} />
+                        {viewersLabel}
+                      </DropdownMenu.Item>
+                    )}
                     <DropdownMenu.Item className={item} onSelect={() => pin.mutate()}>
                       {post.is_pinned ? <PinOff size={17} /> : <Pin size={17} />}
                       {post.is_pinned ? "Unpin" : "Pin"}
@@ -657,14 +720,23 @@ export function PostCard({
                 ) : null}
               </button>
             )}
-            <span
-              className="ml-0.5 inline-flex items-center gap-1 pr-0.5"
-              title="Views"
-              aria-label={`Views: ${post.views_count ?? 0}`}
-            >
-              <Eye size={18} />
-              <span className="text-[13px] font-medium tabular-nums">{post.views_count ?? 0}</span>
-            </span>
+            {isMine && !post.scheduled ? (
+              <button
+                type="button"
+                className="ml-0.5 inline-flex min-h-10 items-center gap-1 rounded-full px-1 hover:text-[var(--link)]"
+                title={viewersLabel}
+                aria-label={`${viewersLabel}, ${post.views_count ?? 0}`}
+                onClick={() => setViewersOpen(true)}
+              >
+                <Eye size={18} />
+                <span className="text-[13px] font-medium tabular-nums">{post.views_count ?? 0}</span>
+              </button>
+            ) : (
+              <span className="ml-0.5 inline-flex items-center gap-1 pr-0.5" title={t("Views")}>
+                <Eye size={18} />
+                <span className="text-[13px] font-medium tabular-nums">{post.views_count ?? 0}</span>
+              </span>
+            )}
           </div>
         </footer>
       </div>
@@ -725,6 +797,10 @@ export function PostCard({
         </Dialog.Portal>
       </Dialog.Root>
       {/* Keyed so each visit starts from what the post says now. */}
+      {sharing && <PostShare postId={post.id} onOpenChange={setSharing} />}
+      {isMine && viewersOpen && (
+        <PostViewers postId={post.id} title={viewersLabel} onOpenChange={setViewersOpen} />
+      )}
       <PostEditSheet
         key={`edit-${edit.seq}`}
         post={post}

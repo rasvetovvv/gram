@@ -105,13 +105,12 @@ export function CoverGiftsSheet({
       notify("Couldn’t clear cover", { variant: "error", detail: error.message })
   });
 
-  const cover = profile.cover_gifts ?? [];
   const isPremium = Boolean(profile.is_premium);
   const source = owned.data ?? gifts;
   const filled = new Map(
-    COVER_SLOTS.map((slot, index) => [
+    COVER_SLOTS.map((slot) => [
       slot,
-      source.find((gift) => gift.showcased_as === slot) ?? cover[index]
+      source.find((gift) => !gift.hidden_in_profile && gift.showcased_as === slot)
     ])
   );
   const filledCount = [...filled.values()].filter(Boolean).length;

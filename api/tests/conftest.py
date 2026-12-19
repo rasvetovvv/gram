@@ -9,6 +9,9 @@ from pathlib import Path
 os.environ.setdefault("EMAIL_AUTH_ENABLED", "true")
 os.environ.setdefault("EMAIL_OTP_BYPASS", "true")
 os.environ.setdefault("EMAIL_OTP_SECRET", "test-only-email-otp-secret-0123456789abcdef")
+os.environ.setdefault("JWT_SECRET", "test-only-session-secret-0123456789abcdef")
+os.environ.setdefault("COOKIE_SECURE", "false")
+os.environ.setdefault("ENABLE_INTERNAL_LEDGER_TOPUPS", "true")
 
 import pytest
 import pytest_asyncio
@@ -63,6 +66,7 @@ async def client(
 
     monkeypatch.setattr(main_module, "MEDIA_ROOT", tmp_path / "media")
     main_module._LEGAL_REPORT_WINDOWS.clear()
+    main_module._AUTH_SEND_WINDOWS.clear()
     app.dependency_overrides[get_session] = override_session
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as test_client:

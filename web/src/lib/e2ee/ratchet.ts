@@ -12,14 +12,17 @@
 import {
   AEAD_KEY_LEN,
   AEAD_NONCE_LEN,
+  DH_PUBLIC_LEN,
   aeadOpen,
   aeadSeal,
   concatBytes,
+  constantTimeEqual,
   diffieHellman,
   fromBase64 as unb64,
   generateDhKeyPair,
   hkdfSha256,
   hmacSha256,
+  isWireCounter,
   toBase64 as b64,
   type KeyPair
 } from "./primitives";
@@ -167,27 +170,52 @@ export class DoubleRatchet {
 
   encrypt(plaintext: Uint8Array): RatchetMessage {
     if (!this.sendingChain) throw new Error("e2ee: sending chain not initialised");
+    if (!isWireCounter(this.sendingChain.index + 1)) throw new Error("e2ee: sending chain exhausted");
     const { messageKey, next } = DoubleRatchet.advanceChain(this.sendingChain);
     const header: RatchetHeader = {
       dhPublic: this.selfKeyPair.publicKey,
       previousChainLength: this.previousSendingChainLength,
       messageNumber: this.sendingChain.index
     };
-    this.sendingChain = next;
-    this.sentCount += 1;
     if (messageKey.length !== AEAD_KEY_LEN) throw new Error("e2ee: bad message key length");
     const ad = concatBytes(this.associatedData, DoubleRatchet.header(header));
     const ciphertext = aeadSeal(messageKey, DoubleRatchet.nonce(), plaintext, ad);
+    this.sendingChain = next;
+    this.sentCount += 1;
     return { header, ciphertext };
   }
 
   decrypt(message: RatchetMessage): Uint8Array {
-    const cached = this.trySkipped(message);
-    if (cached) return cached;
+    const { dhPublic, previousChainLength, messageNumber } = message.header;
+    if (
+      dhPublic.length !== DH_PUBLIC_LEN ||
+      !isWireCounter(previousChainLength) ||
+      !isWireCounter(messageNumber)
+    ) {
+      throw new Error("e2ee: invalid ratchet header");
+    }
+    const ad = concatBytes(this.associatedData, DoubleRatchet.header(message.header));
+    const id = skipKey(dhPublic, messageNumber);
+    const skipped = this.skipped.get(id);
+    if (skipped) {
+      const plaintext = aeadOpen(skipped, DoubleRatchet.nonce(), message.ciphertext, ad);
+      this.skipped.delete(id);
+      return plaintext;
+    }
 
+    // Chain and key changes replace their values. Copy the mutable skipped-key map so nothing
+    // from an unauthenticated message can change the active ratchet.
+    const next = new DoubleRatchet(this.rootKey, this.selfKeyPair, this.remotePublic, this.associatedData);
+    Object.assign(next, this, { skipped: new Map(this.skipped) });
+    const plaintext = next.decryptNext(message, ad);
+    Object.assign(this, next);
+    return plaintext;
+  }
+
+  private decryptNext(message: RatchetMessage, ad: Uint8Array): Uint8Array {
     const isNewRatchetKey =
       this.remotePublic === null ||
-      skipKey(this.remotePublic, 0) !== skipKey(message.header.dhPublic, 0);
+      !constantTimeEqual(this.remotePublic, message.header.dhPublic);
 
     if (isNewRatchetKey) {
       this.skipReceiving(message.header.previousChainLength);
@@ -196,20 +224,13 @@ export class DoubleRatchet {
     this.skipReceiving(message.header.messageNumber);
 
     if (!this.receivingChain) throw new Error("e2ee: receiving chain not initialised");
+    if (message.header.messageNumber < this.receivingChain.index) {
+      throw new Error("e2ee: message key already consumed");
+    }
     const { messageKey, next } = DoubleRatchet.advanceChain(this.receivingChain);
     this.receivingChain = next;
     this.receivedCount += 1;
-    const ad = concatBytes(this.associatedData, DoubleRatchet.header(message.header));
     return aeadOpen(messageKey, DoubleRatchet.nonce(), message.ciphertext, ad);
-  }
-
-  private trySkipped(message: RatchetMessage): Uint8Array | null {
-    const id = skipKey(message.header.dhPublic, message.header.messageNumber);
-    const key = this.skipped.get(id);
-    if (!key) return null;
-    this.skipped.delete(id);
-    const ad = concatBytes(this.associatedData, DoubleRatchet.header(message.header));
-    return aeadOpen(key, DoubleRatchet.nonce(), message.ciphertext, ad);
   }
 
   private skipReceiving(until: number): void {

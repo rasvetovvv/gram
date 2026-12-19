@@ -35,7 +35,7 @@ export function GiftChannelFold({ gift, mine }: { gift: Gift; mine: boolean }) {
       <section className="gift-fold">
         <h3 className="gift-fold-title">
           <Megaphone size={17} className="text-[var(--link)]" />
-          {t("Shown in the channel")}
+          {t("Shown in the community")}
         </h3>
         <div className="mt-2.5 flex items-center gap-2">
           <Link href={`/c/${gift.community_slug}`} className="min-w-0 flex-1 truncate font-semibold text-[var(--link)]">
@@ -61,13 +61,13 @@ export function GiftChannelFold({ gift, mine }: { gift: Gift; mine: boolean }) {
     <section className="gift-fold">
       <h3 className="gift-fold-title">
         <Megaphone size={17} className="text-[var(--link)]" />
-        {t("Show in a channel")}
+        {t("Show in a community")}
       </h3>
       <p className="gift-popup-hint mt-1.5">
-        {t("It appears on the channel's «Gifts» tab while it is yours.")}
+        {t("The gift appears in the community while you own it.")}
       </p>
       {own.length > 1 ? (
-        <div className="mt-2.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("Channel")}>
+        <div className="mt-2.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("Community")}>
           {own.map((channel) => (
             <button
               key={channel.slug}
@@ -94,7 +94,7 @@ export function GiftChannelFold({ gift, mine }: { gift: Gift; mine: boolean }) {
           ? "…"
           : own.length === 1
             ? `${t("Show in")} «${own[0].title ?? own[0].name}»`
-            : t("Show in the channel")}
+            : t("Display in this community")}
       </button>
       {update.error ? <p className="gift-popup-error">{update.error.message}</p> : null}
     </section>

@@ -1,11 +1,11 @@
+import { clearChatOutbox } from "./chat-outbox";
 import type { User } from "./types";
 
 /**
  * The accounts this browser has signed into, for the account switcher.
  *
  * Sessions live in httpOnly cookies, so the roster cannot hold anything that authenticates:
- * it stores only what is needed to draw a row — handle, name, avatar — and switching asks for
- * the password again. Storing a credential here would trade the whole point of httpOnly away.
+ * it stores only the handle, name and avatar. A parked session uses its own HttpOnly cookie.
  */
 export type RememberedAccount = {
   id: string;
@@ -67,5 +67,6 @@ export function rememberAccount(user: User) {
 }
 
 export function forgetAccount(id: string) {
+  clearChatOutbox(id);
   write(read().filter((item) => item.id !== id));
 }

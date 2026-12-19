@@ -52,6 +52,11 @@ export type GiftArtProps = {
 /** Below this the tiled pattern and the sparkles turn to mud, so small marks skip them. */
 const DETAIL_SIZE = 40;
 const SPARKLE_SIZE = 72;
+const REGULAR_ART = new Map([
+  ["regular-heart", "❤️"], ["regular-bear", "🧸"], ["regular-rose", "🌹"],
+  ["regular-bouquet", "💐"], ["regular-cake", "🎂"], ["regular-rocket", "🚀"],
+  ["regular-trophy", "🏆"], ["regular-ring", "💍"]
+]);
 
 const SPARKLES: [number, number, number, number][] = [
   [18, 24, 5, 0],
@@ -183,17 +188,18 @@ export function GiftArt({
 }: GiftArtProps) {
   const reduceMotion = useReducedMotion();
   const [playing, setPlaying] = useState<string | null>(null);
+  const emoji = design ? REGULAR_ART.get(design) : undefined;
   const centre = accent || "#1c1c26";
   const edge = backdropEdge || "#08080a";
   const tier: GiftRarityName = rarity ?? "rare";
   // A plain gift has nothing rolled: no symbol behind it, no sparkles, and the sticker is the
   // design's own rather than a model of it.
-  const detailed = upgraded && !bare && size >= DETAIL_SIZE;
-  const sparkles = upgraded && !bare && size >= SPARKLE_SIZE ? SPARKLE_COUNT[tier] : 0;
+  const detailed = !emoji && upgraded && !bare && size >= DETAIL_SIZE;
+  const sparkles = !emoji && upgraded && !bare && size >= SPARKLE_SIZE ? SPARKLE_COUNT[tier] : 0;
   const symbol = detailed ? giftSymbolUrl(design ?? "", pattern) : null;
   const worn = upgraded ? model : null;
-  const still = giftStickerUrl(design ?? "", worn, "png", size > 128 ? 256 : 128);
-  const motion = animated && !reduceMotion ? giftStickerUrl(design ?? "", worn, "tgs") : null;
+  const still = emoji ? null : giftStickerUrl(design ?? "", worn, "png", size > 128 ? 256 : 128);
+  const motion = !emoji && animated && !reduceMotion ? giftStickerUrl(design ?? "", worn, "tgs") : null;
   /*
    * Which animation is actually on screen, by url rather than a bare boolean. Remembering the
    * url means hover can end and start again without resetting anything during render, and a
@@ -226,6 +232,7 @@ export function GiftArt({
         />
       ) : null}
       <span className="absolute grid place-items-center" style={{ inset }}>
+        {emoji ? <span className="leading-none" style={{ fontSize: Math.floor(size * 0.6) }}>{emoji}</span> : null}
         {/*
           One still, mounted for the life of the tile and never swapped for another element.
           It used to live inside the "is it animating" branch, so pointing at a gift replaced

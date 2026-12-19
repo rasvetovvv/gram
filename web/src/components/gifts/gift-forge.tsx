@@ -442,7 +442,7 @@ export function GiftCraftSheet({
   // What was on the anvil when the forge started. The collection refreshes the moment the server
   // answers — the gifts are gone from it — and the animation must keep showing them until it ends.
   const [frozen, setFrozen] = useState<(Gift | null)[] | null>(null);
-  const available = (mine.data ?? []).filter((gift) => !gift.is_listed && !gift.sale_price_stars);
+  const available = (mine.data ?? []).filter((gift) => gift.category !== "regular" && !gift.is_listed && !gift.sale_price_stars);
   const byId = new Map(available.map((gift) => [gift.id, gift]));
   const placed = frozen ?? slots.map((id) => (id ? byId.get(id) ?? null : null));
   const chosen = placed.filter(Boolean) as Gift[];

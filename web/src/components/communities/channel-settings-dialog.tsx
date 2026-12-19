@@ -38,7 +38,7 @@ export function ChannelSettingsDialog({
         <Dialog.Overlay className="nc-overlay" />
         <Dialog.Content className="nc-panel cs-panel" aria-describedby={undefined}>
           <ChannelSettingsForm community={community} onClose={() => onOpenChange(false)} />
-          <Dialog.Title className="sr-only">{t("Channel settings")}</Dialog.Title>
+          <Dialog.Title className="sr-only">{t("Community settings")}</Dialog.Title>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -72,7 +72,7 @@ function ChannelSettingsForm({ community, onClose }: { community: Community; onC
     mutationFn: () => socialApi.updateCommunity(community.slug, { ...form, title: form.title.trim() }),
     onSuccess: async () => {
       await refresh();
-      notify(t("Channel updated"), { variant: "success" });
+      notify(t("Community updated"), { variant: "success" });
       onClose();
     },
     onError: (error: Error) => notify(t("Couldn't save"), { variant: "error", detail: error.message })
@@ -102,7 +102,7 @@ function ChannelSettingsForm({ community, onClose }: { community: Community; onC
           {t("Cancel")}
         </button>
         <span className="cs-title" aria-hidden>
-          {t("Channel settings")}
+          {t("Community settings")}
         </span>
         <button
           type="button"
@@ -135,7 +135,7 @@ function ChannelSettingsForm({ community, onClose }: { community: Community; onC
           <button
             type="button"
             className="cs-avatar"
-            aria-label={t("Change channel picture")}
+            aria-label={t("Change community picture")}
             disabled={pending === "avatar"}
             onClick={() => avatarInput.current?.click()}
           >
@@ -167,7 +167,7 @@ function ChannelSettingsForm({ community, onClose }: { community: Community; onC
         </div>
 
         <label className="cs-field">
-          <span className="cs-label">{t("Channel title")}</span>
+          <span className="cs-label">{t("Community title")}</span>
           <input className="cs-input" maxLength={100} {...field("title")} />
         </label>
         <div className="cs-field">
@@ -300,8 +300,8 @@ function ChannelAddresses({ community, refresh }: { community: Community; refres
       </div>
       <p className="cs-note">
         {attachable.length
-          ? t("Your free usernames can open this channel too: /c/alias.")
-          : t("Extra addresses are usernames you own. Claim or buy one on the market, and it can open this channel as /c/alias.")}
+          ? t("You can also use your available usernames as /c/alias links.")
+          : t("Claim a username on the market to add a /c/alias link to this community.")}
       </p>
     </div>
   );

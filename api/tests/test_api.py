@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -10,12 +12,13 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import event, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app import giftart
 from app import main as main_module
 from app.config import REFRESH_GRACE_SECONDS
+from app.db import Base, _unicode_lower, get_session
 from app.main import utcnow
 from app.models import (
     AuthIdentity,
@@ -31,6 +34,9 @@ from app.models import (
     PendingRegistration,
     Referral,
     RefreshSession,
+    SeasonClaim,
+    SeasonPass,
+    SeasonProgress,
     StarPurchase,
     StarWallet,
     User,
@@ -459,6 +465,38 @@ async def test_feed_follow_comments_bookmarks_reposts_and_direct_chat(client: As
     )
     assert sent.status_code == 201
     assert (await client.delete("/api/users/artem/follow")).json()["is_following"] is False
+
+
+async def test_feed_suppressions_can_be_restored_and_only_affect_the_reader(
+    client: AsyncClient,
+) -> None:
+    await register_partner(client, "feedreader")
+    await login_demo(client)
+    feed = (await client.get("/api/feed")).json()
+    post = next(item for item in feed if item["author"]["username"] == "artem")
+    post_id = post["id"]
+    author_id = post["author"]["id"]
+    post_path = f"/api/feed/suppressions/post/{post_id}"
+    author_path = f"/api/feed/suppressions/author/{author_id}"
+
+    assert (await client.put(post_path)).status_code == 200
+    assert (await client.put(post_path)).status_code == 200
+    assert post_id not in {item["id"] for item in (await client.get("/api/feed")).json()}
+    assert post_id in {item["id"] for item in (await client.get("/api/feed?author=artem")).json()}
+    assert (await client.delete(post_path)).status_code == 200
+    assert (await client.put(author_path)).status_code == 200
+    assert author_id not in {
+        item["author"]["id"] for item in (await client.get("/api/feed")).json()
+    }
+
+    await login_as(client, "feedreader")
+    assert (await client.get("/api/feed/suppressions")).json() == {"posts": [], "authors": []}
+    assert post_id in {item["id"] for item in (await client.get("/api/feed")).json()}
+
+    await login_demo(client)
+    assert (await client.get("/api/feed/suppressions")).json()["authors"] == [author_id]
+    assert (await client.delete(author_path)).status_code == 200
+    assert post_id in {item["id"] for item in (await client.get("/api/feed")).json()}
 
 
 async def test_stars_ledger_and_creator_subscription_are_atomic(client: AsyncClient) -> None:
@@ -1846,11 +1884,24 @@ async def test_premium_gift_names_every_refusal(client: AsyncClient) -> None:
     assert sent.json()["price_stars"] == 750
     assert sent.json()["gifted_by"]["username"] == "giver"
     assert (await client.get("/api/stars/wallet")).json()["balance"] == before - 750
+    chats = (await client.get("/api/chats")).json()
+    chat = next(item for item in chats if (item.get("participant") or {}).get("username") == "maya")
+    chat_id = chat["id"]
+    cards = (await client.get(f"/api/chats/{chat_id}/messages")).json()
+    card = next(item for item in cards if item.get("premium_gift"))
+    assert card["premium_gift"]["price_stars"] == 750
+    assert card["premium_gift"]["days"] > 0
+    assert card["is_mine"]
+    assert (await client.patch(
+        f"/api/chats/{chat_id}/messages/{card['id']}", json={"content": "fake receipt"}
+    )).status_code == 409
 
     # A second present would be wasted, so the refusal carries the date it runs out.
     again = await client.post("/api/premium/gift", json={"username": "maya"})
     assert again.status_code == 409
     assert "уже есть Premium до" in again.json()["detail"]
+    again_cards = (await client.get(f"/api/chats/{chat_id}/messages")).json()
+    assert len([item for item in again_cards if item.get("premium_gift")]) == 1
 
 
 async def test_gift_catalog_purchase_mints_serials_and_charges_stars(client: AsyncClient) -> None:
@@ -2158,6 +2209,9 @@ async def test_gifts_sent_to_a_channel_show_on_it_while_the_owner_keeps_them(
     assert back.json()["community_slug"] == "gift_channel"
 
     # Given away, it leaves the channel with its old owner.
+    await client.post("/api/stars/top-up", json={"amount": 1000})
+    upgraded = await client.post(f"/api/gifts/{gift['id']}/upgrade")
+    assert upgraded.status_code == 200, upgraded.text
     moved = await client.post(
         f"/api/gifts/{gift['id']}/transfer", json={"to_username": "bidder_two"}
     )
@@ -2438,6 +2492,141 @@ async def test_winter_pass_levels_tasks_gifts_and_limit(
     late = await client.post("/api/pass/buy", json={"product": "full"})
     assert late.status_code == 409
     assert "закончились" in late.json()["detail"]
+
+
+async def test_winter_pass_wardrobe_backs_up_paid_levels_and_stays_selectable(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import season_pass as winter
+
+    now = utcnow()
+    monkeypatch.setattr(winter, "SEASON_STARTS", now - timedelta(days=30))
+    monkeypatch.setattr(winter, "SEASON_ENDS", now - timedelta(days=1))
+    await register_partner(client, "wardrobe_holder")
+    await login_as(client, "wardrobe_holder")
+
+    locked = await client.patch("/api/users/me", json={"card_frame": "winter"})
+    assert locked.status_code == 402
+
+    holder = await db_session.scalar(select(User).where(User.username == "wardrobe_holder"))
+    assert holder is not None
+    db_session.add(SeasonPass(user_id=holder.id, season=winter.SEASON_KEY, track="full"))
+    db_session.add(
+        SeasonProgress(user_id=holder.id, season=winter.SEASON_KEY, xp=15 * winter.XP_PER_LEVEL)
+    )
+    db_session.add_all(
+        [
+            SeasonClaim(user_id=holder.id, season=winter.SEASON_KEY, key=f"reward:full:{level}")
+            for level in range(1, 16)
+        ]
+    )
+    await db_session.commit()
+
+    before = (await client.get("/api/stars/wallet")).json()["balance"]
+    for _ in range(2):
+        response = await client.get("/api/pass")
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert page["open"] is False
+        assert page["level_full"] == 15
+        assert [item["claimed"] for item in page["full_activation"]] == [True, True]
+        winter_frame = page["full_track"][14]["cosmetics"][0]
+        assert (winter_frame["slug"], winter_frame["slot"], winter_frame["claimed"]) == (
+            "winter", "card_frame", True
+        )
+        assert page["full_track"][99]["cosmetics"][0]["claimed"] is False
+        assert (await client.get("/api/stars/wallet")).json()["balance"] == before
+
+    wardrobe = (await client.get("/api/users/me")).json()["unlocked_pass_styles"]
+    assert set(wardrobe) == {"card_frame:winter", "name_effect:shimmer", "name_font:comfortaa"}
+    equipped = await client.patch(
+        "/api/users/me",
+        json={"card_frame": "winter", "name_effect": "shimmer", "name_font": "comfortaa"},
+    )
+    assert equipped.status_code == 200, equipped.text
+    assert equipped.json()["card_frame"] == "winter"
+    assert (await client.patch("/api/users/me", json={"card_frame": "gold"})).status_code == 402
+
+    badges = (await client.get("/api/users/me/badges")).json()
+    earned_badges = {offer["badge"]["slug"] for offer in badges["badges"] if offer["earned"]}
+    assert "pass-winter" in earned_badges
+    displayed = await client.put("/api/users/me/badges", json={"slugs": ["pass-winter"]})
+    assert displayed.status_code == 200, displayed.text
+    assert displayed.json()["badges"][0]["slug"] == "pass-winter"
+    assert (await client.get("/api/users/me")).json()["unlocked_pass_styles"] == wardrobe
+
+
+async def test_winter_pass_serializes_last_sale_and_reward_settlement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import season_pass as winter
+    from app.seed import seed_database
+
+    now = utcnow()
+    monkeypatch.setattr(winter, "SEASON_STARTS", now - timedelta(days=1))
+    monkeypatch.setattr(winter, "SEASON_ENDS", now + timedelta(days=30))
+    monkeypatch.setattr(winter, "SEASON_MAX_PASSES", 1)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'pass.db').as_posix()}")
+    event.listen(engine.sync_engine, "connect", _unicode_lower)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def override_session() -> AsyncIterator[AsyncSession]:
+        async with sessions() as session:
+            yield session
+
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    async with sessions() as session:
+        await seed_database(session)
+
+    monkeypatch.setitem(main_module.app.dependency_overrides, get_session, override_session)
+    transport = ASGITransport(app=main_module.app)
+    try:
+        async with (
+            AsyncClient(transport=transport, base_url="http://test") as first,
+            AsyncClient(transport=transport, base_url="http://test") as second,
+        ):
+            await login_demo(first)
+            await register_partner(second, "concurrent_buyer")
+            await login_as(second, "concurrent_buyer")
+            for buyer in (first, second):
+                funded = await buyer.post("/api/stars/top-up", json={"amount": 10000})
+                assert funded.status_code == 200, funded.text
+
+            sales = await asyncio.gather(
+                first.post("/api/pass/buy", json={"product": "full"}),
+                second.post("/api/pass/buy", json={"product": "full"}),
+            )
+            assert sorted(response.status_code for response in sales) == [200, 409]
+            winner, loser = (first, second) if sales[0].status_code == 200 else (second, first)
+            assert (await loser.get("/api/stars/wallet")).json()["balance"] >= 10000
+            winner_id = uuid.UUID((await winner.get("/api/users/me")).json()["id"])
+            wallet = (await winner.get("/api/stars/wallet")).json()["balance"]
+            async with sessions() as session:
+                paid_levels = set(
+                    (await session.scalars(
+                        select(SeasonClaim.key).where(SeasonClaim.user_id == winner_id)
+                    )).all()
+                )
+                await session.execute(
+                    update(SeasonProgress)
+                    .where(SeasonProgress.user_id == winner_id)
+                    .values(xp=5 * winter.XP_PER_LEVEL)
+                )
+                await session.commit()
+
+            passes = await asyncio.gather(winner.get("/api/pass"), winner.get("/api/pass"))
+            assert all(response.status_code == 200 for response in passes)
+            expected = sum(
+                reward.amount for reward in winter.FULL_TRACK[:5]
+                if f"reward:full:{reward.level}" not in paid_levels
+            )
+            assert (await winner.get("/api/stars/wallet")).json()["balance"] == wallet + expected
+            assert all(
+                response.json()["full_track"][4]["claimed"] for response in passes
+            )
+    finally:
+        await engine.dispose()
 
 
 async def test_gift_resale_filters_and_sorts_before_paging(
@@ -3110,6 +3299,64 @@ async def test_official_account_greets_and_reports_new_device(client: AsyncClien
     assert "Safari 18" in notice and "iOS" in notice
 
 
+async def test_retrying_a_chat_send_keeps_one_message(tmp_path: Path) -> None:
+    from app.seed import seed_database
+
+    # File-backed SQLite gives each concurrent request its own transaction.
+    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'retry.db').as_posix()}")
+    event.listen(engine.sync_engine, "connect", _unicode_lower)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def override_session() -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            yield session
+
+    app = main_module.app
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with factory() as session:
+            await seed_database(session)
+        app.dependency_overrides[get_session] = override_session
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            await _check_retry_chat_send(client)
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+        await engine.dispose()
+
+
+async def _check_retry_chat_send(client: AsyncClient) -> None:
+    await login_demo(client)
+    chat_id = (await client.post("/api/chats/direct/maya")).json()["id"]
+    path = f"/api/chats/{chat_id}/messages"
+    message_id = str(uuid.uuid4())
+    payload = {"content": "Retry me", "client_message_id": message_id}
+    first, retry = await asyncio.gather(
+        client.post(path, json=payload), client.post(path, json=payload)
+    )
+    assert first.status_code == retry.status_code == 201
+    assert first.json()["id"] == retry.json()["id"] == message_id
+    latest = await client.get(path)
+    assert [row["id"] for row in latest.json()].count(message_id) == 1
+
+    second_chat = (await client.post("/api/chats/direct/artem")).json()["id"]
+    collision = await client.post(f"/api/chats/{second_chat}/messages", json=payload)
+    assert collision.status_code == 409
+
+    removed = await client.delete(f"{path}/{message_id}?scope=all")
+    assert removed.status_code == 200
+    after_delete = await client.post(path, json=payload)
+    assert after_delete.status_code == 410
+
+    next_id = str(uuid.uuid4())
+    next_payload = {"content": "Retry after validation", "client_message_id": next_id}
+    rejected = await client.post(path, json={**next_payload, "reply_to_id": str(uuid.uuid4())})
+    assert rejected.status_code == 400
+    recovered = await client.post(path, json=next_payload)
+    assert recovered.status_code == 201
+    assert recovered.json()["id"] == next_id
+
+
 async def test_message_reply_edit_pin_and_two_scoped_deletes(client: AsyncClient) -> None:
     """Message actions the reference offers: ответить, редактировать, закрепить, удалить."""
     await login_demo(client)
@@ -3719,6 +3966,131 @@ async def test_group_creation_naming_and_membership(client: AsyncClient) -> None
     assert (await client.patch(f"/api/chats/{direct_id}", json={"title": "Нет"})).status_code == 409
 
 
+async def test_chat_channel_invites_roles_and_discussion(client: AsyncClient) -> None:
+    await register_partner(client, "broadcastreader")
+    await login_demo(client)
+    created = await client.post(
+        "/api/chats/channels", json={"title": "Studio updates", "description": "News"}
+    )
+    assert created.status_code == 201, created.text
+    channel = created.json()
+    assert channel["kind"] == "channel" and channel["can_publish"] is True
+    assert channel["members_count"] == 1 and channel["invite_code"]
+    chat_path = f"/api/chats/{channel['id']}"
+    old_invite = channel["invite_code"]
+    rotated = await client.post(f"{chat_path}/channel/invite")
+    assert rotated.status_code == 200, rotated.text
+    invite = rotated.json()["invite_code"]
+    assert invite != old_invite
+    sent = await client.post(f"{chat_path}/messages", json={"content": "First update"})
+    assert sent.status_code == 201, sent.text
+    message = sent.json()["id"]
+
+    await login_as(client, "broadcastreader")
+    assert (await client.get(f"{chat_path}/messages")).status_code == 403
+    assert (await client.get(f"/api/chats/join/{old_invite}")).status_code == 404
+    preview = await client.get(f"/api/chats/join/{invite}")
+    assert preview.json()["is_channel"] is True and preview.json()["description"] == "News"
+    joined = await client.post(f"/api/chats/join/{invite}")
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["can_publish"] is False and joined.json()["invite_code"] is None
+    assert (await client.get(f"{chat_path}/messages")).json()[-1]["content"] == "First update"
+    blockers = [
+        ("POST", f"{chat_path}/messages", {"content": "Forbidden post"}),
+        ("PATCH", f"{chat_path}/channel", {"title": "Forbidden rename"}),
+        ("POST", f"{chat_path}/messages/{message}/pin", None),
+        ("POST", f"{chat_path}/channel/discussion", None),
+    ]
+    for method, path, body in blockers:
+        refused = await client.request(method, path, json=body)
+        assert refused.status_code == 403, refused.text
+    assert (await client.get(f"{chat_path}/members")).status_code == 403
+    assert (await client.patch(f"{chat_path}/state", json={"muted": True})).json()["muted"] is True
+
+    await login_demo(client)
+    assert (
+        await client.patch(f"{chat_path}/channel/admins/broadcastreader", json={"is_admin": True})
+    ).status_code == 200
+    assert (
+        await client.patch(f"{chat_path}/channel", json={"reactions": False})
+    ).status_code == 200
+    discussion = await client.post(f"{chat_path}/channel/discussion")
+    assert discussion.status_code == 200, discussion.text
+    discussion_path = f"/api/chats/{discussion.json()['id']}"
+    assert discussion.json()["kind"] == "group"
+
+    await login_as(client, "broadcastreader")
+    assert (
+        await client.post(f"{chat_path}/messages", json={"content": "Administrator post"})
+    ).status_code == 201
+    assert (
+        await client.post(f"{chat_path}/messages/{message}/reactions", json={"emoji": "👍"})
+    ).status_code == 403
+    assert (
+        await client.patch(
+            f"{chat_path}/channel", json={"is_public": True, "handle": "studio_news"}
+        )
+    ).status_code == 403
+    assert (await client.post(f"{chat_path}/channel/discussion")).json()["id"] == discussion.json()[
+        "id"
+    ]
+    assert (await client.delete(f"{chat_path}/members/broadcastreader")).status_code == 200
+    assert (await client.get(f"{discussion_path}/messages")).status_code == 403
+
+
+async def test_public_chat_channel_can_be_read_before_subscribing(client: AsyncClient) -> None:
+    await register_partner(client, "broadcastvisitor")
+    await login_demo(client)
+    created = await client.post("/api/chats/channels", json={"title": "Studio updates"})
+    assert created.status_code == 201, created.text
+    chat_path = f"/api/chats/{created.json()['id']}"
+    invite = created.json()["invite_code"]
+    sent = await client.post(
+        f"{chat_path}/messages/media",
+        files={"file": ("schedule.txt", b"public schedule", "text/plain")},
+        data={"caption": "First update"},
+    )
+    assert sent.status_code == 201, sent.text
+    file_url = sent.json()["file_url"]
+
+    await login_as(client, "broadcastvisitor")
+    assert (await client.get(file_url)).status_code == 404
+
+    await login_demo(client)
+    opened = await client.patch(
+        f"{chat_path}/channel", json={"is_public": True, "handle": "studio_news"}
+    )
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["invite_code"] is None
+    assert (await client.get("/api/chats/channels/handles/studio_news")).json()[
+        "available"
+    ] is False
+    duplicate = await client.post(
+        "/api/chats/channels",
+        json={"title": "Duplicate", "is_public": True, "handle": "studio_news"},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+
+    await login_as(client, "broadcastvisitor")
+    assert (await client.get(f"/api/chats/join/{invite}")).status_code == 404
+    public = "/api/chats/channels/public/studio_news"
+    assert (await client.get(public)).json()["is_member"] is False
+    preview_posts = await client.get(f"{public}/posts")
+    assert preview_posts.status_code == 200, preview_posts.text
+    assert [post["content"] for post in preview_posts.json()] == ["First update"]
+    assert (await client.get(file_url)).content == b"public schedule"
+    assert (await client.post(public)).json()["members_count"] == 2
+    assert (await client.post(public)).json()["members_count"] == 2
+    assert (await client.delete(f"{chat_path}/channel")).status_code == 403
+
+    await login_demo(client)
+    assert (await client.delete(f"{chat_path}/channel")).status_code == 200
+    assert (await client.get(public)).status_code == 404
+    assert (await client.get(f"{public}/posts")).status_code == 404
+    await login_as(client, "broadcastvisitor")
+    assert (await client.get(file_url)).status_code == 404
+
+
 async def test_secret_and_saved_chats_are_their_own_conversations(client: AsyncClient) -> None:
     await login_demo(client)
     direct_id = (await client.post("/api/chats/direct/maya")).json()["id"]
@@ -3938,7 +4310,8 @@ async def test_buying_a_run_of_serials_charges_once_per_item(client: AsyncClient
 
     # A run beyond the per-request ceiling is refused rather than silently trimmed.
     too_many = await client.post(
-        "/api/gifts/purchase", json={"slug": "toy-bear", "quantity": 99}
+        "/api/gifts/purchase",
+        json={"slug": "toy-bear", "quantity": design["max_purchase_quantity"] + 1},
     )
     assert too_many.status_code == 422
 
@@ -3983,9 +4356,10 @@ async def test_catalogue_designs_are_real_telegram_gifts(client: AsyncClient) ->
     """Every design is an imported Telegram gift with its own real variant pools."""
     await login_demo(client)
     catalog = (await client.get("/api/gifts/catalog")).json()
-    assert len(catalog) == len(giftart.GIFTS) == 120
+    collectibles = [model for model in catalog if model["can_upgrade"]]
+    assert len(collectibles) == len(giftart.GIFTS) == 120
     known = {gift.slug for gift in giftart.GIFTS}
-    assert {model["slug"] for model in catalog} <= known
+    assert {model["slug"] for model in collectibles} == known
     # No design carries a bitmap URL: artwork is served through the proxy instead.
     assert all(model["image_url"] is None for model in catalog)
 
@@ -4441,6 +4815,15 @@ async def test_settings_hide_presence_close_the_account_and_silence_kinds(
     assert asked.status_code == 200, asked.text
     assert asked.json()["requested"] is True
     assert (await client.get("/api/users/leon")).json()["can_view_content"] is False
+    assert (await client.post(f"/api/feed/{post_id}/like")).status_code == 403
+
+    await client.post("/api/auth/logout")
+    await login_demo(client)
+    waiting = (await client.get("/api/users/me/follow-requests")).json()
+    assert len(waiting) == 1
+    assert (await client.post(f"/api/users/me/follow-requests/{waiting[0]['id']}")).status_code == 200
+    await client.post("/api/auth/logout")
+    await login_as(client, "watcher")
 
     # A muted kind stops reaching the list it was muted from.
     liked = await client.post(f"/api/feed/{post_id}/like")
@@ -7192,6 +7575,8 @@ async def test_stickers_go_where_their_owner_puts_them(client: AsyncClient) -> N
 
     # A gift that leaves the collection leaves the profile with it.
     await client.put("/api/users/me/stickers/profile", json={"stickers": [sticker]})
+    upgraded = await client.post(f"/api/gifts/{ids[0]}/upgrade")
+    assert upgraded.status_code == 200, upgraded.text
     given = await client.post(f"/api/gifts/{ids[0]}/transfer", json={"to_username": "maya"})
     assert given.status_code in {200, 201}, given.text
     assert (await client.get("/api/users/me")).json()["stickers"] == []

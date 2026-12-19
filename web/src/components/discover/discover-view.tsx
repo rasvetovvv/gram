@@ -155,7 +155,7 @@ export function DiscoverView() {
                 </ExploreSection>
               ) : null}
               {channels.length ? (
-                <ExploreSection title="Channels">
+                <ExploreSection title="Communities">
                   <ListCard>{channels.map((channel) => <ChannelRowView key={channel.slug} channel={channel} />)}</ListCard>
                 </ExploreSection>
               ) : null}
@@ -216,14 +216,14 @@ export function DiscoverView() {
             )}
           </ExploreSection>
 
-          <ExploreSection title="Channels" href="/communities">
+          <ExploreSection title="Communities" href="/communities">
             <ListCard>
               <Link href="/communities?create=1" className="explore-row">
                 <span className="explore-row-icon">
                   <Plus size={22} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="explore-row-title">{t("Create a channel")}</span>
+                  <span className="explore-row-title">{t("Create a community")}</span>
                   <span className="explore-row-sub">{t("Publish for your subscribers")}</span>
                 </span>
               </Link>

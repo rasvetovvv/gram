@@ -10,7 +10,6 @@ import {
   BellOff,
   Bookmark,
   CheckCheck,
-  Download,
   MailOpen,
   MoreVertical,
   Pin,
@@ -168,10 +167,6 @@ export function ChatRowMenu({ chat, children }: { chat: Chat; children: React.Re
   );
 }
 
-/**
- * The list header's overflow menu: Saved messages, mark-everything-read, and the Telegram import
- * the reference offers. Import has no backend here, so it says so rather than pretending.
- */
 export function ChatListMenu({ onOpenSaved }: { onOpenSaved: () => void }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
@@ -213,18 +208,6 @@ export function ChatListMenu({ onOpenSaved }: { onOpenSaved: () => void }) {
           <DropdownMenu.Item className={ITEM} onSelect={() => readAll.mutate()}>
             <CheckCheck size={18} className="text-[var(--muted)]" />
             Mark all as read
-          </DropdownMenu.Item>
-          <DropdownMenu.Item
-            className={ITEM}
-            onSelect={() =>
-              notify("Import from Telegram", {
-                variant: "info",
-                detail: "Coming in the next update"
-              })
-            }
-          >
-            <Download size={18} className="text-[var(--muted)]" />
-            Import from Telegram
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

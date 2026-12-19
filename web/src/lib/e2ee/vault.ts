@@ -16,8 +16,14 @@ const WRAP_KEY_ID = "wrap-key";
 
 interface VaultRecord {
   id: string;
+  version?: 2;
   iv: Uint8Array;
   ciphertext: ArrayBuffer;
+}
+
+interface WrapKeyRecord {
+  id: string;
+  key: CryptoKey;
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -41,12 +47,16 @@ async function withStore<T>(
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(STORE, mode);
       const request = run(tx.objectStore(STORE));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error("e2ee: indexeddb op failed"));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(request.error ?? tx.error ?? new Error("e2ee: indexeddb transaction aborted"));
     });
   } finally {
     db.close();
   }
+}
+
+function readWrapKey(): Promise<WrapKeyRecord | undefined> {
+  return withStore("readonly", (store) => store.get(WRAP_KEY_ID) as IDBRequest<WrapKeyRecord | undefined>);
 }
 
 /**
@@ -54,31 +64,62 @@ async function withStore<T>(
  * even code on this origin cannot read its raw bytes; it can only ask WebCrypto to encrypt or
  * decrypt with it. That is what keeps the vault contents opaque at rest.
  */
-async function wrapKey(): Promise<CryptoKey> {
-  const existing = await withStore<{ id: string; key: CryptoKey } | undefined>(
-    "readonly",
-    (store) => store.get(WRAP_KEY_ID) as IDBRequest<{ id: string; key: CryptoKey } | undefined>
-  );
+async function wrapKey(create: boolean): Promise<CryptoKey> {
+  const existing = await readWrapKey();
   if (existing?.key) return existing.key;
+  if (!create) throw new Error("e2ee: vault wrapping key is missing");
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
     "encrypt",
     "decrypt"
   ]);
-  await withStore("readwrite", (store) => store.put({ id: WRAP_KEY_ID, key }));
-  return key;
+  try {
+    // Only the first writer can insert this key. Concurrent tabs must all use that same key.
+    await withStore("readwrite", (store) => store.add({ id: WRAP_KEY_ID, key }));
+    return key;
+  } catch (error) {
+    if (!(error instanceof DOMException) || error.name !== "ConstraintError") throw error;
+    const winner = await readWrapKey();
+    if (winner?.key) return winner.key;
+    throw error;
+  }
 }
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+function recordData(id: string) {
+  return encoder.encode(`GRAM-E2EE/vault/v2:${id}`);
+}
+
 /** Encrypt-and-store an arbitrary JSON-serializable secret under `id`. */
 export async function vaultPut(id: string, value: unknown): Promise<void> {
-  const key = await wrapKey();
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const plaintext = encoder.encode(JSON.stringify(value));
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
-  const record: VaultRecord = { id, iv, ciphertext };
-  await withStore("readwrite", (store) => store.put(record));
+  await vaultPutMany([[id, value]]);
+}
+
+/** Publish related changes together only after every record has been encrypted. */
+export async function vaultPutMany(
+  entries: ReadonlyArray<readonly [string, unknown]>,
+  remove: readonly string[] = []
+): Promise<void> {
+  if (entries.length === 0) return;
+  const key = await wrapKey(true);
+  const records = await Promise.all(entries.map(async ([id, value]): Promise<VaultRecord> => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const plaintext = encoder.encode(JSON.stringify(value));
+    const ciphertext = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: recordData(id) },
+      key,
+      plaintext
+    );
+    return { id, version: 2, iv, ciphertext };
+  }));
+  await withStore("readwrite", (store) => {
+    const [first, ...remaining] = records;
+    let request = store.put(first);
+    for (const record of remaining) request = store.put(record);
+    for (const id of remove) store.delete(id);
+    return request;
+  });
 }
 
 /** Load-and-decrypt a secret previously stored with `vaultPut`, or null if absent. */
@@ -88,14 +129,14 @@ export async function vaultGet<T>(id: string): Promise<T | null> {
     (store) => store.get(id) as IDBRequest<VaultRecord | undefined>
   );
   if (!record) return null;
-  const key = await wrapKey();
+  const key = await wrapKey(false);
   // Copy the stored view into a fresh ArrayBuffer-backed array so its type is a plain BufferSource.
   const iv = new Uint8Array(record.iv);
-  const plaintext = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv },
-    key,
-    record.ciphertext
-  );
+  const algorithm: AesGcmParams = { name: "AES-GCM", iv };
+  // Version 1 records were stored before the record ID was authenticated.
+  if (record.version === 2) algorithm.additionalData = recordData(id);
+  else if (record.version !== undefined) throw new Error("e2ee: unsupported vault record version");
+  const plaintext = await crypto.subtle.decrypt(algorithm, key, record.ciphertext);
   return JSON.parse(decoder.decode(plaintext)) as T;
 }
 
@@ -120,5 +161,8 @@ export const VAULT_KEYS = {
     `group-recv:${userId}:${chatId}:${memberId}`,
   // Our OWN outgoing plaintext per chat, so the sender can still read their own messages after a
   // reload — a sending-chain ciphertext cannot be decrypted by the receiving chain.
-  ownMessages: (userId: string, chatId: string) => `own:${userId}:${chatId}`
+  ownMessages: (userId: string, chatId: string) => `own:${userId}:${chatId}`,
+  receivedMessages: (userId: string, chatId: string) => `received-index:${userId}:${chatId}`,
+  receivedMessage: (userId: string, chatId: string, digest: string) =>
+    `received:${userId}:${chatId}:${digest}`
 } as const;

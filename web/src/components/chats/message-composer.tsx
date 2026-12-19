@@ -102,6 +102,7 @@ export const MessageComposer = forwardRef<ComposerHandle, {
   onClearAttachment: () => void;
   editing: boolean;
   pending: boolean;
+  placeholder?: string;
   /**
    * Whether file attachments are offered. Off for secret chats: file uploads go through the plain
    * media endpoint and are NOT end-to-end encrypted, so offering them in a secret chat would
@@ -128,7 +129,7 @@ export const MessageComposer = forwardRef<ComposerHandle, {
   /** Sends a poll or a checklist; both are offered in the attachment menu when this is given. */
   onPoll?: (draft: PollDraft) => void;
 }>(function MessageComposer(
-  { onSubmit: submit, onPickFile, attachment, onClearAttachment, editing, pending, allowAttachments = true, onTyping, onGift, onDice, onVoice, onSticker, onRound, onPoll },
+  { onSubmit: submit, onPickFile, attachment, onClearAttachment, editing, pending, placeholder, allowAttachments = true, onTyping, onGift, onDice, onVoice, onSticker, onRound, onPoll },
   handle
 ) {
   const [value, onChange] = useState("");
@@ -409,7 +410,7 @@ export const MessageComposer = forwardRef<ComposerHandle, {
               }
             }}
             maxLength={2000}
-            placeholder={locale === "ru" ? "Сообщение" : "Message"}
+            placeholder={placeholder ?? (locale === "ru" ? "Сообщение" : "Message")}
             aria-label={locale === "ru" ? "Сообщение" : "Message"}
             className="max-h-[140px] min-h-9 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:text-[var(--dim)]"
           />

@@ -174,6 +174,8 @@ export const socialApi = {
       imageUrls?: string[];
       videoUrl?: string | null;
       pollOptions?: string[] | null;
+      pollDurationDays?: number | null;
+      clientPostId?: string;
       sensitive?: boolean;
       file?: { url: string; name: string; size: number } | null;
       link?: { url?: string; title?: string };
@@ -190,6 +192,8 @@ export const socialApi = {
         image_urls: extra?.imageUrls?.length ? extra.imageUrls : undefined,
         video_url: extra?.videoUrl || undefined,
         poll_options: extra?.pollOptions?.length ? extra.pollOptions : undefined,
+        poll_duration_days: extra?.pollOptions?.length ? extra.pollDurationDays : undefined,
+        client_post_id: extra?.clientPostId,
         sensitive: extra?.sensitive || undefined,
         file_url: extra?.file?.url,
         file_name: extra?.file?.name,

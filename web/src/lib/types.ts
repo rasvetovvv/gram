@@ -109,7 +109,7 @@ export type User = {
   wall_enabled?: boolean;
   wall_count?: number;
   can_post_on_wall?: boolean;
-  /** How the profile card is drawn (lib/profile-looks.ts), all Premium beyond the defaults. */
+  /** How the profile card is drawn (lib/profile-looks.ts). */
   profile_layout?: string;
   profile_icons?: string;
   profile_tint?: string;
@@ -118,6 +118,7 @@ export type User = {
   card_frame?: string;
   card_pattern?: string;
   name_plate?: string;
+  unlocked_pass_styles?: string[];
   /** Special check-marks after the name, in the owner's order. */
   name_marks?: string[];
   streak_days?: number;
@@ -210,6 +211,7 @@ export type PremiumEntitlement = {
 };
 /** An unfinished post, kept on the server so it survives the device that typed it. */
 export type PostDraft = {
+  poll_duration_days?: number | null;
   id: string;
   content: string;
   image_urls?: string[];
@@ -228,6 +230,7 @@ export type PostDraft = {
 
 /** What the composer sends when it saves one. */
 export type PostDraftInput = {
+  poll_duration_days?: number | null;
   content: string;
   image_urls?: string[];
   video_url?: string | null;
@@ -246,6 +249,8 @@ export type PollOption = { index: number; text: string; votes: number };
 
 /** A poll as a reader sees it; `my_choice` is what decides buttons versus results. */
 export type PostPoll = {
+  expires_at?: string | null;
+  is_expired?: boolean;
   options: PollOption[];
   total_votes: number;
   my_choice?: number | null;
@@ -324,11 +329,11 @@ export type Post = {
   scheduled?: boolean;
 };
 
-export type ChatKind = "direct" | "group" | "secret" | "saved";
+export type ChatKind = "direct" | "group" | "secret" | "saved" | "channel";
 
 export type Chat = {
   id: string;
-  participant: User;
+  participant: User | null;
   peer?: User | null;
   title?: string | null;
   is_group?: boolean;
@@ -365,6 +370,11 @@ export type Chat = {
   /** Whether this reader may bring somebody in — a private group answers "only the owner". */
   can_invite?: boolean;
   is_owner?: boolean;
+  can_publish?: boolean;
+  channel_handle?: string | null;
+  channel_description?: string | null;
+  channel_reactions?: boolean;
+  has_discussion?: boolean;
 };
 
 /** What a group's invite link shows before anybody walks in. */
@@ -375,12 +385,20 @@ export type GroupInvitePreview = {
   members_count: number;
   owner?: User | null;
   is_member?: boolean;
+  is_channel?: boolean;
+  description?: string | null;
 };
 
 export type ChatMemberEntry = {
   user: User;
   joined_at: string;
   is_owner: boolean;
+  is_channel_admin?: boolean;
+};
+
+export type ChatMembershipSnapshot = {
+  members: ChatMemberEntry[];
+  revision: string;
 };
 
 export type ChatLink = {
@@ -436,12 +454,15 @@ export type MessageReaction = {
 };
 
 export type Message = {
+  sender_kind?: "channel" | "user";
+  forwarded_from_channel?: boolean;
   id: string;
   chat_id: string;
   sender_id: string;
   /** The author, so a group preview can name who spoke. */
   sender: User;
   content: string;
+  premium_gift?: { days: number; price_stars: number } | null;
   /** An attached picture or clip; `content` reads as its caption. */
   media_url?: string | null;
   /** Which of the two it is. Absent reads as a picture, which is what older rows hold. */
@@ -494,6 +515,7 @@ export type Message = {
   client_key?: string;
   /** True while the server has not yet acknowledged this row: the tick waits, actions wait. */
   pending?: boolean;
+  send_failed?: boolean;
 };
 
 export type UsernameAsset = {
@@ -614,6 +636,11 @@ export type Gift = {
   upgraded_at?: string | null;
   upgraded?: boolean;
   upgrade_price_stars?: number;
+  can_upgrade?: boolean;
+  transfer_fee_stars?: number;
+  can_discard?: boolean;
+  exchange_stars?: number | null;
+  exchange_until?: string | null;
   /** The rolled model's own name, denormalised so a compact embed can build an artwork URL. */
   model_name?: string;
   pattern_color?: string;
@@ -645,9 +672,11 @@ export type GiftModel = {
   accent: string;
   rarity: "rare" | "epic" | "legendary";
   price_stars: number;
+  can_upgrade?: boolean;
   edition_size: number;
   minted: number;
-  remaining: number;
+  remaining: number | null;
+  max_purchase_quantity: number;
   limited: boolean;
   on_market: boolean;
   sold_out: boolean;
@@ -763,12 +792,45 @@ export type GiftReleaseCreateInput = {
 };
 
 /** One level's reward on a Winter Pass track. */
+export type PassCosmetic = {
+  kind: "frame" | "badge" | "name_style";
+  slot: "card_frame" | "avatar_ring" | "badge" | "name_font" | "name_effect" | "name_plate";
+  slug: string;
+  title: string;
+  title_en: string;
+  claimed: boolean;
+};
+
 export type PassReward = {
   level: number;
   kind: "stars" | "premium" | "gift";
   amount: number;
   gift: GiftModel | null;
   claimed: boolean;
+  cosmetics?: PassCosmetic[];
+  tickets?: number;
+};
+
+export type PassPayday = {
+  tickets: number;
+  streak: number;
+  today_claimed: boolean;
+  next_claim_at: string;
+  daily_tickets: number;
+  milestones: { days: number; tickets: number }[];
+  premium_cost: number;
+  premium_days: number;
+  premium_grace_used: boolean;
+};
+
+export type PassTreasure = {
+  day: number;
+  available_on: string;
+  question: string;
+  question_en: string;
+  xp: number;
+  solved: boolean;
+  is_today: boolean;
 };
 
 /** The Winter Pass page: the season, my passes, my tasks and both tracks. */
@@ -791,9 +853,13 @@ export type PassState = {
   xp: number;
   level_full: number;
   level_lite: number;
+  full_activation?: PassCosmetic[];
+  lite_activation?: PassCosmetic[];
+  payday?: PassPayday;
+  treasures?: PassTreasure[];
   tasks: {
     key: string;
-    period: "day" | "week";
+    period: "day" | "week" | "season";
     title: string;
     hint: string;
     target: number;
@@ -853,6 +919,7 @@ export type GiftSummary = Pick<
   | "backdrop_edge"
   | "upgraded"
   | "message"
+  | "sender_hidden"
   | "model_name"
 >;
 
@@ -950,6 +1017,7 @@ export type RegisterInput = {
 export type LoginInput = {
   identifier: string;
   password: string;
+  two_factor_code?: string;
 };
 
 export type ProfileUpdateInput = {
@@ -1017,6 +1085,24 @@ export type SearchResults = {
   tags: Trend[];
 };
 
+export type StoryLayer = {
+  id: string;
+  x: number;
+  y: number;
+  scale?: number;
+  rotation?: number;
+  zIndex?: number;
+} & ({ type: "text"; text: string; color?: string; align?: "left" | "center" | "right" }
+  | { type: "sticker"; stickerType?: "emoji"; value: string });
+
+export type StoryEditor = {
+  type: "TEXT" | "IMAGE" | "VIDEO";
+  text?: string;
+  backgroundColor?: string;
+  visibility?: "PUBLIC" | "FOLLOWERS";
+  layers?: StoryLayer[];
+};
+
 export type ProfileStory = {
   id: string;
   author: User;
@@ -1029,11 +1115,13 @@ export type ProfileStory = {
   views_count?: number;
   seen?: boolean;
   is_mine?: boolean;
+  editor?: StoryEditor | null;
 };
 
 export type ProfileStoryCreate = {
   title?: string;
-  media_url: string;
+  media_url?: string;
+  editor?: StoryEditor | null;
   highlight?: boolean;
   expires_at?: string | null;
   /** Publish into a channel the author owns instead of onto their own profile. */
@@ -1063,6 +1151,7 @@ export type MessageStory = {
   expires_at?: string | null;
   /** False once the window closed — the card stays and says the story is gone. */
   active: boolean;
+  editor?: StoryEditor | null;
 };
 
 export type ProfileReply = {

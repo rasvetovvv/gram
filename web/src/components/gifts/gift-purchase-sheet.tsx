@@ -15,6 +15,7 @@ import { UserAvatar } from "../user-avatar";
 import { GiftCatalogBrowser } from "./gift-catalog-browser";
 import { GiftImage, giftArtProps } from "./gift-image";
 import { GiftDesignPanel } from "./gift-design-panel";
+import { OwnedGiftPicker } from "./owned-gift-picker";
 import { GiftCelebration } from "./gift-upgrade";
 import styles from "./gift-purchase-sheet.module.css";
 
@@ -46,6 +47,7 @@ function PurchaseFlow({ recipient, channel, onOpenChange }: Omit<PurchaseSheetPr
   const [mode, setMode] = useState<"self" | "other">(recipient || channel ? "other" : "self");
   const [target, setTarget] = useState(recipient ?? "");
   const [view, setView] = useState<View>({ kind: "catalog" });
+  const [fromCollection, setFromCollection] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const catalogScroll = useRef(0);
   const pickedButton = useRef<HTMLElement | null>(null);
@@ -95,6 +97,7 @@ function PurchaseFlow({ recipient, channel, onOpenChange }: Omit<PurchaseSheetPr
         queryClient.invalidateQueries({ queryKey: ["gifts"] }),
         queryClient.invalidateQueries({ queryKey: ["me"] }),
         queryClient.invalidateQueries({ queryKey: ["stars-wallet"] }),
+        queryClient.invalidateQueries({ queryKey: ["stars"] }),
         queryClient.invalidateQueries({ queryKey: ["profile", handle || me.data?.username] }),
         channel ? queryClient.invalidateQueries({ queryKey: ["community-gifts", channel.slug] }) : Promise.resolve()
       ]);
@@ -117,7 +120,7 @@ function PurchaseFlow({ recipient, channel, onOpenChange }: Omit<PurchaseSheetPr
     ? { avatar_url: channel.avatar_url, display_name: channel.title }
     : mode === "self" ? me.data : profile.data;
   const subtitle = channel
-    ? t("for the channel «{name}»").replace("{name}", channel.title)
+    ? t("for the community “{name}”").replace("{name}", channel.title)
     : recipientName
     ? t("for {name}").replace("{name}", recipientName)
     : mode === "self" ? t("for your collection") : t("Choose a recipient");
@@ -137,7 +140,7 @@ function PurchaseFlow({ recipient, channel, onOpenChange }: Omit<PurchaseSheetPr
     <BottomSheet
       open
       onOpenChange={onOpenChange}
-      title={t("Buy a gift")}
+      title={recipient ? (locale === "ru" ? "Подарить подарок" : "Send a gift") : t("Buy a gift")}
       description={subtitle}
       className={styles.panel}
       dragLabel={t("Close")}
@@ -177,7 +180,7 @@ function PurchaseFlow({ recipient, channel, onOpenChange }: Omit<PurchaseSheetPr
           ) : (
             <span className={styles.avatarFallback}><UserIcon size={25} /></span>
           )}
-          <h2>{t("Buy a gift")}</h2>
+          <h2>{recipient ? (locale === "ru" ? "Подарить подарок" : "Send a gift") : t("Buy a gift")}</h2>
           <p>{subtitle}</p>
         </header>
 
@@ -192,7 +195,14 @@ function PurchaseFlow({ recipient, channel, onOpenChange }: Omit<PurchaseSheetPr
             unknown={Boolean(handle && profile.isError)}
           />
         ) : null}
-        <GiftCatalogBrowser compact balance={balance} onPick={pick} />
+        {recipient && sending && ready ? (
+          <button type="button" className="mt-3 rounded-xl bg-white/10 px-4 py-2 text-sm font-semibold" onClick={() => setFromCollection(!fromCollection)}>
+            {fromCollection ? (locale === "ru" ? "Новый подарок" : "Browse new gifts") : (locale === "ru" ? "Из моей коллекции" : "From my collection")}
+          </button>
+        ) : null}
+        {fromCollection ? (
+          <OwnedGiftPicker recipient={sending && ready ? handle : null} transfer={api.transferGift} onComplete={close} />
+        ) : <GiftCatalogBrowser compact balance={balance} onPick={pick} />}
       </div>
       {view.kind === "design" ? (
         <div ref={designRef}>

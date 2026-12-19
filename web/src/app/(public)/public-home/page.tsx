@@ -5,6 +5,8 @@ import {
   Gift,
   LockKeyhole,
   MessageCircle,
+  Globe,
+  Send,
   ShieldCheck,
   Sparkles,
   Users
@@ -16,7 +18,9 @@ import styles from "@/components/public/public-info.module.css";
 import { JsonLd } from "@/components/seo/json-ld";
 import {
   SITE_DESCRIPTION,
+  SITE_EMAIL_AUTH_ENABLED,
   SITE_NAME,
+  SITE_HOST,
   SITE_TAGLINE,
   absolute,
   faqSchema,
@@ -26,7 +30,7 @@ import {
 
 /**
  * The root URL is the signed-in feed for a person with an auth cookie. `proxy.ts` rewrites an
- * anonymous GET for `/` here, preserving https://vexory.xyz in the address bar. That gives a crawler
+ * anonymous GET for `/` here, preserving the canonical domain in the address bar. That gives a crawler
  * a real server-rendered landing page instead of "Checking session…", while an existing session still
  * opens the product exactly as before.
  *
@@ -56,7 +60,7 @@ const HOME_FAQ = [
   {
     question: "What is GRAM?",
     answer:
-      "GRAM is a social messenger at vexory.xyz: private and group chats, a post feed, communities and channels, stories, collectible gifts, usernames and an internal Stars balance in a single web app."
+      `GRAM is a social messenger at ${SITE_HOST}: private and group chats, a post feed, communities and channels, stories, collectible gifts, usernames and an internal Stars balance in a single web app.`
   },
   {
     question: "Do I need to install the GRAM app?",
@@ -71,12 +75,15 @@ const HOME_FAQ = [
   {
     question: "How is signing in to GRAM protected?",
     answer:
-      "Registration requires a confirmed email, and every password sign-in is additionally confirmed with a one-time code from an email. The owner can see active sessions and end any of them."
+      (SITE_EMAIL_AUTH_ENABLED
+        ? "Registration and password sign-in require a one-time email code. "
+        : "GRAM uses password sign-in. Email verification is currently unavailable. ") +
+      "You can enable an authenticator app and manage active sessions in Settings."
   },
   {
     question: "Does GRAM have end-to-end encryption?",
     answer:
-      "Don't assume regular chats are end-to-end encrypted unless a specific screen explicitly says otherwise. Messages are stored by the server for delivery and synchronization across devices."
+      "Text in secret chats is end-to-end encrypted. Ordinary chats are encrypted in transit and at rest. The server decrypts ordinary chats for delivery and synchronization across devices."
   }
 ] as const;
 
@@ -107,15 +114,15 @@ const CARD_FEATURES = [
   },
   {
     icon: LockKeyhole,
-    title: "Privacy",
-    text: "Hidden online status, a private account, message limits, blocks and session control.",
-    href: "/security"
+    title: "Secret chats",
+    text: "Text protected with keys on your devices. You can also set an auto-delete timer for a conversation.",
+    href: "/security#message-privacy"
   },
   {
     icon: BookOpen,
-    title: "Clear support",
-    text: "A step-by-step knowledge base, FAQ and a public form for support, privacy and DMCA.",
-    href: "/help"
+    title: "Chat appearance",
+    text: "Change the theme, message colors, fonts and wallpapers. Save a theme and share it with friends.",
+    href: "/features#account"
   }
 ];
 
@@ -155,34 +162,43 @@ export default function PublicHomePage() {
         ]}
       />
 
-      <header className={styles.hero}>
-        <p className={styles.eyebrow}>Social messenger</p>
-        <h1>Messaging, posts and a digital collection — all in one GRAM</h1>
-        <p className={styles.heroLead}>{SITE_DESCRIPTION}</p>
-        <div className="mt-7 flex flex-wrap gap-3">
-          <Link href="/register" className={styles.primaryLink}>
-            Create account
-            <ArrowRight size={16} />
-          </Link>
-          <Link href="/login" className={styles.secondaryLink}>
-            Sign in
-          </Link>
-          <Link href="/features" className={styles.secondaryLink}>
-            All features
-          </Link>
+      <header className={styles.landingHero}>
+        <div className={styles.landingIntro}>
+          <h1>GRAM</h1>
+          <p className={styles.landingTagline}>Chats, stories and communities.</p>
+          <p className={styles.heroLead}>Talk privately, share posts in your feed and collect gifts with friends. GRAM opens in your browser on a phone or computer.</p>
+          <div className={styles.landingActions}>
+            <Link href="/register" className={styles.primaryLink}>
+              <Globe size={17} /> Start using GRAM <ArrowRight size={17} />
+            </Link>
+            <Link href="/apps" className={styles.secondaryLink}>Apps and platforms</Link>
+          </div>
+          <Link href="/login" className={styles.inlineLink}>Already have an account? Sign in</Link>
+        </div>
+        <div className={styles.landingArtwork} aria-hidden="true">
+          <div className={styles.landingOrbit} />
+          <div className={styles.landingConversation}>
+            <div className={styles.previewBar}><span>G</span><strong>GRAM</strong><MessageCircle size={19} /></div>
+            <div className={styles.previewMessages}>
+              <div><small>Alex</small>Are we still meeting tonight?</div>
+              <div>Yes. I’ll share the location.<small>18:05 · ✓✓</small></div>
+              <div><small>Alex</small>See you there!</div>
+            </div>
+            <div className={styles.previewInput}>Message <Send size={16} /></div>
+          </div>
         </div>
       </header>
 
-      <section aria-labelledby="home-features">
-        <p className={styles.eyebrow}>What&apos;s inside</p>
-        <h2 id="home-features" className="mb-6 text-3xl font-extrabold tracking-[-0.035em]">
-          Everything that already works
-        </h2>
-        <div className={styles.indexGrid}>
+      <section className={`${styles.landingSection} ${styles.landingFeatures}`} aria-labelledby="home-features">
+        <div className={styles.landingSectionHeading}>
+          <h2 id="home-features">What you can do in GRAM</h2>
+          <Link href="/features" className={styles.inlineLink}>All features <span aria-hidden>→</span></Link>
+        </div>
+        <div className={styles.featureRows}>
           {CARD_FEATURES.map((feature) => {
             const Icon = feature.icon;
             return (
-              <Link key={feature.title} href={feature.href} className={styles.indexCard}>
+              <Link key={feature.title} href={feature.href} className={styles.featureRow}>
                 <span className={styles.cardIcon}>
                   <Icon size={20} aria-hidden />
                 </span>
@@ -190,28 +206,39 @@ export default function PublicHomePage() {
                   <h3>{feature.title}</h3>
                   <p>{feature.text}</p>
                 </span>
-                <span className={styles.cardArrow}>Learn more →</span>
               </Link>
             );
           })}
         </div>
       </section>
 
-      <section className="mt-20" aria-labelledby="home-trust">
-        <p className={styles.eyebrow}>Security without marketing promises</p>
-        <h2 id="home-trust" className="mb-5 text-3xl font-extrabold tracking-[-0.035em]">
-          Straight talk on sign-in, data and messages
-        </h2>
+      <section className={`${styles.landingSection} ${styles.landingDeveloper}`} aria-labelledby="home-developers">
+        <div>
+          <h2 id="home-developers">Build with GRAM</h2>
+          <p className={styles.heroLead}>Read the interfaces GRAM uses for profiles, chats, posts and live updates.</p>
+          <div className={styles.landingActions}>
+            <Link href="/developers/client-api" className={styles.secondaryLink}>Client API</Link>
+            <Link href="/developers/realtime" className={styles.secondaryLink}>Realtime</Link>
+            <Link href="/protocol" className={styles.secondaryLink}>GRAM Wire</Link>
+          </div>
+        </div>
+        <pre className={styles.docExample}><code>{`GET /api/users/me
+GET /api/chats
+GET /api/feed?mode=following
+
+WebSocket   /ws/social
+GRAM Wire   /wire`}</code></pre>
+      </section>
+
+      <section className={styles.landingSection} aria-labelledby="home-trust">
+        <h2 id="home-trust">Security and privacy</h2>
         <div className={styles.notice}>
           <strong className="flex items-center gap-2">
             <ShieldCheck size={18} />
             What protects your account
           </strong>
           <p>
-            Every password sign-in is confirmed with a one-time code from an email, the session is stored in
-            an httpOnly cookie, and the owner controls the list of active devices. Regular chats,
-            meanwhile, should not be considered end-to-end encrypted: the server stores messages for
-            delivery and synchronization.
+            Turn on two-factor authentication and manage active devices in Settings. Secret chat text is end-to-end encrypted. Regular chats are processed by the service so your history can sync across devices.
           </p>
           <Link href="/security" className={`${styles.secondaryLink} mt-4`}>
             Security and privacy
@@ -220,11 +247,8 @@ export default function PublicHomePage() {
         </div>
       </section>
 
-      <section id="faq" className="mt-20 scroll-mt-24" aria-labelledby="home-faq-title">
-        <p className={styles.eyebrow}>Short answers</p>
-        <h2 id="home-faq-title" className="mb-6 text-3xl font-extrabold tracking-[-0.035em]">
-          The essentials about {SITE_NAME}
-        </h2>
+      <section id="faq" className={styles.landingSection} aria-labelledby="home-faq-title">
+        <h2 id="home-faq-title">Frequently asked questions</h2>
         <div className={styles.faqList}>
           {HOME_FAQ.map((item) => (
             <details key={item.question} className={styles.faqItem}>
@@ -248,17 +272,6 @@ export default function PublicHomePage() {
         </div>
       </section>
 
-      <aside className={`${styles.callout} mt-20`}>
-        <strong>GRAM opens right in your browser</strong>
-        <p>
-          Confirm your email, pick a username and start chatting. There is no separate app to
-          install.
-        </p>
-        <Link href="/register" className={`${styles.primaryLink} mt-4`}>
-          Get started
-          <ArrowRight size={16} />
-        </Link>
-      </aside>
     </>
   );
 }

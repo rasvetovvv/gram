@@ -29,21 +29,22 @@ import {
   buildGroupMessageWire,
   parseGroupKeyDistributionWire,
   parseGroupMessageWire,
+  type GroupKeyDistributionEnvelope,
   GROUP_KEY_DISTRIBUTION_MARKER
 } from "./group-wire";
 import {
   InitiatorSession,
   ResponderSession,
   type EncryptedEnvelope,
-  type InitiatorSessionState,
-  type ResponderSessionState,
   type SessionState
 } from "./session";
 import type { DeviceKeyMaterial } from "./x3dh";
-import { VAULT_KEYS, vaultDelete, vaultGet, vaultPut } from "./vault";
+import { VAULT_KEYS, vaultDelete, vaultGet, vaultPut, vaultPutMany } from "./vault";
 
 const ONE_TIME_PREKEY_TARGET = 50;
 const REPLENISH_THRESHOLD = 10;
+const LOCAL_HISTORY_LIMIT = 500;
+const encoder = new TextEncoder();
 // A signed prekey is medium-lived: rotating it weekly limits how long a future compromise of one
 // signed prekey can help an attacker start NEW sessions. Existing sessions are unaffected (the
 // Double Ratchet has already moved past X3DH), so rotation is safe to do silently on load.
@@ -132,9 +133,6 @@ export class E2eeManager {
   private device: DeviceState | null = null;
   // Epoch ms of the last signed-prekey rotation, so a stale one is refreshed on load.
   private signedPreKeyRotatedAt = 0;
-  private readonly sessions = new Map<string, InitiatorSession | ResponderSession>();
-  // One sender-key group engine per secret group chat (lazily loaded from the device vault).
-  private readonly groups = new Map<string, GroupSession>();
   // A sender cannot decrypt its own outbound ciphertext (its sending chain is not its receiving
   // chain). When the server echoes our own message back, we look its plaintext up here by the
   // ciphertext bytes. Bounded so it cannot grow without limit within a session.
@@ -145,11 +143,18 @@ export class E2eeManager {
     this.userId = userId;
   }
 
-  private rememberOwn(ciphertext: string, plaintext: string): void {
-    if (this.ownPlaintext.has(ciphertext)) return;
-    this.ownPlaintext.set(ciphertext, plaintext);
-    this.ownPlaintextOrder.push(ciphertext);
-    if (this.ownPlaintextOrder.length > 500) {
+  private withEncryptionState<T>(operation: () => Promise<T>): Promise<T> {
+    // Each tab reloads from the same vault while holding the lock. In v1, a pairwise message
+    // has a fixed nonce under a single-use key, so concurrent use of one chain is unsafe.
+    if (!navigator.locks) throw new Error("e2ee: secure browser locking unavailable");
+    return navigator.locks.request(`gram-e2ee:${this.userId}`, operation);
+  }
+
+  private rememberOwn(cacheKey: string, plaintext: string): void {
+    if (this.ownPlaintext.has(cacheKey)) return;
+    this.ownPlaintext.set(cacheKey, plaintext);
+    this.ownPlaintextOrder.push(cacheKey);
+    if (this.ownPlaintextOrder.length > LOCAL_HISTORY_LIMIT) {
       const evicted = this.ownPlaintextOrder.shift();
       if (evicted !== undefined) this.ownPlaintext.delete(evicted);
     }
@@ -162,33 +167,70 @@ export class E2eeManager {
    * Stored device-locally and encrypted-at-rest in the same vault as every other secret; bounded
    * to the most recent 500 messages per chat so it cannot grow without limit.
    */
-  private async rememberOwnPersisted(chatId: string, ciphertext: string, plaintext: string): Promise<void> {
-    this.rememberOwn(ciphertext, plaintext);
+  private async persistSend(
+    chatId: string,
+    ciphertext: string,
+    plaintext: string,
+    state: readonly [string, SessionState | GroupSessionState]
+  ): Promise<void> {
     const key = VAULT_KEYS.ownMessages(this.userId, chatId);
     const stored = (await vaultGet<Record<string, string>>(key)) ?? {};
-    if (stored[ciphertext] !== undefined) return;
     stored[ciphertext] = plaintext;
     const keys = Object.keys(stored);
-    if (keys.length > 500) {
+    if (keys.length > LOCAL_HISTORY_LIMIT) {
       // Drop the oldest insertions (object key order is insertion order for string keys).
-      for (const old of keys.slice(0, keys.length - 500)) delete stored[old];
+      for (const old of keys.slice(0, keys.length - LOCAL_HISTORY_LIMIT)) delete stored[old];
     }
-    await vaultPut(key, stored);
+    await vaultPutMany([state, [key, stored]]);
+    this.rememberOwn(JSON.stringify([chatId, ciphertext]), plaintext);
   }
 
   /** Our own plaintext for a ciphertext in this chat, from memory or the persisted vault copy. */
   private async ownPlaintextFor(chatId: string, ciphertext: string): Promise<string | undefined> {
-    const inMemory = this.ownPlaintext.get(ciphertext);
+    const cacheKey = JSON.stringify([chatId, ciphertext]);
+    const inMemory = this.ownPlaintext.get(cacheKey);
     if (inMemory !== undefined) return inMemory;
     const stored = await vaultGet<Record<string, string>>(VAULT_KEYS.ownMessages(this.userId, chatId));
     const value = stored?.[ciphertext];
-    if (value !== undefined) this.rememberOwn(ciphertext, value);
+    if (value !== undefined) this.rememberOwn(cacheKey, value);
     return value;
+  }
+
+  private async receivedMessageKey(
+    chatId: string,
+    messageId: string,
+    senderId: string,
+    ciphertext: string
+  ): Promise<string> {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      encoder.encode(JSON.stringify([messageId, senderId, ciphertext]))
+    );
+    return VAULT_KEYS.receivedMessage(this.userId, chatId, toBase64(new Uint8Array(digest)));
+  }
+
+  // A receiving key is single-use. Keep a bounded local copy of the displayed text so reloading
+  // the thread does not require replaying ciphertext or retaining old keys. Group key handoffs
+  // are stored as the hide marker only, never as raw key distribution plaintext.
+  private async persistReceived(
+    chatId: string,
+    recordId: string,
+    plaintext: string,
+    changes: ReadonlyArray<readonly [string, unknown]>
+  ): Promise<void> {
+    const indexId = VAULT_KEYS.receivedMessages(this.userId, chatId);
+    const index = (await vaultGet<string[]>(indexId)) ?? [];
+    index.push(recordId);
+    const expired = index.splice(0, Math.max(0, index.length - LOCAL_HISTORY_LIMIT));
+    await vaultPutMany([...changes, [recordId, plaintext], [indexId, index]], expired);
   }
 
   /** Load-or-create this browser's device and make sure its public bundle is on the server. */
   async ensureDevice(): Promise<void> {
-    if (this.device) return;
+    await this.withEncryptionState(() => this.loadDevice());
+  }
+
+  private async loadDevice(): Promise<void> {
     const stored = await vaultGet<StoredDevice>(VAULT_KEYS.device(this.userId));
     if (stored) {
       const { publicId, device, signedPreKeyRotatedAt } = deserializeDevice(stored);
@@ -311,19 +353,13 @@ export class E2eeManager {
     }
   }
 
-  /**
-   * Open (or restore) an encrypted session for a secret chat and return the first envelope to
-   * send if this is a brand-new session, or null if a session already exists.
-   */
-  async openSession(chatId: string, peerUsername: string): Promise<void> {
-    if (this.sessions.has(chatId)) return;
-    const restored = await this.restoreSession(chatId);
-    if (restored) return;
-    await this.ensureDevice();
+  /** Start a new pairwise session while holding the encryption-state lock. */
+  private async startSession(peerUsername: string): Promise<InitiatorSession> {
+    await this.loadDevice();
     const response = await api.startE2eeSession(peerUsername);
     const bundle = pickBundle(response.devices);
     if (!bundle || !this.device) throw new Error("e2ee: peer has no encryption device");
-    const session = new InitiatorSession(
+    return new InitiatorSession(
       this.device.material.identityDh,
       this.device.material.identitySigning.publicKey,
       {
@@ -340,28 +376,21 @@ export class E2eeManager {
           : {})
       }
     );
-    this.sessions.set(chatId, session);
-    await this.persistSession(chatId);
   }
 
   /** Encrypt outgoing plaintext for a secret chat into the wire envelope (as JSON string). */
   async encrypt(chatId: string, peerUsername: string, plaintext: string): Promise<string> {
-    await this.openSession(chatId, peerUsername);
-    const session = this.sessions.get(chatId);
-    if (!session) throw new Error("e2ee: no session");
-    const envelope = session.encrypt(plaintext);
-    await this.persistSession(chatId);
-    const wire = JSON.stringify(envelope);
-    // We cannot decrypt our own outbound ciphertext, so remember it (persisted) for when the
-    // server echoes it back — now and after a reload.
-    await this.rememberOwnPersisted(chatId, wire, plaintext);
-    return wire;
+    return this.withEncryptionState(async () => {
+      const session = (await this.loadSession(chatId)) ?? (await this.startSession(peerUsername));
+      const wire = JSON.stringify(session.encrypt(plaintext));
+      const history = parseGroupKeyDistributionWire(plaintext) ? GROUP_KEY_DISTRIBUTION_MARKER : plaintext;
+      await this.persistSend(chatId, wire, history, [VAULT_KEYS.session(this.userId, chatId), session.serialize()]);
+      return wire;
+    });
   }
 
   /** Decrypt an inbound secret-chat message body. Lazily accepts a session on the first envelope. */
-  async decrypt(chatId: string, rawContent: string): Promise<string> {
-    const own = await this.ownPlaintextFor(chatId, rawContent);
-    if (own !== undefined) return own; // our own message echoed back by the server (now or post-reload)
+  async decrypt(chatId: string, rawContent: string, senderId: string, messageId: string): Promise<string> {
     let envelope: EncryptedEnvelope;
     try {
       envelope = JSON.parse(rawContent) as EncryptedEnvelope;
@@ -371,70 +400,75 @@ export class E2eeManager {
     if (typeof envelope !== "object" || envelope === null || !("ct" in envelope)) {
       return rawContent;
     }
-    await this.restoreSession(chatId);
-    const session = this.sessions.get(chatId);
-    if (!session) {
-      // Inbound-first: complete X3DH as responder using our own device material.
-      await this.ensureDevice();
-      if (!this.device) throw new Error("e2ee: device not initialised");
-      const device = this.device;
-      const { session: responder, firstPlaintext } = ResponderSession.accept(
-        device.material,
-        envelope,
-        (id) => consumeOneTimePreKey(device, id)
-      );
-      this.sessions.set(chatId, responder);
-      await this.persistDevice(); // a one-time prekey was consumed
-      await this.persistSession(chatId);
-      // The very first message over a fresh pairwise channel is often a group sender-key handoff
-      // (a peer distributing their key to us). Import it and hide the plumbing, same as below.
-      const importedFirst = await this.importIfGroupDistribution(firstPlaintext);
-      if (importedFirst) return GROUP_KEY_DISTRIBUTION_MARKER;
-      return firstPlaintext;
-    }
-    const plaintext = session.decrypt(envelope);
-    await this.persistSession(chatId);
-    // A 1:1 secret message may actually carry a group's sender-key distribution (the pairwise
-    // channel is how group keys travel). If so, import it and return a sentinel the UI hides,
-    // rather than showing the raw JSON as a chat message.
-    const imported = await this.importIfGroupDistribution(plaintext);
-    if (imported) return GROUP_KEY_DISTRIBUTION_MARKER;
-    return plaintext;
+    return this.withEncryptionState(async () => {
+      if (senderId === this.userId) {
+        const own = await this.ownPlaintextFor(chatId, rawContent);
+        if (own === undefined) throw new Error("e2ee: own message was not encrypted on this device");
+        return parseGroupKeyDistributionWire(own) ? GROUP_KEY_DISTRIBUTION_MARKER : own;
+      }
+
+      const recordId = await this.receivedMessageKey(chatId, messageId, senderId, rawContent);
+      const cached = await vaultGet<string>(recordId);
+      if (cached !== null) return cached;
+
+      const changes: Array<readonly [string, unknown]> = [];
+      let session = await this.loadSession(chatId);
+      let plaintext: string;
+      if (session) {
+        plaintext = session.decrypt(envelope);
+      } else {
+        await this.loadDevice();
+        const device = this.device;
+        if (!device) throw new Error("e2ee: device not initialised");
+        const accepted = ResponderSession.accept(
+          device.material,
+          envelope,
+          (id) => device.oneTimePreKeys.get(id) ?? null
+        );
+        session = accepted.session;
+        plaintext = accepted.firstPlaintext;
+        // Consume the private prekey only when authentication succeeded and the session can be
+        // committed in the same transaction. A failed write can be retried with that prekey.
+        const prekeyId = envelope.prelude?.opk;
+        if (prekeyId !== undefined) {
+          consumeOneTimePreKey(device, prekeyId);
+          changes.push([
+            VAULT_KEYS.device(this.userId),
+            serializeDevice(this.devicePublicId, device, this.signedPreKeyRotatedAt)
+          ]);
+        }
+      }
+      changes.push([VAULT_KEYS.session(this.userId, chatId), session.serialize()]);
+
+      const distribution = parseGroupKeyDistributionWire(plaintext);
+      if (distribution) {
+        const group = await this.importGroupDistribution(distribution, senderId);
+        changes.push([VAULT_KEYS.group(this.userId, distribution.group), group.serialize()]);
+      }
+      const history = distribution ? GROUP_KEY_DISTRIBUTION_MARKER : plaintext;
+      await this.persistReceived(chatId, recordId, history, changes);
+      return history;
+    });
   }
 
-  /**
-   * If `plaintext` is a group sender-key distribution (received over a pairwise 1:1 channel),
-   * import it into the right group and return true. Otherwise return false and do nothing.
-   */
-  private async importIfGroupDistribution(plaintext: string): Promise<boolean> {
-    const envelope = parseGroupKeyDistributionWire(plaintext);
-    if (!envelope) return false;
-    const session = await this.ensureGroup(envelope.group);
-    session.acceptDistribution(envelope.from, envelope.skd);
-    await this.persistGroup(envelope.group);
-    return true;
-  }
-
-  private async persistSession(chatId: string): Promise<void> {
-    const session = this.sessions.get(chatId);
-    if (!session) return;
-    await vaultPut(VAULT_KEYS.session(this.userId, chatId), session.serialize());
+  private async importGroupDistribution(
+    envelope: GroupKeyDistributionEnvelope,
+    senderId: string
+  ): Promise<GroupSession> {
+    if (envelope.from !== senderId) throw new Error("e2ee: sender-key author mismatch");
+    const group = (await this.loadGroup(envelope.group)) ?? GroupSession.create();
+    group.acceptDistribution(senderId, envelope.skd);
+    return group;
   }
 
   get ownerId(): string {
     return this.userId;
   }
 
-  private async restoreSession(chatId: string): Promise<boolean> {
-    if (this.sessions.has(chatId)) return true;
+  private async loadSession(chatId: string): Promise<InitiatorSession | ResponderSession | null> {
     const state = await vaultGet<SessionState>(VAULT_KEYS.session(this.userId, chatId));
-    if (!state) return false;
-    const session =
-      state.role === "initiator"
-        ? InitiatorSession.restore(state as InitiatorSessionState)
-        : ResponderSession.restore(state as ResponderSessionState);
-    this.sessions.set(chatId, session);
-    return true;
+    if (!state) return null;
+    return state.role === "initiator" ? InitiatorSession.restore(state) : ResponderSession.restore(state);
   }
 
   /**
@@ -443,8 +477,7 @@ export class E2eeManager {
    * session first (sending or receiving one message) is what makes a number available.
    */
   async safetyNumber(chatId: string): Promise<string | null> {
-    await this.restoreSession(chatId);
-    const session = this.sessions.get(chatId);
+    const session = await this.loadSession(chatId);
     if (!session) return null;
     const { local, peer } = session.identities();
     if (local.length === 0 || peer.length === 0) return null;
@@ -453,8 +486,7 @@ export class E2eeManager {
 
   /** The QR payload mirroring the safety number, or null when no session exists yet. */
   async safetyNumberQr(chatId: string): Promise<string | null> {
-    await this.restoreSession(chatId);
-    const session = this.sessions.get(chatId);
+    const session = await this.loadSession(chatId);
     if (!session) return null;
     const { local, peer } = session.identities();
     if (local.length === 0 || peer.length === 0) return null;
@@ -467,8 +499,7 @@ export class E2eeManager {
    * Returns "unverified" when no session exists yet (nothing to compare).
    */
   async verificationStatus(chatId: string): Promise<VerificationStatus> {
-    await this.restoreSession(chatId);
-    const session = this.sessions.get(chatId);
+    const session = await this.loadSession(chatId);
     if (!session) return "unverified";
     const { peer } = session.identities();
     if (peer.length === 0) return "unverified";
@@ -482,8 +513,7 @@ export class E2eeManager {
    * detectable as a "changed" state.
    */
   async markVerified(chatId: string): Promise<void> {
-    await this.restoreSession(chatId);
-    const session = this.sessions.get(chatId);
+    const session = await this.loadSession(chatId);
     if (!session) return;
     const { peer } = session.identities();
     if (peer.length === 0) return;
@@ -500,67 +530,25 @@ export class E2eeManager {
   // A secret group never establishes one shared ratchet. Instead every member owns a sender key
   // (group-session.ts) and distributes its PUBLIC half to each other member over the pairwise 1:1
   // secret channel. Thereafter a member encrypts each message once and the server fans the single
-  // ciphertext out. The manager keeps one GroupSession per group chat, persisted device-locally.
+  // ciphertext out. Each GroupSession is loaded from the device vault.
 
   private async loadGroup(chatId: string): Promise<GroupSession | null> {
-    const existing = this.groups.get(chatId);
-    if (existing) return existing;
     const state = await vaultGet<GroupSessionState>(VAULT_KEYS.group(this.userId, chatId));
-    if (!state) return null;
-    const session = GroupSession.restore(state);
-    this.groups.set(chatId, session);
-    return session;
+    return state ? GroupSession.restore(state) : null;
   }
 
-  /** Load-or-create this member's sender-key state for a group and persist it. */
-  async ensureGroup(chatId: string): Promise<GroupSession> {
-    const loaded = await this.loadGroup(chatId);
-    if (loaded) return loaded;
-    const session = GroupSession.create();
-    this.groups.set(chatId, session);
-    await this.persistGroup(chatId);
-    return session;
-  }
-
-  private async persistGroup(chatId: string): Promise<void> {
-    const session = this.groups.get(chatId);
-    if (!session) return;
+  private async persistGroup(chatId: string, session: GroupSession): Promise<void> {
     await vaultPut(VAULT_KEYS.group(this.userId, chatId), session.serialize());
-  }
-
-  /**
-   * The wire payload carrying THIS member's sender key for `chatId`, to be delivered to each other
-   * member over the pairwise 1:1 secret channel (the caller does the sending). `selfMemberId` is
-   * how this member identifies itself to peers (its user id).
-   */
-  async groupDistributionWire(chatId: string, selfMemberId: string): Promise<string> {
-    const session = await this.ensureGroup(chatId);
-    return buildGroupKeyDistributionWire(chatId, selfMemberId, session.ownDistribution());
-  }
-
-  /**
-   * Consume a sender-key distribution received over a pairwise channel. Returns the group chat id
-   * it was for (so the caller can refresh that group) or null if the content is not a distribution.
-   * Importing is idempotent-by-replacement: a peer's rotation simply overwrites its old key.
-   */
-  async acceptGroupDistributionWire(rawContent: string): Promise<string | null> {
-    const envelope = parseGroupKeyDistributionWire(rawContent);
-    if (!envelope) return null;
-    const session = await this.ensureGroup(envelope.group);
-    session.acceptDistribution(envelope.from, envelope.skd);
-    await this.persistGroup(envelope.group);
-    return envelope.group;
   }
 
   /** Encrypt a group message into the wire string stored as the chat's message content. */
   async encryptGroup(chatId: string, selfMemberId: string, plaintext: string): Promise<string> {
-    const session = await this.ensureGroup(chatId);
-    const message = session.encrypt(plaintext);
-    await this.persistGroup(chatId);
-    const wire = buildGroupMessageWire(selfMemberId, message);
-    // We cannot decrypt our own outbound group ciphertext, so remember it (persisted) for the echo.
-    await this.rememberOwnPersisted(chatId, wire, plaintext);
-    return wire;
+    return this.withEncryptionState(async () => {
+      const session = (await this.loadGroup(chatId)) ?? GroupSession.create();
+      const wire = buildGroupMessageWire(selfMemberId, session.encrypt(plaintext));
+      await this.persistSend(chatId, wire, plaintext, [VAULT_KEYS.group(this.userId, chatId), session.serialize()]);
+      return wire;
+    });
   }
 
   /**
@@ -569,20 +557,30 @@ export class E2eeManager {
    * unchanged (service messages, or a key handshake the UI shows as a system notice). Throws only
    * when a genuine group ciphertext cannot be decrypted (missing/!matching sender key).
    */
-  async decryptGroup(chatId: string, senderId: string, rawContent: string): Promise<string> {
-    const own = await this.ownPlaintextFor(chatId, rawContent);
-    if (own !== undefined) return own; // our own message echoed back by the server (now or post-reload)
+  async decryptGroup(chatId: string, senderId: string, rawContent: string, messageId: string): Promise<string> {
     const envelope = parseGroupMessageWire(rawContent);
     if (!envelope) return rawContent; // not a group ciphertext (service text, etc.)
     // The envelope's claimed sender must match the server-attested author: a mismatch means a
     // relabelled message. The sender key's signature (checked in group.ts) is the real authority,
     // but refusing a mismatch here closes an obvious spoof before any crypto runs.
     if (envelope.from !== senderId) throw new Error("e2ee: group message sender mismatch");
-    const session = await this.loadGroup(chatId);
-    if (!session) throw new Error("e2ee: no group session on this device");
-    const plaintext = session.decrypt(senderId, envelope.msg);
-    await this.persistGroup(chatId);
-    return plaintext;
+    return this.withEncryptionState(async () => {
+      if (senderId === this.userId) {
+        const own = await this.ownPlaintextFor(chatId, rawContent);
+        if (own === undefined) throw new Error("e2ee: own message was not encrypted on this device");
+        return own;
+      }
+      const recordId = await this.receivedMessageKey(chatId, messageId, senderId, rawContent);
+      const cached = await vaultGet<string>(recordId);
+      if (cached !== null) return cached;
+      const session = await this.loadGroup(chatId);
+      if (!session) throw new Error("e2ee: no group session on this device");
+      const plaintext = session.decrypt(senderId, envelope.msg);
+      await this.persistReceived(chatId, recordId, plaintext, [
+        [VAULT_KEYS.group(this.userId, chatId), session.serialize()]
+      ]);
+      return plaintext;
+    });
   }
 
   /** Whether this device holds the sender key for `senderId` in `chatId` (can decrypt them yet). */
@@ -596,9 +594,11 @@ export class E2eeManager {
    * a fresh `groupDistributionWire` to every remaining member. `remainingMemberIds` excludes self.
    */
   async rotateGroup(chatId: string, remainingMemberIds: Iterable<string>): Promise<void> {
-    const session = await this.ensureGroup(chatId);
-    session.rotate(remainingMemberIds);
-    await this.persistGroup(chatId);
+    await this.withEncryptionState(async () => {
+      const session = (await this.loadGroup(chatId)) ?? GroupSession.create();
+      session.rotate(remainingMemberIds);
+      await this.persistGroup(chatId, session);
+    });
   }
 
   /**
@@ -609,11 +609,15 @@ export class E2eeManager {
    * This does NOT send anything — the caller runs distributeGroupKeys afterwards.
    */
   async rotateGroupOnMembershipChange(chatId: string): Promise<void> {
-    const session = await this.ensureGroup(chatId);
-    session.rotateOwnKey();
-    await this.persistGroup(chatId);
-    // Forget who was seeded so the fresh generation is handed out again to the current members.
-    await vaultDelete(VAULT_KEYS.groupSender(this.userId, chatId));
+    await this.withEncryptionState(async () => {
+      const session = (await this.loadGroup(chatId)) ?? GroupSession.create();
+      session.rotateOwnKey();
+      // Forget who was seeded as part of the same transaction as the key rotation.
+      await vaultPutMany([
+        [VAULT_KEYS.group(this.userId, chatId), session.serialize()],
+        [VAULT_KEYS.groupSender(this.userId, chatId), []]
+      ]);
+    });
   }
 
   /**
@@ -629,18 +633,29 @@ export class E2eeManager {
     peerUserIds: Iterable<string>,
     send: (peerUserId: string, wire: string) => Promise<void>
   ): Promise<string[]> {
-    const wire = await this.groupDistributionWire(chatId, selfMemberId);
-    const seeded = await vaultGet<string[]>(VAULT_KEYS.groupSender(this.userId, chatId));
+    const seededKey = VAULT_KEYS.groupSender(this.userId, chatId);
+    const { distribution, seeded } = await this.withEncryptionState(async () => {
+      let session = await this.loadGroup(chatId);
+      if (!session) {
+        session = GroupSession.create();
+        await this.persistGroup(chatId, session);
+      }
+      return { distribution: session.ownDistribution(), seeded: (await vaultGet<string[]>(seededKey)) ?? [] };
+    });
     const coordinator = new GroupKeyCoordinator(
       selfMemberId,
-      wire,
+      buildGroupKeyDistributionWire(chatId, selfMemberId, distribution),
       { sendToMember: send },
-      seeded ?? []
+      seeded
     );
     const sent = await coordinator.distributeTo(peerUserIds);
     if (sent.length > 0) {
-      const nowSeeded = [...new Set([...(seeded ?? []), ...sent])];
-      await vaultPut(VAULT_KEYS.groupSender(this.userId, chatId), nowSeeded);
+      await this.withEncryptionState(async () => {
+        const session = await this.loadGroup(chatId);
+        if (session?.ownDistribution().chainId !== distribution.chainId) return;
+        const latest = (await vaultGet<string[]>(seededKey)) ?? [];
+        await vaultPut(seededKey, [...new Set([...latest, ...sent])]);
+      });
     }
     return sent;
   }
